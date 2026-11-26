@@ -26,7 +26,7 @@
 --
 -- Time is virtual. mock.frame(dt) advances it, then delivers queued events (as the game does, at the next frame),
 -- net results, runs due timers, and runs the draw callbacks of the "hud" and "screen" stages, in that order.
--- mock.epoch + mock.now is the fake os.time().
+-- mock.epoch + mock.now is the fake os.time(); inside the sandbox os.clock() is mock.now.
 
 local M = {}
 M.null = setmetatable({}, {__tostring = function() return "null" end})
@@ -42,7 +42,16 @@ function M.sandboxEnv(wum)
   env.string = setmetatable({dump = nil}, {__index = string})
   for k, v in pairs(string) do if k ~= "dump" then env.string[k] = v end end
   env.table, env.math, env.utf8, env.coroutine = table, math, utf8, coroutine
-  env.os = {time = os.time, clock = os.clock, date = os.date}
+  -- With a mock, os.time() and os.clock() follow the virtual clock (os.time(table) stays the real conversion).
+  local mock = wum._mock
+  env.os = {
+    time = function(t)
+      if t ~= nil or not mock then return os.time(t) end
+      return mock.epoch + math.floor(mock.now)
+    end,
+    clock = function() return mock and mock.now or os.clock() end,
+    date = os.date,
+  }
   env.collectgarbage = function(opt, ...)
     assert(opt == nil or opt == "collect" or opt == "count" or opt == "step", "collectgarbage option")
     return collectgarbage(opt, ...)

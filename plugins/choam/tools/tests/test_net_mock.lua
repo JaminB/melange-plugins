@@ -83,6 +83,6 @@ mock.net.flush()
 
 -- sources lists exactly the declared ones
 local list = wum.net.sources()
-check(#list == 20 and list[1].id == "yahoo-chart" and list[1].state == "ok", "sources() mirrors spice.json")
+check(#list == 21 and list[1].id == "yahoo-chart" and list[1].state == "ok", "sources() mirrors spice.json")
 
 T.finish("test_net_mock")

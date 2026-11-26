@@ -747,7 +747,8 @@ do
 
   local function read(key)
     local ok, v = pcall(wum.config.get, key)
-    return sanitize(key, ok and v or nil)
+    if not ok then v = nil end
+    return sanitize(key, v)
   end
 
   -- The current value of a setting (cached; the poll below refreshes it).
@@ -801,6 +802,1367 @@ do
 
   CFG.poll()
   wum.timers.every(0.5, U.guard("config", CFG.poll))
+end
+
+-- ==== src/30_net.lua ====
+-- NET (src/30_net.lua): the scheduler. Panels subscribe to what they show; the scheduler turns the visible
+-- subscriptions into as few requests as it can, keeps every source inside its own budget, backs off a failing source
+-- and stays quiet when nobody is looking. It never touches a host: every request goes through wum.net.fetch with a
+-- source id (core checks the declaration, the consent, the paths and the query values).
+--
+--   NET.subscribe(owner, spec)    spec = {kind = "quote", secs = {sec, ...}, every?, tape?, always?, visible?}
+--                                        {kind = "series", sec = sec, range = "1y", interval = "1d", every?}
+--                                        {kind = "meta", sec = sec} | {kind = "screener", id = "most_actives"}
+--   NET.unsubscribe(owner)        NET.setVisible(owner, bool)      NET.setOpen(bool)   (the terminal is open)
+--   NET.priceState(sec)           -> state, text for a price cell (ok, wait, stale, setup, cooling, nodata)
+--   NET.sourceStatus(source)      -> {state = ok|cooling|setup, ...}
+--   NET.addPlanner(fn)            adapters: fn(now) -> list of jobs (job.onError(res) may claim an error as its own)
+--   NET.tick(now)                 one scheduler step (a timer calls it every second)
+--
+-- Rules, in one place (choam.md 6.4):
+--   * a panel that is not visible does not poll; a closed terminal polls only what the tape needs (setting `tape`
+--     not "off"), and on the player's own turn in a match only the tape polls, at low priority;
+--   * every visible quote becomes part of one request per provider chunk (Yahoo spark: up to 20 symbols);
+--   * each source has a budget per minute (and per day for Twelve Data), counted here as well as in core;
+--   * a failing source backs off 60 s, 2, 4, 8 and at most 15 min (Retry-After counts) and the status says so.
+do
+  NET.BACKOFF_FIRST, NET.BACKOFF_MAX = 60, 900
+  NET.MAX_PER_TICK = 4
+  -- Our own budgets, a little under core's (the registry rates), in credits per rolling minute and per UTC day.
+  NET.BUDGET = {
+    ["yahoo-chart"] = {perMin = 20},
+    twelvedata = {perMin = 8, perDay = 800},
+    coinbase = {perMin = 40},
+    kraken = {perMin = 20},
+  }
+  -- The shortest cache time core accepts per source (the registry's minTtl).
+  NET.MINTTL = {["yahoo-chart"] = 15, twelvedata = 60, coinbase = 10, kraken = 10}
+  NET.SETUP_TEXT = "set up a price source (SRC <GO>)"
+  NET.routes = {}
+  NET.noData = {}
+  NET.counters = {started = 0, ok = 0, failed = 0, refused = 0}
+
+  local subs, order, planners = {}, {}, {}
+  local jobs, health, spent = {}, {}, {}
+  local ctx = {open = false}
+  local core = {avail = true, states = {}}
+  local dayCache
+
+  ---------------------------------------------------------------- subscriptions
+  function NET.subscribe(owner, spec)
+    assert(type(owner) == "string" and type(spec) == "table" and type(spec.kind) == "string", "NET.subscribe args")
+    local s = {}
+    for k, v in pairs(spec) do s[k] = v end
+    s.owner = owner
+    if s.visible == nil then s.visible = true end
+    if not subs[owner] then order[#order + 1] = owner end
+    subs[owner] = s
+    return s
+  end
+
+  function NET.unsubscribe(owner)
+    if not subs[owner] then return false end
+    subs[owner] = nil
+    for i, o in ipairs(order) do
+      if o == owner then
+        table.remove(order, i)
+        break
+      end
+    end
+    return true
+  end
+
+  function NET.setVisible(owner, visible)
+    local s = subs[owner]
+    if s then s.visible = visible and true or false end
+  end
+
+  function NET.subscription(owner) return subs[owner] end
+  function NET.subscriptionCount() return #order end
+
+  function NET.setOpen(open) ctx.open = open and true or false end
+  function NET.isOpen() return ctx.open end
+  U.on("terminal", function(open) NET.setOpen(open) end)
+
+  -- True on the player's own turn in a match.
+  function NET.myTurn()
+    if not (wum.game and wum.game.turn) then return false end
+    local ok, t = pcall(wum.game.turn)
+    return ok and type(t) == "table" and t.mine == true
+  end
+
+  -- The priority a subscription polls at now, or false when it must not poll: hidden panels never; a closed terminal
+  -- only for the tape; on my own turn only the tape and at low priority.
+  local function gate(spec, mine)
+    if spec.visible == false then return false end
+    local tapeOn = spec.tape and CFG.get("tape") ~= "off"
+    if mine then return tapeOn and "low" or false end
+    if ctx.open or spec.always or tapeOn then return "normal" end
+    return false
+  end
+
+  -- The active subscriptions of a kind: {{spec, prio}, ...} in subscription order.
+  function NET.collect(kind)
+    local out = {}
+    local mine = NET.myTurn()
+    for _, o in ipairs(order) do
+      local s = subs[o]
+      if s.kind == kind then
+        local prio = gate(s, mine)
+        if prio then out[#out + 1] = {spec = s, prio = prio} end
+      end
+    end
+    return out
+  end
+
+  -- Refresh period of a security, from the setting (crypto at most 30 s).
+  function NET.refreshSecs(sec)
+    local r = tonumber(CFG.get("refresh")) or 60
+    if sec and sec.feed == "coinbase" then return math.min(r, 30) end
+    return r
+  end
+
+  -- The distinct securities of the active quote subscriptions that pass `accept(sec)`, in first-seen order:
+  -- {{sec, sym, every, prio}, ...}. One security shown in three panels is one entry with the shortest period.
+  function NET.quoteSet(accept)
+    local items, byKey = {}, {}
+    for _, e in ipairs(NET.collect("quote")) do
+      for _, sec in ipairs(e.spec.secs or {}) do
+        if sec.sym and (not accept or accept(sec)) then
+          local it = byKey[sec.sym]
+          local every = e.spec.every or NET.refreshSecs(sec)
+          if not it then
+            it = {sec = sec, sym = sec.sym, every = every, prio = e.prio}
+            byKey[sec.sym] = it
+            items[#items + 1] = it
+          else
+            if every < it.every then it.every = every end
+            if e.prio == "normal" then it.prio = "normal" end
+          end
+        end
+      end
+    end
+    return items
+  end
+
+  ---------------------------------------------------------------- what core says
+  function NET.refreshCore()
+    core.avail, core.reason, core.states = true, nil, {}
+    if not wum.net then
+      core.avail, core.reason = false, "unavailable"
+      return
+    end
+    local ok, a, why = pcall(wum.net.available)
+    if ok and a ~= true then core.avail, core.reason = false, why or "disabled" end
+    local ok2, list = pcall(wum.net.sources)
+    if ok2 and type(list) == "table" then
+      for _, s in ipairs(list) do core.states[s.id] = s.state end
+    end
+  end
+
+  local function h(source)
+    local x = health[source]
+    if not x then
+      x = {fails = 0, nextAt = 0}
+      health[source] = x
+    end
+    return x
+  end
+
+  -- {state = "ok" | "cooling" | "setup", reason, retryIn, fails, lastError}
+  function NET.sourceStatus(source, now)
+    now = now or os.time()
+    local x = h(source)
+    local r = {fails = x.fails, lastError = x.lastError}
+    if not core.avail then
+      r.state, r.reason = "setup", core.reason
+      return r
+    end
+    local cs = core.states[source]
+    if cs == "needs-key" or cs == "needs-contact" or cs == "not-allowed" then
+      r.state, r.reason = "setup", cs
+    elseif cs == "cooldown" then
+      r.state, r.reason = "cooling", "cooldown"
+    elseif x.nextAt > now then
+      r.state, r.reason, r.retryIn = "cooling", "backoff", x.nextAt - now
+    else
+      r.state = "ok"
+    end
+    return r
+  end
+
+  ---------------------------------------------------------------- budgets
+  local function today(now) return os.date("!%Y-%m-%d", now) end
+
+  local function loadDay(now)
+    local d = today(now)
+    if dayCache and dayCache.day == d then return dayCache end
+    local saved = wum.storage.get("net.day")
+    if type(saved) == "table" and saved.day == d and type(saved.n) == "table" then
+      dayCache = saved
+    else
+      dayCache = {day = d, n = {}}
+    end
+    return dayCache
+  end
+
+  function NET.usedToday(source, now)
+    return loadDay(now or os.time()).n[source] or 0
+  end
+
+  local function windowSum(source, now)
+    local l, keep, n = spent[source], {}, 0
+    if not l then return 0 end
+    for _, e in ipairs(l) do
+      if now - e[1] < 60 then
+        n = n + e[2]
+        keep[#keep + 1] = e
+      end
+    end
+    spent[source] = keep
+    return n
+  end
+
+  function NET.windowCredits(source, now) return windowSum(source, now or os.time()) end
+
+  function NET.canSpend(source, credits, now)
+    local b = NET.BUDGET[source] or {perMin = 10}
+    if windowSum(source, now) + credits > b.perMin then return false, "minute" end
+    if b.perDay and NET.usedToday(source, now) + credits > b.perDay then return false, "day" end
+    return true
+  end
+
+  local function spend(source, credits, now)
+    local l = spent[source]
+    if not l then
+      l = {}
+      spent[source] = l
+    end
+    l[#l + 1] = {now, credits}
+    local b = NET.BUDGET[source]
+    if b and b.perDay then
+      local d = loadDay(now)
+      d.n[source] = (d.n[source] or 0) + credits
+      wum.storage.set("net.day", d)
+    end
+  end
+
+  ---------------------------------------------------------------- outcome bookkeeping
+  local function succeed(source, now)
+    local x = h(source)
+    x.fails, x.nextAt, x.lastError, x.lastOk = 0, 0, nil, now
+    NET.counters.ok = NET.counters.ok + 1
+  end
+
+  -- A failure (or a stale answer): 60 s, 120, 240, 480, then 900 at most; Retry-After counts when it is longer.
+  local function fail(source, res, now)
+    local x = h(source)
+    x.fails = x.fails + 1
+    local delay = math.min(NET.BACKOFF_MAX, NET.BACKOFF_FIRST * (1 << math.min(x.fails - 1, 10)))
+    if type(res.retryAfter) == "number" then delay = math.max(delay, math.min(res.retryAfter, NET.BACKOFF_MAX)) end
+    x.nextAt = now + delay
+    x.lastError = res.error or "error"
+    x.lastMessage = res.message
+    NET.counters.failed = NET.counters.failed + 1
+    U.dlog("source", source, "failed:", x.lastError, "retry in", delay, "s")
+  end
+
+  ---------------------------------------------------------------- the planner registry and the tick
+  -- A planner returns jobs: {id, source, cost?, every, sig?, path, query, onData(data, res), ttl?, decode?}.
+  function NET.addPlanner(fn) planners[#planners + 1] = fn end
+
+  -- Job makers: one function per (kind, feed) for the subscriptions that are one job each (a series, a security's
+  -- meta, a screener). The adapters register them; the feed of a kind without a security is "-".
+  NET.makers = {series = {}, meta = {}, screener = {}}
+  function NET.maker(kind, feed, fn) NET.makers[kind][feed] = fn end
+
+  NET.addPlanner(function(now)
+    local out = {}
+    for _, kind in ipairs{"series", "meta", "screener"} do
+      for _, e in ipairs(NET.collect(kind)) do
+        local mk = NET.makers[kind][e.spec.sec and e.spec.sec.feed or "-"]
+        local job = mk and mk(e.spec, now)
+        if job then
+          job.prio = e.prio
+          out[#out + 1] = job
+        end
+      end
+    end
+    return out
+  end)
+
+  local REFUSED_SETUP = {consent = true, ["not-allowed"] = true, disabled = true, offline = true, undeclared = true,
+    ["needs-key"] = true, ["needs-contact"] = true, unavailable = true}
+
+  local function start(job, st, prio, now)
+    local req = {path = job.path, query = job.query, decode = job.decode or "json", priority = prio}
+    local ttl = job.ttl or math.floor(job.every / 2)
+    req.ttl = math.max(ttl, NET.MINTTL[job.source] or 10)
+    st.sig = job.sig
+    local id, why = wum.net.fetch(job.source, req, function(res)
+      st.inflight = nil
+      local t = os.time()
+      if res.ok then
+        -- onData may return false, error, retryAfter: the answer arrived but says no (a rate-limit message in a 200).
+        local ok, kept, why, wait = pcall(job.onData, res.data, res)
+        if not ok then
+          U.log("error", "job", job.id, kept)
+          fail(job.source, {error = "decode"}, t)
+        elseif kept == false then
+          fail(job.source, {error = why or "decode", retryAfter = wait}, t)
+        elseif res.stale then
+          fail(job.source, {error = "stale"}, t)
+        else
+          succeed(job.source, t)
+        end
+      elseif res.error ~= "cancelled" then
+        -- A job may take an error as its own (a 404 for one unknown pair is no reason to cool a source down).
+        local own = job.onError and job.onError(res)
+        if not own then fail(job.source, res, t) end
+      end
+    end)
+    if not id then
+      NET.counters.refused = NET.counters.refused + 1
+      if why == "busy" then return false end
+      st.lastAt = now
+      if REFUSED_SETUP[why] then
+        NET.refreshCore()
+      else
+        U.log("error", "job", job.id, "refused:", tostring(why))
+        fail(job.source, {error = tostring(why)}, now)
+      end
+      return false
+    end
+    st.inflight, st.lastAt, st.force = id, now, nil
+    spend(job.source, job.cost or 1, now)
+    NET.counters.started = NET.counters.started + 1
+    return true
+  end
+
+  -- One scheduler step. Returns the number of requests started.
+  function NET.tick(now)
+    now = now or os.time()
+    NET.refreshCore()
+    if not core.avail or not wum.net then return 0 end
+    local list = {}
+    for _, p in ipairs(planners) do
+      local ok, js = pcall(p, now)
+      if ok and type(js) == "table" then
+        for _, j in ipairs(js) do list[#list + 1] = j end
+      elseif not ok then
+        U.log("error", "planner", js)
+      end
+    end
+    local due = {}
+    for _, job in ipairs(list) do
+      local st = jobs[job.id]
+      if not st then
+        st = {}
+        jobs[job.id] = st
+      end
+      if not st.inflight and (st.lastAt == nil or st.sig ~= job.sig or st.force or now - st.lastAt >= job.every) then
+        due[#due + 1] = {job = job, st = st}
+      end
+    end
+    table.sort(due, function(a, b)
+      local x, y = a.st.lastAt or -1, b.st.lastAt or -1
+      if x ~= y then return x < y end
+      return a.job.id < b.job.id
+    end)
+    local started = 0
+    for _, d in ipairs(due) do
+      if started >= NET.MAX_PER_TICK then break end
+      local job, st = d.job, d.st
+      if NET.sourceStatus(job.source, now).state == "ok" and NET.canSpend(job.source, job.cost or 1, now) then
+        local prio = job.prio or "normal"
+        if prio == "normal" and st.lastAt == nil then prio = "high" end
+        if start(job, st, prio, now) then started = started + 1 end
+      end
+    end
+    return started
+  end
+
+  -- Makes every job due on the next tick (a manual refresh), or only the jobs whose id starts with `prefix`.
+  function NET.poke(prefix)
+    for id, st in pairs(jobs) do
+      if not prefix or id:sub(1, #prefix) == prefix then st.force = true end
+    end
+  end
+
+  -- Forgets every job, back-off and budget (tests, and after the player changes the price source).
+  function NET.reset()
+    jobs, health, spent, dayCache = {}, {}, {}, nil
+    NET.noData = {}
+    NET.counters = {started = 0, ok = 0, failed = 0, refused = 0}
+  end
+
+  function NET.jobState(id) return jobs[id] end
+
+  ---------------------------------------------------------------- what a price cell says
+  -- routes[feed](sec) -> {source ids in order of preference} | nil, text. The adapters register them.
+  -- Returns a state and the cell's text:
+  --   ok      a fresh quote           stale   an old quote and no live source     wait    loading
+  --   cooling the source backs off    setup   no usable source (the text says how to fix it)   nodata  not offered
+  function NET.priceState(sec, now)
+    now = now or os.time()
+    local route = NET.routes[sec.feed]
+    if not route then return "nodata", "no data" end
+    local sources, text, state = route(sec)
+    if not sources then return state or "setup", text or NET.SETUP_TEXT end
+    local anyOk, anyCool, dayLimit = false, false, false
+    for _, s in ipairs(sources) do
+      local st = NET.sourceStatus(s, now)
+      if st.state == "ok" then
+        local can, why = NET.canSpend(s, 1, now)
+        if can or why ~= "day" then anyOk = true else dayLimit = true end
+      elseif st.state == "cooling" then
+        anyCool = true
+      end
+    end
+    local limitText = "daily request limit reached"
+    local q = MODEL.quote(sec.sym)
+    if q and q.last then
+      if anyOk or not MODEL.isOld(sec.sym, now, 600) then return "ok", nil end
+      return "stale", dayLimit and limitText or anyCool and "source cooling down" or (text or NET.SETUP_TEXT)
+    end
+    if dayLimit and not anyOk then return "cooling", limitText end
+    if anyOk then
+      if NET.noData[sec.sym] then return "nodata", "no data" end
+      return "wait", "loading"
+    end
+    if anyCool then return "cooling", "source cooling down" end
+    return "setup", text or NET.SETUP_TEXT
+  end
+
+  ---------------------------------------------------------------- start
+  -- Consent, a key or a contact changed: forget the back-off and look again. A source going into or out of its
+  -- cooldown only refreshes what core says.
+  local function onNetEvent(ev)
+    NET.refreshCore()
+    if type(ev) == "table" and ev.type == "source" then return end
+    for _, x in pairs(health) do
+      if x.fails > 0 and x.nextAt > 0 then x.nextAt = 0 end
+    end
+    NET.poke()
+  end
+  if wum.events and wum.events.on then wum.events.on("melange.net", U.guard("net.event", onNetEvent)) end
+  NET.refreshCore()
+  wum.timers.every(1, U.guard("net.tick", function() NET.tick(os.time()) end))
+end
+
+-- ==== src/32_src_equity.lua ====
+-- Equity, index, FX and futures prices: the Yahoo adapter (yahoo-chart: spark, chart, screener) and the Twelve Data
+-- adapter (quote, time_series), with the provider switch.
+--
+-- The `equitySource` setting picks one: "yahoo" (the default, a high-risk source the player turns on), "twelvedata"
+-- (a free key the player pastes in core; 8 credits a minute and 800 a day) or "none". With "none", or with the chosen
+-- source not allowed, every price cell reads "set up a price source (SRC <GO>)" and the rest of CHOAM (crypto, rates,
+-- news, filings) goes on.
+--
+-- Everything here is parsing and request building. Nothing reaches a host except through the scheduler (30_net),
+-- and the quotes and series land in MODEL under the Yahoo form of the symbol whichever provider answered.
+do
+  -- MODEL (40_model) loads after this fragment, so it is looked up when called.
+  local function num(v) return MODEL.num(v) end
+
+  -- CHOAM range -> Yahoo range and interval, Twelve Data interval and bar count.
+  NET.RANGES = {
+    ["1D"] = {"1d", "5m", "5min", 96},
+    ["5D"] = {"5d", "15m", "15min", 130},
+    ["1M"] = {"1mo", "1d", "1day", 23},
+    ["3M"] = {"3mo", "1d", "1day", 66},
+    ["6M"] = {"6mo", "1d", "1day", 130},
+    ["YTD"] = {"ytd", "1d", "1day", 260},
+    ["1Y"] = {"1y", "1d", "1day", 252},
+    ["2Y"] = {"2y", "1d", "1day", 504},
+    ["5Y"] = {"5y", "1wk", "1week", 262},
+    ["10Y"] = {"10y", "1wk", "1week", 523},
+    MAX = {"max", "1mo", "1month", 600},
+  }
+  -- Yahoo interval -> Twelve Data interval (nil: Twelve Data has none).
+  NET.TD_INTERVAL = {["1m"] = "1min", ["5m"] = "5min", ["15m"] = "15min", ["30m"] = "30min", ["60m"] = "1h",
+    ["1d"] = "1day", ["1wk"] = "1week", ["1mo"] = "1month"}
+
+  -- The (range, interval) a series spec means: {rangeToken, yahooRange, yahooInterval, tdInterval, tdSize, intraday}.
+  function NET.seriesSpec(spec)
+    local token = tostring(spec.range or "1Y"):upper()
+    local r = NET.RANGES[token] or NET.RANGES["1Y"]
+    if not NET.RANGES[token] then token = "1Y" end
+    local interval = spec.interval and tostring(spec.interval):lower() or r[2]
+    local td = NET.TD_INTERVAL[interval]
+    local intraday = interval:match("m$") ~= nil and interval ~= "1mo"
+    return {token = token, range = r[1], interval = interval, td = td, tdSize = r[4], intraday = intraday}
+  end
+
+  -- The model key a series spec ends up under (charts read MODEL.series(NET.seriesKeyOf(...))).
+  function NET.seriesKeyOf(sec, range, interval)
+    local s = NET.seriesSpec({range = range, interval = interval})
+    return MODEL.seriesKey(sec.sym, s.token, s.interval)
+  end
+
+  local function lastNum(arr)
+    if type(arr) ~= "table" then return nil end
+    for i = #arr, 1, -1 do
+      local v = num(arr[i])
+      if v ~= nil then return v, i end
+    end
+  end
+
+  local function closesOf(e)
+    local q = type(e.indicators) == "table" and type(e.indicators.quote) == "table" and e.indicators.quote[1]
+    if type(q) == "table" then return q, e.timestamp end
+    return e, e.timestamp
+  end
+
+  ---------------------------------------------------------------- Yahoo
+  NET.yahoo = {}
+  local Y = NET.yahoo
+
+  -- Spark answers come in two shapes: {SYM = {timestamp, close, previousClose, ...}, ...} (now) and
+  -- {spark = {result = {{symbol, response = {{meta, timestamp, indicators}}}}}} (before). Returns
+  -- {[sym] = {close = {...}, prev, time}}.
+  function Y.sparkEntries(data)
+    local out = {}
+    if type(data) ~= "table" then return out end
+    local sp = data.spark
+    if type(sp) == "table" and type(sp.result) == "table" then
+      for _, r in ipairs(sp.result) do
+        local resp = type(r.response) == "table" and r.response[1]
+        if type(r.symbol) == "string" and type(resp) == "table" then
+          local q, ts = closesOf(resp)
+          local meta = type(resp.meta) == "table" and resp.meta or {}
+          out[r.symbol] = {close = q.close, ts = ts, prev = num(meta.previousClose) or num(meta.chartPreviousClose)}
+        end
+      end
+      return out
+    end
+    for sym, e in pairs(data) do
+      if type(sym) == "string" and type(e) == "table" and type(e.close) == "table" then
+        out[sym] = {close = e.close, ts = e.timestamp, prev = num(e.previousClose) or num(e.chartPreviousClose)}
+      end
+    end
+    return out
+  end
+
+  -- Puts a spark answer into MODEL: last, change against the previous close, the time of the last print and the
+  -- spark line. Symbols that were asked for and did not come back are marked in NET.noData.
+  function Y.applySpark(data, syms, now)
+    local entries = Y.sparkEntries(data)
+    local got = 0
+    for _, sym in ipairs(syms) do
+      local e = entries[sym]
+      local last, idx = lastNum(e and e.close)
+      if last then
+        local t = type(e.ts) == "table" and num(e.ts[idx]) or nil
+        MODEL.putQuote(sym, {last = last, prev = e.prev, time = t}, "yahoo", now)
+        MODEL.putSpark(sym, e.close)
+        NET.noData[sym] = nil
+        got = got + 1
+      else
+        NET.noData[sym] = true
+      end
+    end
+    return got
+  end
+
+  -- meta.dataGranularity is seconds in a spark answer and a token ("5m", "1d", "1wk") in a chart answer.
+  local UNIT = {m = 60, h = 3600, d = 86400, wk = 604800, mo = 2592000}
+  function Y.granSecs(g)
+    if type(g) == "number" then return g end
+    if type(g) ~= "string" then return nil end
+    local n, u = g:match("^(%d+)(%a+)$")
+    return n and UNIT[u] and tonumber(n) * UNIT[u] or nil
+  end
+
+  -- A chart answer -> raw series arrays plus the meta as quote fields. Returns nil, message when Yahoo says no.
+  function Y.parseChart(data, range)
+    local c = type(data) == "table" and data.chart
+    if type(c) ~= "table" then return nil, "no chart" end
+    local r = type(c.result) == "table" and c.result[1]
+    if type(r) ~= "table" then
+      local msg = type(c.error) == "table" and c.error.description or "no result"
+      return nil, msg
+    end
+    local meta = type(r.meta) == "table" and r.meta or {}
+    local q = closesOf(r)
+    local prev = num(meta.previousClose)
+    if prev == nil and range == "1d" then prev = num(meta.chartPreviousClose) end
+    local quote = {last = meta.regularMarketPrice, prev = prev, high = meta.regularMarketDayHigh,
+      low = meta.regularMarketDayLow, vol = meta.regularMarketVolume, time = meta.regularMarketTime,
+      cur = meta.currency, name = meta.longName or meta.shortName, hi52 = meta.fiftyTwoWeekHigh,
+      lo52 = meta.fiftyTwoWeekLow, exch = meta.fullExchangeName or meta.exchangeName}
+    local raw = {t = r.timestamp, o = q.open, h = q.high, l = q.low, c = q.close, v = q.volume,
+      gran = Y.granSecs(meta.dataGranularity), tz = meta.exchangeTimezoneName, cur = meta.currency}
+    return raw, quote
+  end
+
+  function Y.parseScreener(data)
+    local f = type(data) == "table" and data.finance
+    local res = type(f) == "table" and type(f.result) == "table" and f.result[1]
+    if type(res) ~= "table" or type(res.quotes) ~= "table" then return nil end
+    local rows = {}
+    for _, q in ipairs(res.quotes) do
+      rows[#rows + 1] = {sym = q.symbol, name = q.shortName or q.longName, last = q.regularMarketPrice,
+        chg = q.regularMarketChange, chgPct = q.regularMarketChangePercent, vol = q.regularMarketVolume,
+        mcap = q.marketCap}
+    end
+    return rows
+  end
+
+  ---------------------------------------------------------------- Twelve Data
+  NET.twelve = {}
+  local T = NET.twelve
+
+  -- The Twelve Data symbol of a security, or nil when the free plan does not carry it: US-listed equities and
+  -- currency pairs only (indices, futures and foreign exchanges are not offered).
+  function T.symbolOf(sec)
+    if sec.key == "EQUITY" then
+      local ex = DATA.exchanges[sec.exch or "US"]
+      if ex and ex[1] == "" and sec.ticker then return (sec.ticker:gsub("%-", ".")) end
+    elseif sec.key == "CRNCY" and sec.base and sec.quote then
+      return sec.base .. "/" .. sec.quote
+    end
+  end
+
+  -- "2026-11-25 15:55:00" or "2026-11-25" (UTC, we ask for timezone=UTC) -> unix seconds.
+  function T.parseTime(s)
+    if type(s) ~= "string" then return nil end
+    local d, hh, mm, ss = s:match("^(%d%d%d%d%-%d%d%-%d%d)[ T]?(%d*):?(%d*):?(%d*)")
+    local base = d and U.parseDate(d)
+    if not base then return nil end
+    return base + (tonumber(hh) or 0) * 3600 + (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+  end
+
+  -- An error answer {code, message, status = "error"}: kind, retryAfter.
+  local function tdError(d)
+    local code = num(d.code)
+    if code == 429 then return "rate", 60 end
+    if code == 401 or code == 403 then return "blocked" end
+    return "status"
+  end
+
+  -- Applies a /quote answer (flat for one symbol, keyed by symbol for several). `bySym` maps the Twelve Data symbol
+  -- to the Yahoo-form key. Returns true, or false, kind, retryAfter when the whole answer is an error.
+  function T.applyQuote(data, bySym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local entries = {}
+    if data.status == "error" then
+      -- The whole answer is an error: a rate limit or a bad key backs the source off; anything else (an unknown
+      -- symbol in a one-symbol request) just has no data.
+      local kind, wait = tdError(data)
+      if kind ~= "status" then return false, kind, wait end
+      for _, ysym in pairs(bySym) do NET.noData[ysym] = true end
+      return true
+    elseif type(data.symbol) == "string" then
+      entries[data.symbol] = data
+    else
+      for k, v in pairs(data) do
+        if type(k) == "string" and type(v) == "table" then entries[k] = v end
+      end
+    end
+    for tsym, ysym in pairs(bySym) do
+      local e = entries[tsym]
+      if type(e) ~= "table" or e.status == "error" then
+        if type(e) == "table" and num(e.code) == 429 then return false, "rate", 60 end
+        NET.noData[ysym] = true
+      else
+        local w = type(e.fifty_two_week) == "table" and e.fifty_two_week or {}
+        MODEL.putQuote(ysym, {last = e.close, prev = e.previous_close, open = e.open, high = e.high, low = e.low,
+          vol = e.volume, chg = e.change, chgPct = e.percent_change, cur = e.currency, name = e.name,
+          exch = e.exchange, time = e.timestamp or T.parseTime(e.datetime), hi52 = w.high, lo52 = w.low},
+          "twelvedata", now)
+        NET.noData[ysym] = nil
+      end
+    end
+    return true
+  end
+
+  -- A /time_series answer -> raw arrays (newest first in the answer; MODEL puts them in order).
+  function T.parseSeries(data)
+    if type(data) ~= "table" then return nil, "decode" end
+    if data.status == "error" then return nil, tdError(data) end
+    local vals = data.values
+    if type(vals) ~= "table" then return nil, "no values" end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(vals) do
+      raw.t[i], raw.o[i], raw.h[i], raw.l[i], raw.c[i], raw.v[i] = T.parseTime(r.datetime), r.open, r.high, r.low,
+        r.close, r.volume
+    end
+    local meta = type(data.meta) == "table" and data.meta or {}
+    raw.cur, raw.tz = meta.currency, "UTC"
+    return raw
+  end
+
+  -- Seconds one full refresh of `n` symbols takes at 8 credits a minute (the status line says so).
+  function T.cycleSecs(n)
+    local perMin = NET.BUDGET.twelvedata.perMin
+    return math.max(60, math.ceil(n / perMin) * 60)
+  end
+
+  ---------------------------------------------------------------- routes
+  NET.routes.quote = function(sec)
+    local p = CFG.get("equitySource")
+    if p == "none" then return nil, NET.SETUP_TEXT end
+    if p == "twelvedata" then
+      if T.symbolOf(sec) then return {"twelvedata"} end
+      return nil, "n/a with Twelve Data", "nodata"
+    end
+    return {"yahoo-chart"}
+  end
+
+  ---------------------------------------------------------------- planners
+  local function chunks(items, size)
+    table.sort(items, function(a, b) return a.sym < b.sym end)
+    local out = {}
+    for i = 1, #items, size do
+      local c = {}
+      for j = i, math.min(i + size - 1, #items) do c[#c + 1] = items[j] end
+      out[#out + 1] = c
+    end
+    return out
+  end
+
+  local function chunkPlan(c)
+    local syms, every, prio = {}, math.huge, "low"
+    for _, it in ipairs(c) do
+      syms[#syms + 1] = it.sym
+      if it.every < every then every = it.every end
+      if it.prio == "normal" then prio = "normal" end
+    end
+    return syms, every, prio
+  end
+
+  -- Yahoo: every visible quote is part of one spark request per 20 symbols.
+  NET.YAHOO_BATCH = 20
+  NET.addPlanner(function(now)
+    if CFG.get("equitySource") ~= "yahoo" then return {} end
+    local out = {}
+    local items = NET.quoteSet(function(sec) return sec.feed == "quote" end)
+    for i, c in ipairs(chunks(items, NET.YAHOO_BATCH)) do
+      local syms, every, prio = chunkPlan(c)
+      out[#out + 1] = {id = "yq:" .. i, source = "yahoo-chart", every = every, prio = prio,
+        sig = table.concat(syms, ","), path = "/v8/finance/spark",
+        query = {symbols = table.concat(syms, ","), range = "1d", interval = "15m"},
+        onData = function(data) Y.applySpark(data, syms, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Twelve Data: up to 8 symbols a request, one credit each, paced by the budget (8 a minute). A closed market
+  -- with quotes in hand is polled hourly, which saves the 800 a day.
+  NET.TD_BATCH = 8
+  NET.addPlanner(function(now)
+    if CFG.get("equitySource") ~= "twelvedata" then return {} end
+    local items = NET.quoteSet(function(sec) return sec.feed == "quote" and T.symbolOf(sec) ~= nil end)
+    local closed = U.marketStatus(now) == "closed"
+    local out = {}
+    local cycle = T.cycleSecs(#items)
+    for i, c in ipairs(chunks(items, NET.TD_BATCH)) do
+      local syms, every, prio = chunkPlan(c)
+      local tdSyms, bySym, have = {}, {}, true
+      for _, it in ipairs(c) do
+        local ts = T.symbolOf(it.sec)
+        tdSyms[#tdSyms + 1] = ts
+        bySym[ts] = it.sym
+        if not (MODEL.quote(it.sym) and MODEL.quote(it.sym).last) then have = false end
+      end
+      every = math.max(every, cycle)
+      if closed and have then every = math.max(every, 3600) end
+      out[#out + 1] = {id = "tq:" .. i, source = "twelvedata", cost = #c, every = every, prio = prio,
+        sig = table.concat(syms, ","), path = "/quote", query = {symbol = table.concat(tdSyms, ",")},
+        onData = function(data) return T.applyQuote(data, bySym, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Series: one chart or time_series request per subscription.
+  NET.maker("series", "quote", function(spec, now)
+    local sec = spec.sec
+    local s = NET.seriesSpec(spec)
+    local key = MODEL.seriesKey(sec.sym, s.token, s.interval)
+    local every = spec.every or (s.range == "1d" and NET.refreshSecs(sec) or 900)
+    local p = CFG.get("equitySource")
+    if p == "yahoo" then
+      return {id = "ys:" .. key, source = "yahoo-chart", every = every, sig = key,
+        path = "/v8/finance/chart/" .. sec.sym, query = {range = s.range, interval = s.interval},
+        onData = function(data)
+          local raw, quote = Y.parseChart(data, s.range)
+          if not raw then
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "yahoo"
+          MODEL.putSeries(raw)
+          if quote.last then MODEL.putQuote(sec.sym, quote, "yahoo", os.time()) end
+          NET.noData[sec.sym] = nil
+        end}
+    elseif p == "twelvedata" then
+      local ts = T.symbolOf(sec)
+      if not ts or not s.td then return nil end
+      return {id = "ts:" .. key, source = "twelvedata", every = math.max(every, 60), sig = key, path = "/time_series",
+        query = {symbol = ts, interval = s.td, outputsize = s.tdSize, timezone = "UTC"},
+        onData = function(data)
+          local raw, kind, wait = T.parseSeries(data)
+          if not raw then
+            if kind == "rate" or kind == "blocked" then return false, kind, wait end
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "twelvedata"
+          MODEL.putSeries(raw)
+          NET.noData[sec.sym] = nil
+        end}
+    end
+  end)
+
+  -- Meta of one security (name, exchange, 52-week range, day range, volume): the DES page.
+  NET.maker("meta", "quote", function(spec, now)
+    local sec = spec.sec
+    local every = spec.every or 3600
+    local p = CFG.get("equitySource")
+    if p == "yahoo" then
+      return {id = "ym:" .. sec.sym, source = "yahoo-chart", every = every, sig = sec.sym,
+        path = "/v8/finance/chart/" .. sec.sym, query = {range = "1d", interval = "1d"},
+        onData = function(data)
+          local raw, quote = Y.parseChart(data, "1d")
+          if not raw then
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          MODEL.putQuote(sec.sym, quote, "yahoo", os.time())
+        end}
+    elseif p == "twelvedata" then
+      local ts = T.symbolOf(sec)
+      if not ts then return nil end
+      return {id = "tm:" .. sec.sym, source = "twelvedata", every = math.max(every, 60), sig = sec.sym,
+        path = "/quote", query = {symbol = ts},
+        onData = function(data) return T.applyQuote(data, {[ts] = sec.sym}, os.time()) end}
+    end
+  end)
+
+  -- Screener (most active, gainers, losers): Yahoo only. Without it the MOST function ranks the bundled S&P 100 by
+  -- spark volume.
+  NET.maker("screener", "-", function(spec, now)
+    if CFG.get("equitySource") ~= "yahoo" then return nil end
+    local id = spec.id or "most_actives"
+    local count = spec.count or 25
+    return {id = "yx:" .. id, source = "yahoo-chart", every = spec.every or 300, sig = id .. count,
+      path = "/v1/finance/screener/predefined/saved", query = {scrIds = id, count = count},
+      onData = function(data)
+        local rows = Y.parseScreener(data)
+        if not rows then return false, "decode" end
+        MODEL.putScreen(id, rows, "yahoo", os.time())
+        for _, r in ipairs(rows) do
+          MODEL.putQuote(r.sym, {last = r.last, chg = r.chg, chgPct = r.chgPct, vol = r.vol, name = r.name,
+            mcap = r.mcap}, "yahoo", os.time())
+        end
+      end}
+  end)
+
+  -- A changed provider: ask again at once; the old numbers age out on their own.
+  U.on("cfg.changed", function(key)
+    if key == "equitySource" then NET.poke() end
+  end)
+end
+
+-- ==== src/33_src_crypto.lua ====
+-- Crypto prices: Coinbase Exchange (public ticker, 24 h stats and candles) with Kraken as the fallback when Coinbase
+-- is cooling down or not allowed. Both are low-risk sources that need no key. Quotes land in MODEL under the product
+-- name ("BTC-USD"), the key CMD gives a crypto security as `sym`.
+--
+-- Coinbase has no batch call, so each coin is one ticker request every 30 s plus one stats request every 5 min (the
+-- 24 h open for the change); the scheduler spreads them inside the 40 a minute budget. Kraken answers a whole batch
+-- of pairs in one call.
+do
+  local function num(v) return MODEL.num(v) end
+
+  NET.coinbase, NET.kraken = {}, {}
+  local C, K = NET.coinbase, NET.kraken
+  NET.CRYPTO_TEXT = "crypto source not available (SRC <GO>)"
+
+  -- "2026-11-26T09:30:01.643802905Z" -> unix seconds (UTC), or nil.
+  function NET.parseIso(s)
+    if type(s) ~= "string" then return nil end
+    local d, hh, mm, ss = s:match("^(%d%d%d%d%-%d%d%-%d%d)T(%d%d):(%d%d):(%d%d)")
+    local base = d and U.parseDate(d)
+    if not base then return nil end
+    return base + tonumber(hh) * 3600 + tonumber(mm) * 60 + tonumber(ss)
+  end
+
+  function NET.isoTime(t) return os.date("!%Y-%m-%dT%H:%M:%SZ", t) end
+
+  ---------------------------------------------------------------- Coinbase
+  function C.applyTicker(data, sym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local last = num(data.price)
+    if not last then return false, "decode" end
+    MODEL.putQuote(sym, {last = last, time = NET.parseIso(data.time), vol = data.volume, cur = sym:match("%-(%a+)$")},
+      "coinbase", now)
+    NET.noData[sym] = nil
+    return true
+  end
+
+  function C.applyStats(data, sym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    if not num(data.open) then return false, "decode" end
+    -- prev is the 24 h open: the change is against it
+    MODEL.putQuote(sym, {prev = data.open, high = data.high, low = data.low, vol = data.volume}, "coinbase", now)
+    return true
+  end
+
+  -- A candle is [time, low, high, open, close, volume], newest first.
+  function C.parseCandles(data)
+    if type(data) ~= "table" then return nil end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(data) do
+      if type(r) == "table" then
+        raw.t[i], raw.l[i], raw.h[i], raw.o[i], raw.c[i], raw.v[i] = r[1], r[2], r[3], r[4], r[5], r[6]
+      end
+    end
+    return raw
+  end
+
+  ---------------------------------------------------------------- Kraken
+  local KRAKEN_BASE = {BTC = "XBT", DOGE = "XDG"}
+  local KRAKEN_QUOTES = {USD = true, EUR = true, GBP = true, USDT = true, USDC = true}
+
+  -- The Kraken pair name of a crypto security, then its base and quote, or nil.
+  function K.pairOf(sec)
+    local base, quote = sec.ticker, sec.quote or "USD"
+    if not (base and KRAKEN_QUOTES[quote]) then return nil end
+    local kb = KRAKEN_BASE[base] or base
+    return kb .. quote, kb, quote
+  end
+
+  -- The entry of a Kraken result for a pair (the answer's keys are Kraken's own names: XXBTZUSD, XETHZUSD, SOLUSD).
+  local function findPair(result, kbase, quote)
+    local direct = {kbase .. quote, "X" .. kbase .. "Z" .. quote, "X" .. kbase .. "X" .. quote}
+    for _, k in ipairs(direct) do
+      if type(result[k]) == "table" then return result[k] end
+    end
+    for k, v in pairs(result) do
+      if type(v) == "table" and k ~= "last" and k:find(kbase, 1, true) and k:sub(-#quote) == quote then return v end
+    end
+  end
+
+  -- Reads the error list; returns nil when fine, else kind, retryAfter.
+  local function krakenError(data)
+    local errs = type(data) == "table" and data.error
+    if type(errs) ~= "table" or #errs == 0 then return nil end
+    local first = tostring(errs[1])
+    if first:find("Too many", 1, true) or first:find("rate limit", 1, true) then return "rate", 60 end
+    return "status"
+  end
+
+  local function nth(t, i)
+    if type(t) == "table" then return t[i] end
+  end
+
+  -- entries = {{sym, kbase, quote}, ...}. Kraken's "o" is today's open (UTC), so the change is since midnight UTC.
+  function K.applyTicker(data, entries, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local kind, wait = krakenError(data)
+    if kind == "rate" then return false, kind, wait end
+    local result = type(data.result) == "table" and data.result or {}
+    for _, e in ipairs(entries) do
+      local r = findPair(result, e.kbase, e.quote)
+      local last = r and num(nth(r.c, 1))
+      if last then
+        MODEL.putQuote(e.sym, {last = last, prev = r.o, high = nth(r.h, 2), low = nth(r.l, 2), vol = nth(r.v, 2),
+          cur = e.quote}, "kraken", now)
+        NET.noData[e.sym] = nil
+      else
+        NET.noData[e.sym] = true
+      end
+    end
+    return true
+  end
+
+  -- OHLC rows are [time, open, high, low, close, vwap, volume, count], oldest first.
+  function K.parseOhlc(data, kbase, quote)
+    if type(data) ~= "table" or krakenError(data) then return nil end
+    local result = type(data.result) == "table" and data.result or {}
+    local rows = findPair(result, kbase, quote)
+    if type(rows) ~= "table" then return nil end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(rows) do
+      if type(r) == "table" then
+        raw.t[i], raw.o[i], raw.h[i], raw.l[i], raw.c[i], raw.v[i] = r[1], r[2], r[3], r[4], r[5], r[7]
+      end
+    end
+    return raw
+  end
+
+  ---------------------------------------------------------------- routes and planners
+  NET.routes.coinbase = function(sec)
+    local out = {"coinbase"}
+    if K.pairOf(sec) then out[2] = "kraken" end
+    return out, NET.CRYPTO_TEXT
+  end
+
+  local function coinbaseOk(now) return NET.sourceStatus("coinbase", now).state == "ok" end
+
+  -- 404: this product does not exist on Coinbase. That is not the source failing.
+  local function ownNotFound(sym)
+    return function(res)
+      if res.error == "status" and res.status == 404 then
+        NET.noData[sym] = true
+        return true
+      end
+    end
+  end
+
+  NET.COINBASE_STATS_EVERY = 300
+  NET.KRAKEN_BATCH = 10
+  NET.addPlanner(function(now)
+    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
+    local out = {}
+    if #items == 0 then return out end
+    if coinbaseOk(now) then
+      for _, it in ipairs(items) do
+        local pair = it.sec.cb
+        local path = "/products/" .. pair
+        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
+          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
+        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
+          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
+      end
+      return out
+    end
+    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
+    local ks = {}
+    for _, it in ipairs(items) do
+      local pair, kbase, quote = K.pairOf(it.sec)
+      if pair then
+        ks[#ks + 1] = {sym = it.sym, pair = pair, kbase = kbase, quote = quote, every = it.every, prio = it.prio}
+      end
+    end
+    table.sort(ks, function(a, b) return a.pair < b.pair end)
+    for i = 1, #ks, NET.KRAKEN_BATCH do
+      local batch, names, every, prio = {}, {}, math.huge, "low"
+      for j = i, math.min(i + NET.KRAKEN_BATCH - 1, #ks) do
+        batch[#batch + 1] = ks[j]
+        names[#names + 1] = ks[j].pair
+        if ks[j].every < every then every = ks[j].every end
+        if ks[j].prio == "normal" then prio = "normal" end
+      end
+      out[#out + 1] = {id = "kq:" .. ((i - 1) // NET.KRAKEN_BATCH + 1), source = "kraken", every = every,
+        prio = prio, sig = table.concat(names, ","), path = "/0/public/Ticker",
+        query = {pair = table.concat(names, ",")}, onData = function(data) return K.applyTicker(data, batch, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Series: Coinbase candles (at most 300 a request), else Kraken OHLC. Granularity in seconds and the span the
+  -- range means.
+  local YGRAN = {["1m"] = 60, ["5m"] = 300, ["15m"] = 900, ["60m"] = 3600, ["1d"] = 86400}
+  local RANGE_GRAN = {["1D"] = {300, 86400}, ["5D"] = {3600, 5 * 86400}, ["1M"] = {21600, 30 * 86400},
+    ["3M"] = {86400, 90 * 86400}, ["6M"] = {86400, 180 * 86400}}
+  local DAY = 86400
+
+  local function candleWindow(spec, s, now)
+    local gran, span
+    if spec.interval and YGRAN[s.interval] then
+      gran = YGRAN[s.interval]
+      span = gran * 300
+    else
+      local r = RANGE_GRAN[s.token]
+      if r then
+        gran, span = r[1], r[2]
+      elseif s.token == "YTD" then
+        local y = U.nyTime(now).year
+        gran = DAY
+        span = math.min(300 * DAY, now - (U.parseDate(y .. "-01-01") or now - 300 * DAY))
+      else
+        gran, span = DAY, 300 * DAY
+      end
+    end
+    local stop = (now // gran + 1) * gran
+    return gran, stop - span, stop
+  end
+
+  local KRAKEN_INTERVAL = {[60] = 1, [300] = 5, [900] = 15, [1800] = 30, [3600] = 60, [21600] = 240, [86400] = 1440}
+
+  NET.maker("series", "coinbase", function(spec, now)
+    local sec = spec.sec
+    if not sec.cb then return nil end
+    local s = NET.seriesSpec(spec)
+    local key = MODEL.seriesKey(sec.sym, s.token, s.interval)
+    local every = spec.every or (s.range == "1d" and NET.refreshSecs(sec) or 900)
+    local gran, from, stop = candleWindow(spec, s, now)
+    local function put(raw, src)
+      raw.sym, raw.range, raw.interval, raw.key, raw.src, raw.gran = sec.sym, s.token, s.interval, key, src, gran
+      MODEL.putSeries(raw)
+      NET.noData[sec.sym] = nil
+    end
+    if coinbaseOk(now) then
+      return {id = "cc:" .. key, source = "coinbase", every = every, sig = key .. "|" .. gran,
+        path = "/products/" .. sec.cb .. "/candles",
+        query = {granularity = gran, start = NET.isoTime(from), ["end"] = NET.isoTime(stop)},
+        onError = ownNotFound(sec.sym),
+        onData = function(data)
+          local raw = C.parseCandles(data)
+          if not raw then return false, "decode" end
+          put(raw, "coinbase")
+        end}
+    end
+    local pair, kbase, quote = K.pairOf(sec)
+    local kint = KRAKEN_INTERVAL[gran]
+    if not (pair and kint) then return nil end
+    return {id = "kc:" .. key, source = "kraken", every = every, sig = key .. "|" .. gran, path = "/0/public/OHLC",
+      query = {pair = pair, interval = kint, since = from},
+      onData = function(data)
+        local raw = K.parseOhlc(data, kbase, quote)
+        if not raw then return false, "decode" end
+        put(raw, "kraken")
+      end}
+  end)
+end
+
+-- ==== src/40_model.lua ====
+-- MODEL (src/40_model.lua): what the adapters learned, in the shapes the panels read.
+--
+--   Quote   {sym, name, last, chg, chgPct, open, high, low, prev, vol, cur, time, hi52, lo52, exch, src, fetchedAt,
+--            rev, stale, flash = {dir, at}}
+--   Series  {key, sym, range, interval, gran, t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, n, tz, cur, src,
+--            fetchedAt, rev}      parallel arrays, ascending in time, one entry per bar
+--   Spark   a plain array of closes per symbol (for the little graphs)
+--
+-- Values are rebuilt only when data arrives, and every record carries a revision number: panels and charts cache
+-- their geometry under (series key, series.rev, rect, range, style) and rebuild only when that string changes
+-- (MODEL.geomKey). Nothing here draws or fetches.
+do
+  local FLASH_SECS = 1.2
+  local MAX_BARS = 5000
+  local MAX_SERIES = 24
+  local MAX_SPARK = 400
+
+  MODEL.FLASH_SECS = FLASH_SECS
+  MODEL.quotes, MODEL.sparks, MODEL.seriesByKey = {}, {}, {}
+  MODEL.rev = 0
+
+  -- The clock the flash runs on. The shell may swap in a smoother one; the default is whole seconds.
+  function MODEL.clock() return os.time() end
+
+  -- A usable number: Yahoo and friends send JSON null (a sentinel table) for a bar without trades, and Twelve Data
+  -- sends numbers as strings.
+  function MODEL.num(v)
+    if type(v) == "string" then v = tonumber(v) end
+    if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
+    return v
+  end
+  local num = MODEL.num
+
+  local function bump(rec)
+    MODEL.rev = MODEL.rev + 1
+    rec.rev = MODEL.rev
+  end
+
+  ---------------------------------------------------------------- quotes
+  local FIELDS = {"name", "last", "chg", "chgPct", "open", "high", "low", "prev", "vol", "cur", "time", "hi52", "lo52",
+    "exch", "delayMin", "mcap"}
+  local TEXT = {name = true, cur = true, exch = true}
+
+  function MODEL.quote(sym) return MODEL.quotes[sym] end
+
+  -- Merges the fields that are present into the quote of `sym` (a spark answer must not wipe the day's high and
+  -- low that a chart answer gave). chg and chgPct are derived from last and prev when missing. A changed last
+  -- starts the flash. Returns the quote.
+  function MODEL.putQuote(sym, f, src, now)
+    local q = MODEL.quotes[sym]
+    if not q then
+      q = {sym = sym}
+      MODEL.quotes[sym] = q
+    end
+    local oldLast = q.last
+    for _, k in ipairs(FIELDS) do
+      local v = f[k]
+      if TEXT[k] then
+        if type(v) == "string" and v ~= "" then q[k] = v end
+      else
+        v = num(v)
+        if v ~= nil then q[k] = v end
+      end
+    end
+    if f.chg == nil and f.chgPct == nil and q.last and q.prev and q.prev ~= 0 then
+      q.chg = q.last - q.prev
+      q.chgPct = q.chg / q.prev * 100
+    elseif q.chgPct == nil and q.chg and q.prev and q.prev ~= 0 then
+      q.chgPct = q.chg / q.prev * 100
+    elseif q.chg == nil and q.chgPct and q.last then
+      q.chg = q.last - q.last / (1 + q.chgPct / 100)
+    end
+    q.src = src or q.src
+    q.fetchedAt = now or os.time()
+    q.stale = nil
+    if oldLast and q.last and q.last ~= oldLast then
+      q.flash = {dir = q.last > oldLast and 1 or -1, at = MODEL.clock()}
+    end
+    bump(q)
+    return q
+  end
+
+  -- +1 or -1 while the flash of the last change is running, else 0.
+  function MODEL.flashOf(sym, now)
+    local q = MODEL.quotes[sym]
+    local fl = q and q.flash
+    if not fl then return 0 end
+    if CFG.get and not CFG.get("flash") then return 0 end
+    if (now or MODEL.clock()) - fl.at >= FLASH_SECS then
+      q.flash = nil
+      return 0
+    end
+    return fl.dir
+  end
+
+  -- True when the quote has not been refreshed for `after` seconds (default 3 refresh periods).
+  function MODEL.isOld(sym, now, after)
+    local q = MODEL.quotes[sym]
+    if not q or not q.fetchedAt then return true end
+    return (now or os.time()) - q.fetchedAt > (after or 180)
+  end
+
+  -- Snapshot of the last prices, small enough for wum.storage (the tape shows it at start before any data arrives).
+  function MODEL.snapshot(syms)
+    local out = {}
+    for _, s in ipairs(syms) do
+      local q = MODEL.quotes[s]
+      if q and q.last then out[s] = {last = q.last, chg = q.chg, chgPct = q.chgPct, time = q.time, cur = q.cur} end
+    end
+    return out
+  end
+
+  -- Loads a snapshot. Entries are marked stale and never replace live data.
+  function MODEL.restore(snap)
+    if type(snap) ~= "table" then return end
+    for s, r in pairs(snap) do
+      if type(s) == "string" and type(r) == "table" and not MODEL.quotes[s] and num(r.last) then
+        local q = {sym = s, last = num(r.last), chg = num(r.chg), chgPct = num(r.chgPct), time = num(r.time),
+          cur = type(r.cur) == "string" and r.cur or nil, stale = true}
+        bump(q)
+        MODEL.quotes[s] = q
+      end
+    end
+  end
+
+  ---------------------------------------------------------------- sparks
+  function MODEL.putSpark(sym, closes)
+    local out = {}
+    for i = 1, #closes do
+      local v = num(closes[i])
+      if v ~= nil then out[#out + 1] = v end
+    end
+    if #out > MAX_SPARK then
+      local keep = {}
+      for i = #out - MAX_SPARK + 1, #out do keep[#keep + 1] = out[i] end
+      out = keep
+    end
+    MODEL.sparks[sym] = out
+    return out
+  end
+  function MODEL.spark(sym) return MODEL.sparks[sym] end
+
+  ---------------------------------------------------------------- screens (most active, gainers, losers)
+  MODEL.screens = {}
+  -- rows = {{sym, name, last, chg, chgPct, vol, mcap}, ...} in the provider's order.
+  function MODEL.putScreen(id, rows, src, now)
+    local out = {}
+    for _, r in ipairs(rows) do
+      if type(r.sym) == "string" then
+        out[#out + 1] = {sym = r.sym, name = r.name, last = num(r.last), chg = num(r.chg), chgPct = num(r.chgPct),
+          vol = num(r.vol), mcap = num(r.mcap)}
+      end
+    end
+    local scr = {id = id, rows = out, src = src, fetchedAt = now or os.time()}
+    bump(scr)
+    MODEL.screens[id] = scr
+    return scr
+  end
+
+  ---------------------------------------------------------------- series
+  function MODEL.seriesKey(sym, range, interval)
+    return sym .. "|" .. tostring(range) .. "|" .. tostring(interval)
+  end
+
+  function MODEL.series(key) return MODEL.seriesByKey[key] end
+
+  -- Builds a Series from raw parallel arrays that may hold nulls and may come newest first.
+  --   raw = {t, o, h, l, c, v (arrays; t in unix seconds), sym, range, interval, gran, tz, cur, src, fetchedAt}
+  -- A bar with no time or no close is dropped (all of its fields). A bar with a close but no open, high or low gets
+  -- the close; a missing volume is 0. Bars are put in ascending time order, a repeated time keeps the later bar.
+  -- Returns the stored series, which replaces any earlier one of the same key (its rev goes up).
+  function MODEL.putSeries(raw)
+    local rows = {}
+    local t, o, h, l, c, v = raw.t or {}, raw.o or {}, raw.h or {}, raw.l or {}, raw.c or {}, raw.v or {}
+    local n = math.max(#t, #c)
+    for i = 1, n do
+      local ti, ci = num(t[i]), num(c[i])
+      if ti and ci then
+        rows[#rows + 1] = {ti, num(o[i]) or ci, num(h[i]) or ci, num(l[i]) or ci, ci, num(v[i]) or 0, i}
+      end
+    end
+    table.sort(rows, function(a, b)
+      if a[1] ~= b[1] then return a[1] < b[1] end
+      return a[7] < b[7]
+    end)
+    local s = {key = raw.key or MODEL.seriesKey(raw.sym, raw.range, raw.interval), sym = raw.sym, range = raw.range,
+      interval = raw.interval, gran = raw.gran, tz = raw.tz, cur = raw.cur, src = raw.src,
+      fetchedAt = raw.fetchedAt or os.time(), t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    local m = 0
+    for _, r in ipairs(rows) do
+      if m > 0 and s.t[m] == r[1] then
+        s.o[m], s.h[m], s.l[m], s.c[m], s.v[m] = r[2], r[3], r[4], r[5], r[6]
+      else
+        m = m + 1
+        s.t[m], s.o[m], s.h[m], s.l[m], s.c[m], s.v[m] = r[1], r[2], r[3], r[4], r[5], r[6]
+      end
+    end
+    if m > MAX_BARS then
+      local drop = m - MAX_BARS
+      for _, a in ipairs{s.t, s.o, s.h, s.l, s.c, s.v} do
+        table.move(a, drop + 1, m, 1)
+        for i = m, m - drop + 1, -1 do a[i] = nil end
+      end
+      m = MAX_BARS
+    end
+    s.n = m
+    s.dropped = n - m
+    local old = MODEL.seriesByKey[s.key]
+    MODEL.rev = MODEL.rev + 1
+    s.rev = MODEL.rev
+    MODEL.seriesByKey[s.key] = s
+    if not old then MODEL.trimSeries() end
+    return s
+  end
+
+  -- Keeps at most MAX_SERIES series: the least recently fetched go first.
+  function MODEL.trimSeries()
+    local keys = {}
+    for k in pairs(MODEL.seriesByKey) do keys[#keys + 1] = k end
+    if #keys <= MAX_SERIES then return end
+    table.sort(keys, function(a, b) return MODEL.seriesByKey[a].fetchedAt < MODEL.seriesByKey[b].fetchedAt end)
+    for i = 1, #keys - MAX_SERIES do MODEL.seriesByKey[keys[i]] = nil end
+  end
+
+  -- The first and last bar time of a series, or nil.
+  function MODEL.span(s)
+    if not s or s.n == 0 then return nil end
+    return s.t[1], s.t[s.n]
+  end
+
+  -- The cache key for a chart's geometry: it changes when the data, the rectangle, the range or the style does.
+  function MODEL.geomKey(series, w, h, range, style)
+    return table.concat({series and series.key or "-", series and series.rev or 0, math.floor(w + 0.5),
+      math.floor(h + 0.5), tostring(range), tostring(style)}, "|")
+  end
+
+  -- Drops everything (tests, and a provider switch that should not show the old provider's numbers).
+  function MODEL.reset()
+    MODEL.quotes, MODEL.sparks, MODEL.seriesByKey, MODEL.screens = {}, {}, {}, {}
+    MODEL.rev = MODEL.rev + 1
+  end
 end
 
 -- ==== src/45_cmd.lua ====
@@ -1751,6 +3113,39 @@ do
   U.on("hotkey", function(name)
     if name == "open" then U.dlog("open hotkey pressed (the terminal is not built yet)") end
   end)
+
+  -- Debug hook for the data layer before the terminal exists: CHOAM.debugQuotes() subscribes NVDA, ANT, SPX and BTC
+  -- (polled while subscribed, even with the terminal closed) and returns one line per security: what the cell would
+  -- say, the last price, the change and the age of the data. CHOAM.debugQuotes(false) unsubscribes.
+  function CHOAM.debugQuotes(on)
+    if on == false then
+      NET.unsubscribe("debug")
+      return "debug quotes off"
+    end
+    if not NET.subscription("debug") then
+      local secs = {}
+      for _, text in ipairs{"NVDA", "ANT", "SPX", "BTC"} do
+        local r = CMD.parse(text, {})
+        if r and r.sec then secs[#secs + 1] = r.sec end
+      end
+      NET.subscribe("debug", {kind = "quote", secs = secs, always = true, every = 30})
+      NET.tick(os.time())
+    end
+    local now, lines = os.time(), {}
+    for _, e in ipairs(NET.subscription("debug").secs) do
+      local state, text = NET.priceState(e, now)
+      local q = MODEL.quote(e.sym)
+      local row = e.ticker .. " " .. state
+      if q and q.last then
+        row = row .. " " .. U.fmtPrice(q.last) .. " " .. U.fmtPct(q.chgPct) .. " " .. U.fmtAge(now - (q.fetchedAt or now))
+          .. " via " .. tostring(q.src)
+      elseif text then
+        row = row .. " " .. text
+      end
+      lines[#lines + 1] = row
+    end
+    return table.concat(lines, "; ")
+  end
 
   if wum.net then
     U.log("info", "CHOAM " .. VERSION .. " started; network feeds available")
