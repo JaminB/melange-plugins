@@ -27,6 +27,9 @@ do
   local probe = nil                  -- host: {i, p, pid, at}
   local probed = {}                  -- host: item id -> true (one probe per song)
   local applied = {}                 -- the volume sent to the player
+  local vfail = nil                  -- {want, mode, at}: p:video(want) was refused (nothing is asked again at once)
+  local vwhy = nil                   -- why the picture is not on: "busy", "party" or nil
+  local sized = nil                  -- the last p:size sent: "wxh"
   local selfAt = -1e9
 
   local function pack()
@@ -68,7 +71,7 @@ do
 
   local function close(reason)
     if p then pcall(p.close, p) end
-    p, pid, cur, pst, loaded, applied = nil, nil, nil, nil, false, {}
+    p, pid, cur, pst, loaded, applied, sized, vwhy = nil, nil, nil, nil, false, {}, nil, nil
     if reason then why = reason end
   end
 
@@ -84,6 +87,10 @@ do
   function MEDIA.claim(owner)
     if owner == "video" then
       if not TAPE.phaseB() and (p or probe) then TAPE.release("video") end
+      -- Phase B: the picture is one per mod, so the music's goes back before the party's video opens
+      if TAPE.phaseB() and p and cur and cur.vid then
+        if pcall(p.video, p, false) then cur.vid, sized = false, nil end
+      end
       return true
     end
     if TAPE.phaseB() then return true end
@@ -115,6 +122,84 @@ do
     local v = TAPE.volume()
     if TAPE.ducked() then v = math.floor(v * DUCK + 0.5) end
     return v
+  end
+
+  ---------------------------------------------------------------- background video (design 5.6)
+
+  local VMODES = {off = true, tile = true, backdrop = true}
+
+  -- The per-listener pref musicVideo: "off" (default, audio-only on Phase B), "tile" or "backdrop".
+  function TAPE.videoMode()
+    local m = U.pref("musicVideo", "off")
+    return VMODES[m] and m or "off"
+  end
+
+  function TAPE.setVideoMode(m)
+    if not VMODES[m] then return nil, "mode" end
+    U.setPref("musicVideo", m)
+    vfail = nil
+    return true
+  end
+
+  -- The video modes only apply to YouTube songs; the other kinds have no picture.
+  function TAPE.videoItem(it)
+    return it ~= nil and it.k ~= nil and MUSIC.KIND_NAME[it.k] == "youtube"
+  end
+
+  local function partyVideo() return PARTY.active() and PARTY.player() ~= nil end
+
+  -- Should the music player show a picture now? Not while the party's video holds the picture.
+  local function wantsVideo(it)
+    return TAPE.videoMode() ~= "off" and TAPE.videoItem(it) and not partyVideo()
+  end
+
+  -- True while the music player has a picture (Phase A: always, for YouTube; Phase B: after p:video(true)).
+  function TAPE.hasVideo()
+    if not p or not cur or cur.live then return false end
+    return cur.B and cur.vid == true or (not cur.B and TAPE.videoItem(MUSIC.current()))
+  end
+
+  -- "party" while the party's video is open and a mode other than off wants the picture; "busy" when Melange
+  -- refused it; nil otherwise.
+  function TAPE.videoWhy()
+    if TAPE.videoMode() == "off" or not TAPE.videoItem(MUSIC.current()) then return nil end
+    if partyVideo() then return "party" end
+    return vwhy
+  end
+  TAPE.VIDEO_LINES = {party = "Video is in use by the party", busy = "Video is in use by the party"}
+
+  -- Tells the decoder the drawn size (p:size), once per change.
+  function TAPE.size(w, h)
+    if not p or not TAPE.hasVideo() then return end
+    w, h = math.floor(w + 0.5), math.floor(h + 0.5)
+    local key = w .. "x" .. h
+    if key == sized or w < 2 or h < 2 then return end
+    sized = key
+    pcall(p.size, p, w, h)
+  end
+
+  -- Draws the picture into a rect; returns the contained picture rect, or nil without a frame yet.
+  function TAPE.drawVideo(x0, y0, x1, y1, o)
+    if not p or not TAPE.hasVideo() or not wum.draw.media then return nil end
+    local ok, a, b, c, d = pcall(wum.draw.media, p, x0, y0, x1, y1, o or {fit = "cover"})
+    if ok and type(a) == "number" then return a, b, c, d end
+    return nil
+  end
+
+  -- Phase B: switches the picture with p:video when the mode or the song changed.
+  local function videoTick(it, now)
+    if not (p and cur and cur.B and not cur.live) then return end
+    local want = wantsVideo(it)
+    if want == (cur.vid == true) then vwhy = nil; return end
+    local mode = TAPE.videoMode()
+    if vfail and vfail.want == want and vfail.mode == mode and vfail.i == cur.i and now - vfail.at < RETRY then return end
+    local ok, r = pcall(p.video, p, want)
+    if ok and r then
+      cur.vid, vwhy, vfail, sized = want, nil, nil, nil
+    else
+      vfail = {want = want, mode = mode, i = cur.i, at = now}
+      vwhy = "busy"
+    end
   end
 
   ---------------------------------------------------------------- reads
@@ -196,7 +281,8 @@ do
     local B = TAPE.phaseB()
     local live = it.live == true
     local o = {url = it.uri, paused = true, volume = effVolume(), mute = false}
-    if B then o.audioOnly = true else o.quality = 360 end
+    local vid = B and not live and wantsVideo(it)
+    if B then o.audioOnly = not vid else o.quality = 360 end
     if not live then o.start = math.max(0, MUSIC.position() / 1000) end
     local np, w = wum.media.open(o)
     if not np then
@@ -207,8 +293,9 @@ do
       return
     end
     p, pid, loaded, pst = np, playerId(np), false, nil
-    cur = {i = it.id, uri = it.uri, live = live, B = B, e = st.e, s = nil}
+    cur = {i = it.id, uri = it.uri, live = live, B = B, e = st.e, s = nil, vid = vid or false}
     applied = {v = o.volume}
+    sized, vfail, vwhy = nil, nil, nil
     why = nil
     fail = nil
     follow(st)
@@ -279,6 +366,7 @@ do
       end
       if cur.live and pst then MUSIC.setIcy(cur.i, pst.icyTitle) end
     end
+    if p then videoTick(it, now) end
     probeTick(now, st)
   end
 

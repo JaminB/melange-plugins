@@ -1035,8 +1035,23 @@ do
 
   ---------------------------------------------------------------- the Music tab
 
+  -- The card's backdrop (musicVideo = "backdrop"): the song's video behind the text at 35 % brightness.
+  local function backdrop(x0, y0, x1, y1, s)
+    local it = MUSIC.current()
+    local st = MUSIC.state()
+    if TAPE.videoMode() ~= "backdrop" or not it or st.s == "stop" or not TAPE.hasVideo() then return end
+    TAPE.size(x1 - x0, (x1 - x0) * 9 / 16)
+    SKIN.rect(x0, y0, x1, y1, C.black, SKIN.alpha)
+    local px0, py0 = TAPE.drawVideo(x0, y0, x1, y1, {fit = "cover", alpha = SKIN.alpha})
+    if px0 then SKIN.rect(x0, y0, x1, y1, C.black, 0.65 * SKIN.alpha) end
+  end
+
+  local VIDEO_LABEL = {off = "Off", tile = "Tile", backdrop = "Behind"}
+  local VIDEO_NEXT = {off = "tile", tile = "backdrop", backdrop = "off"}
+
   local function nowPlaying(x0, y0, x1, s)
     local h = 48 * s
+    backdrop(x0 - 10 * s, y0 - 6 * s, x1 + 10 * s, y0 + h + 8 * s + 26 * s, s)
     local host = NET.isHost()
     local st = MUSIC.state()
     local it = MUSIC.current()
@@ -1187,6 +1202,15 @@ do
     if host and MUSIC.count() > 0 then
       if W.button("music.clear", lx1 - 120 * s, y, lx1, y + 34 * s, "Clear", {size = 15 * s}) then MUSIC.clear() end
     end
+    if TAPE.videoItem(MUSIC.current()) then
+      local mode = TAPE.videoMode()
+      local x1 = host and MUSIC.count() > 0 and lx1 - 130 * s or lx1
+      if W.button("music.video", x1 - 150 * s, y, x1, y + 34 * s, "Video: " .. VIDEO_LABEL[mode], {size = 15 * s}) then
+        TAPE.setVideoMode(VIDEO_NEXT[mode])
+        local why = VIDEO_NEXT[mode] ~= "off" and TAPE.videoWhy()
+        if why then say(TAPE.VIDEO_LINES[why], "warn") end
+      end
+    end
     musicList(lx0, y + 40 * s, lx1, y1, s, host)
     local rx0, rx1 = x0 + 650 * s, x1 - 28 * s
     local by = spotifyBlock(rx0, y0, rx1, y1 - 40 * s, s)
@@ -1279,6 +1303,41 @@ do
     if W.clicked("music.chip") then
       PARTY.setSetup(true)
       SETUP.setTab("music")
+    end
+  end
+
+  ---------------------------------------------------------------- the video tile (musicVideo = "tile")
+
+  local tileBig = false           -- a click in pointer mode toggles the corner player's size
+
+  -- The tile's rect now, or nil when it does not show. Hidden: pref not "tile", no YouTube song playing or paused,
+  -- no picture, F9, the aim and fire gate, the pause fade, and while the party's video is open.
+  function MUI.tileRect()
+    if TAPE.videoMode() ~= "tile" or not TAPE.hasVideo() then return nil end
+    local st = MUSIC.state()
+    if st.s == "stop" or LAYOUT.view() == "hidden" or LAYOUT.autoHidden() or LAYOUT.faded() then return nil end
+    if LAYOUT.alpha() <= 0.01 or (PARTY.active() and PARTY.player() ~= nil) then return nil end
+    local W_, H_ = wum.render.windowSize()
+    return LAYOUT.tileRect(W_, H_, LAYOUT.side(), tileBig, PUI.pillShown())
+  end
+
+  function MUI.tileBig() return tileBig end
+
+  function MUI.drawTile()
+    local x0, y0, x1, y1 = MUI.tileRect()
+    if not x0 then return end
+    local s = SKIN.s
+    SKIN.alpha = LAYOUT.alpha()
+    TAPE.size(x1 - x0, y1 - y0)
+    local b = 2 * s
+    SKIN.rect(x0 - b, y0 - b, x1 + b, y1 + b, C.black, SKIN.alpha)
+    local px0 = TAPE.drawVideo(x0, y0, x1, y1, {fit = "contain", alpha = SKIN.alpha})
+    if not px0 then SKIN.rect(x0, y0, x1, y1, C.dark, 0.92 * SKIN.alpha) end
+    local ok, on = pcall(wum.input.pointerActive)
+    if LAYOUT.interactive() and ok and on == true then
+      W.active = true
+      W.region("music.tile", x0, y0, x1, y1, "hand")
+      if W.clicked("music.tile") then tileBig = not tileBig end
     end
   end
 

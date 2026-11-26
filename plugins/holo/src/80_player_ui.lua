@@ -18,6 +18,8 @@ do
   local lastView = "full"        -- the view a hide fades out from
 
   function PUI.controlsShown() return shown end
+  local pillUp = false           -- a pill (minimised party, or an idle one) was drawn this frame
+  function PUI.pillShown() return pillUp end
 
   ---------------------------------------------------------------- reads
 
@@ -505,10 +507,10 @@ do
     local now = U.now()
     local dt = lastT and U.clamp((now - lastT) / 1000, 0, 0.25) or 0
     lastT = now
-    shown = false
+    shown, pillUp = false, false
     if not PARTY.active() then
       hoverSince, ctrlA = nil, 0
-      drawIdle(s)
+      pillUp = drawIdle(s) == true
       return
     end
     local alpha = LAYOUT.alpha()
@@ -521,6 +523,7 @@ do
     local view = LAYOUT.view()
     if view == "hidden" then view = lastView else lastView = view end
     if view == "pill" then
+      pillUp = true
       drawPill(s)
     elseif view == "full" then
       drawFull(s, now, dt)
