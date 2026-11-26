@@ -2589,10 +2589,12 @@ do
     if total > room then return nil, false end
     local x, pick = x1 - total, nil
     for i, it in ipairs(items) do
-      if W.button(id .. "." .. i, x, y0, x + widths[i], y1, it[1],
-        {size = 18 * s, enabled = enabled, on = same(it[2], current)}) then
+      local on = same(it[2], current)
+      if W.button(id .. "." .. i, x, y0, x + widths[i], y1, it[1], {size = 18 * s, enabled = enabled, on = on}) then
         pick = it[2]
       end
+      -- the chosen segment wears a gold outline: the pressed look alone is hard to tell from the rest
+      if on then wum.draw.hudRect(x + 2 * s, y0 + 2 * s, x + widths[i] - 2 * s, y1 - 2 * s, SKIN.col(C.title, 1), false, math.max(2, 2 * s)) end
       x = x + widths[i]
     end
     return pick, true
