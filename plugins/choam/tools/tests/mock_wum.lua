@@ -13,6 +13,13 @@
 -- setUI, setOnline, drawCalls(), drawOf(name), click(x, y, button), hotkey(keys), hotkeys(), window, instructionCount,
 -- logs and logsOf(level), now, storageData, configValues, mock.focused(), mock.pointerActive().
 --
+-- Scene and keyboard (the shell's tests): mock.scene ("menu" | "match" | ...; inMatch follows it), mock.setScene(sc)
+-- (also emits melange.scene), mock.key(name[, {ctrl, shift, alt}]) and mock.type(text) deliver melange.input.key and
+-- .char only while the mod holds focus (as core does), and Esc ends focus and the pointer after it is delivered;
+-- mock.press(x, y[, {double}]), mock.move(x, y) and mock.release(x, y) drive a held mouse button (the release goes
+-- to the region that took the press, as in core). pointer(true) outside a match answers false, "unavailable", and
+-- a turn of this machine's player (setTurn{mine = true}) ends pointer mode, as core does.
+--
 -- Network, `mock.net`:
 --   net.loadFixtures(dir)     reads dir/index.json: [{"source", "path" (a Lua pattern on the request path), "file"
 --                             (JSON of the decoded data tree, null as wum.json.null), "decode"?}, ...]
@@ -26,7 +33,7 @@
 --
 -- Time is virtual. mock.frame(dt) advances it, then delivers queued events (as the game does, at the next frame),
 -- net results, runs due timers, and runs the draw callbacks of the "hud" and "screen" stages, in that order.
--- mock.epoch + mock.now is the fake os.time().
+-- mock.epoch + mock.now is the fake os.time(); inside the sandbox os.clock() is mock.now.
 
 local M = {}
 M.null = setmetatable({}, {__tostring = function() return "null" end})
@@ -42,7 +49,16 @@ function M.sandboxEnv(wum)
   env.string = setmetatable({dump = nil}, {__index = string})
   for k, v in pairs(string) do if k ~= "dump" then env.string[k] = v end end
   env.table, env.math, env.utf8, env.coroutine = table, math, utf8, coroutine
-  env.os = {time = os.time, clock = os.clock, date = os.date}
+  -- With a mock, os.time() and os.clock() follow the virtual clock (os.time(table) stays the real conversion).
+  local mock = wum._mock
+  env.os = {
+    time = function(t)
+      if t ~= nil or not mock then return os.time(t) end
+      return mock.epoch + math.floor(mock.now)
+    end,
+    clock = function() return mock and mock.now or os.clock() end,
+    date = os.date,
+  }
   env.collectgarbage = function(opt, ...)
     assert(opt == nil or opt == "collect" or opt == "count" or opt == "step", "collectgarbage option")
     return collectgarbage(opt, ...)
@@ -394,19 +410,73 @@ function M.new(opts)
   end
   function wum.input.cursor()
     if mock.cursorSource then return mock.cursorPos[1], mock.cursorPos[2], mock.cursorSource end
+    if pointerOn then return mock.cursorPos[1], mock.cursorPos[2], "pointer" end
+    if mock.scene ~= "match" and mock.frontendCursor then return mock.cursorPos[1], mock.cursorPos[2], "frontend" end
   end
   function wum.input.pointer(on, o)
     if on and mock.pointerUnavailable then return false, "unavailable" end
+    if on and mock.strictPointer and mock.scene ~= "match" then return false, "unavailable" end
     pointerOn = on and true or false
     mock.pointerOpts = o
     return true
   end
   function wum.input.pointerActive() return pointerOn end
-  function wum.input.focus(on) focusOn = on and true or false; return true end
+  function wum.input.focus(on)
+    if on and mock.focusBusy then return false, "busy" end
+    focusOn = on and true or false
+    return true
+  end
   function wum.input.setOptions() return true end
   function mock.pointerActive() return pointerOn end
   function mock.focused() return focusOn end
   function mock.regions() return lastRegions end
+  function mock.regionAt(x, y)
+    for i = #lastRegions, 1, -1 do
+      local r = lastRegions[i]
+      if x >= r.x0 and x < r.x1 and y >= r.y0 and y < r.y1 then return r end
+    end
+  end
+  -- One key press (down, then up) to the focused mod; Esc then ends focus and pointer mode, as core does.
+  function mock.key(name, mods)
+    if not focusOn then return false end
+    mods = mods or {}
+    local e = {key = name, down = true, ctrl = mods.ctrl or false, shift = mods.shift or false, alt = mods.alt or false}
+    deliver("melange.input.key", e)
+    local up = deepcopy(e)
+    up.down = false
+    deliver("melange.input.key", up)
+    if name == "ESCAPE" then
+      focusOn = false
+      pointerOn = false
+    end
+    return true
+  end
+  -- Characters typed (one melange.input.char each), to the focused mod only.
+  function mock.type(text)
+    if not focusOn then return false end
+    for _, cp in utf8.codes(text) do deliver("melange.input.char", {text = utf8.char(cp)}) end
+    return true
+  end
+  local heldRegion = nil
+  function mock.press(x, y, o)
+    mock.cursorPos = {x, y}
+    local r = mock.regionAt(x, y)
+    if not r then return nil end
+    heldRegion = r.id
+    deliver("melange.input.mouse", {region = r.id, button = "left", down = true, x = x, y = y,
+      double = o and o.double or nil})
+    return r.id
+  end
+  function mock.move(x, y) mock.cursorPos = {x, y} end
+  function mock.release(x, y)
+    mock.cursorPos = {x or mock.cursorPos[1], y or mock.cursorPos[2]}
+    if not heldRegion then return nil end
+    local id = heldRegion
+    heldRegion = nil
+    deliver("melange.input.mouse", {region = id, button = "left", down = false, x = mock.cursorPos[1],
+      y = mock.cursorPos[2]})
+    return id
+  end
   -- A click is a consent for 2 s (the real rule of wum.media.install).
   local gestureUntil = -1
   function mock.gesture(on) gestureUntil = on and mock.now + 2 or -1 end
@@ -585,8 +655,19 @@ function M.new(opts)
 
   ---------------------------------------------------------------- game
   local turn, ui, online = nil, {}, false
+  mock.scene = "menu"
+  mock.worms, mock.teams = {}, {}
   wum.game = {}
   function wum.game.online() return online end
+  function wum.game.scene() return mock.scene end
+  function wum.game.inMatch() return mock.scene == "match" end
+  function wum.game.worms() return deepcopy(mock.worms) end
+  function wum.game.teams() return deepcopy(mock.teams) end
+  function mock.setScene(sc)
+    mock.scene = sc
+    if sc ~= "match" then pointerOn = false end
+    mock.emit("melange.scene", {scene = sc})
+  end
   function wum.game.turn() return deepcopy(turn) end
   function wum.game.ui()
     return {weaponPanel = ui.weaponPanel or false, pause = ui.pause or false, readyIntro = ui.readyIntro or false,
@@ -595,6 +676,7 @@ function M.new(opts)
   function mock.setOnline(b) online = b and true or false end
   function mock.setTurn(t)
     turn = deepcopy(t)
+    if turn and turn.mine then pointerOn = false end
     if turn then
       turn.index = turn.index or 1
       turn.phase = turn.phase or "turn"

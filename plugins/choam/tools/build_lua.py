@@ -24,7 +24,8 @@ FRAGMENT_RE = re.compile(r"^\d\d_[a-z0-9_]+\.lua$")
 MAX_TOP_LOCALS = 190
 # These must all exist. Later tasks add their fragments (30_net, 40_model, 50_layout, ...) by name; the list only
 # grows when a fragment becomes mandatory.
-REQUIRED = ["00_header", "10_util", "15_data", "20_config", "45_cmd", "90_main"]
+REQUIRED = ["00_header", "10_util", "15_data", "20_config", "45_cmd", "50_layout", "55_atlas", "60_skin", "70_widgets",
+            "80_shell", "85_fn_registry", "90_main"]
 
 
 def find_lua() -> Path | None:

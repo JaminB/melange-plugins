@@ -1745,6 +1745,227 @@ do
   CHOAM.complete = CMD.complete
 end
 
+-- ==== src/50_layout.lua ====
+-- LAYOUT (src/50_layout.lua): where the terminal sits. The scale, the scene key the placement is remembered under
+-- (menu, lobby, match), the window rect per scene (fractions of the game window in wum.storage, so a resolution change
+-- keeps it), the split (1, 2 or 4 panels) and the maximised panel, and the pure rect arithmetic the shell draws from:
+-- the title band, the panel grid, the status strip and the F-key bar. It never draws and never claims regions.
+do
+  local STORE_KEY = "layout.v1"
+  local SPLITS = {[1] = true, [2] = true, [4] = true}
+  -- The default window per scene, as fractions of the game window: about 92 % in menus and lobbies, 70 % in a match
+  -- (choam.md 6.2).
+  local DEFAULT = {
+    menu = {x = 0.04, y = 0.04, w = 0.92, h = 0.92},
+    lobby = {x = 0.04, y = 0.04, w = 0.92, h = 0.92},
+    match = {x = 0.15, y = 0.12, w = 0.70, h = 0.74},
+  }
+  local MIN_W, MIN_H = 560, 380            -- reference pixels (1080p, scale 1)
+  LAYOUT.MIN_W, LAYOUT.MIN_H = MIN_W, MIN_H
+  -- Reference sizes (1080p, scale 1) of the fixed bands.
+  LAYOUT.REF = {pad = 10, gap = 8, status = 22, fbar = 40, panelTitle = 26, cmd = 32, grip = 22, tape = 30}
+
+  -- A millisecond clock for animations, the caret and double-click timing (os.clock is wall time in the game).
+  function U.now() return os.clock() * 1000 end
+
+  local function baseScale(h) return U.clamp((h or 1080) / 1080, 0.6, 2.5) end
+  LAYOUT.baseScale = baseScale
+
+  function LAYOUT.windowSize()
+    local ok, w, h = pcall(wum.render.windowSize)
+    if not ok or type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then return 1920, 1080 end
+    return w, h
+  end
+
+  -- The layout scale: the window height against 1080p, times the "Terminal size" setting.
+  function LAYOUT.scale()
+    local _, h = LAYOUT.windowSize()
+    return baseScale(h) * (CFG.get("uiScale") or 100) / 100
+  end
+
+  ---------------------------------------------------------------- scene
+
+  -- "match" (a match runs, the attract demo included), "lobby" (an online session outside the match) or "menu" (the
+  -- frontend: the main menu and the local game screens). The placement is remembered per scene key.
+  function LAYOUT.scene()
+    local okM, inMatch = pcall(wum.game.inMatch)
+    if okM and inMatch then return "match" end
+    local okS, sc = pcall(wum.game.scene)
+    if okS and sc == "match" then return "match" end
+    local okO, online = pcall(wum.game.online)
+    if okO and online then return "lobby" end
+    return "menu"
+  end
+
+  ---------------------------------------------------------------- stored placement
+
+  local saved = nil
+
+  local function sanitizePlace(p, def)
+    local out = {}
+    for _, k in ipairs{"x", "y", "w", "h"} do
+      local v = type(p) == "table" and U.num(p[k]) or nil
+      out[k] = v and U.clamp(v, 0, 1) or def[k]
+    end
+    out.w = U.clamp(out.w, 0.2, 1)
+    out.h = U.clamp(out.h, 0.2, 1)
+    out.x = U.clamp(out.x, 0, 1 - out.w)
+    out.y = U.clamp(out.y, 0, 1 - out.h)
+    local sp = type(p) == "table" and math.tointeger(p.split) or nil
+    out.split = (sp and SPLITS[sp]) and sp or nil
+    local mx = type(p) == "table" and math.tointeger(p.max) or nil
+    out.max = (mx and mx >= 1 and mx <= 4) and mx or nil
+    return out
+  end
+
+  local function load()
+    if saved then return saved end
+    local ok, v = pcall(wum.storage.get, STORE_KEY)
+    saved = {}
+    for scene, def in pairs(DEFAULT) do
+      saved[scene] = sanitizePlace(ok and type(v) == "table" and v[scene] or nil, def)
+    end
+    return saved
+  end
+
+  local function store()
+    local ok, err = pcall(wum.storage.set, STORE_KEY, saved)
+    if not ok then U.log("warn", "could not save the layout", err) end
+  end
+
+  -- Forgets the cached copy (tests, and a hot reload reading the file again).
+  function LAYOUT.reload() saved = nil end
+
+  -- The placement of a scene: {x, y, w, h (fractions), split, max}. split falls back to the "Panels when the
+  -- terminal opens" setting.
+  function LAYOUT.place(scene)
+    local p = load()[scene or "menu"] or load().menu
+    return p
+  end
+
+  function LAYOUT.split(scene)
+    local p = LAYOUT.place(scene)
+    return p.split or tonumber(CFG.get("panelsDefault")) or 4
+  end
+
+  function LAYOUT.setSplit(scene, n)
+    n = math.tointeger(n)
+    if not (n and SPLITS[n]) then return false end
+    local p = LAYOUT.place(scene)
+    p.split, p.max = n, nil
+    store()
+    return true
+  end
+
+  function LAYOUT.maximised(scene) return LAYOUT.place(scene).max end
+
+  -- Maximise panel i, or restore (i = nil, or the panel already maximised).
+  function LAYOUT.toggleMax(scene, i)
+    local p = LAYOUT.place(scene)
+    if i == nil or p.max == i then p.max = nil else p.max = i end
+    store()
+    return p.max
+  end
+
+  -- The window rect of a scene in pixels for a game window of W x H, kept inside it and at least the minimum size.
+  function LAYOUT.windowRect(scene, W, H, s)
+    if not W then W, H = LAYOUT.windowSize() end
+    s = s or LAYOUT.scale()
+    local p = LAYOUT.place(scene)
+    local w = math.min(math.max(p.w * W, MIN_W * s), W)
+    local h = math.min(math.max(p.h * H, MIN_H * s), H)
+    local x = U.clamp(p.x * W, 0, W - w)
+    local y = U.clamp(p.y * H, 0, H - h)
+    return x, y, x + w, y + h
+  end
+
+  -- Stores a window rect in pixels (after a drag or a resize) for a scene.
+  function LAYOUT.setWindowRect(scene, x0, y0, x1, y1, W, H)
+    if not W then W, H = LAYOUT.windowSize() end
+    local p = LAYOUT.place(scene)
+    local np = sanitizePlace({x = x0 / W, y = y0 / H, w = (x1 - x0) / W, h = (y1 - y0) / H, split = p.split,
+      max = p.max}, DEFAULT[scene] or DEFAULT.menu)
+    for k, v in pairs(np) do p[k] = v end
+    p.split, p.max = np.split, np.max
+    store()
+    return LAYOUT.windowRect(scene, W, H)
+  end
+
+  -- Back to the default placement of a scene (keeps the split).
+  function LAYOUT.resetPlace(scene)
+    local p = LAYOUT.place(scene)
+    local def = DEFAULT[scene] or DEFAULT.menu
+    p.x, p.y, p.w, p.h, p.max = def.x, def.y, def.w, def.h, nil
+    store()
+  end
+
+  ---------------------------------------------------------------- rect arithmetic (pure)
+
+  -- The bands of a window rect: {title = {..}, body = {..}, status = {..}, fbar = {..}, grip = {..}} each {x0, y0, x1,
+  -- y1}. tb is the title band height (SKIN.titleBar(s)).
+  function LAYOUT.bands(x0, y0, x1, y1, s, tb)
+    local R = LAYOUT.REF
+    local pad = R.pad * s
+    local t = {x0, y0, x1, y0 + tb}
+    local fb = {x0 + pad, y1 - pad - R.fbar * s, x1 - pad, y1 - pad}
+    local st = {x0 + pad, fb[2] - R.gap * s - R.status * s, x1 - pad, fb[2] - R.gap * s}
+    local body = {x0 + pad, y0 + tb + pad, x1 - pad, st[2] - R.gap * s}
+    local g = R.grip * s
+    local grip = {x1 - g, y1 - g, x1, y1}
+    return {title = t, body = body, status = st, fbar = fb, grip = grip}
+  end
+
+  -- The panel rects inside a body rect: {[i] = {x0, y0, x1, y1}} for the panels shown. split 1 shows the active
+  -- panel; 2 shows panels 1 and 2 side by side; 4 shows a 2 x 2 grid. A maximised panel takes the whole body alone.
+  function LAYOUT.panelRects(bx0, by0, bx1, by1, split, max, active, gap)
+    gap = gap or 0
+    local out = {}
+    if max then
+      out[max] = {bx0, by0, bx1, by1}
+      return out
+    end
+    if split == 1 then
+      out[active or 1] = {bx0, by0, bx1, by1}
+    elseif split == 2 then
+      local mx = (bx0 + bx1) / 2
+      out[1] = {bx0, by0, mx - gap / 2, by1}
+      out[2] = {mx + gap / 2, by0, bx1, by1}
+    else
+      local mx, my = (bx0 + bx1) / 2, (by0 + by1) / 2
+      out[1] = {bx0, by0, mx - gap / 2, my - gap / 2}
+      out[2] = {mx + gap / 2, by0, bx1, my - gap / 2}
+      out[3] = {bx0, my + gap / 2, mx - gap / 2, by1}
+      out[4] = {mx + gap / 2, my + gap / 2, bx1, by1}
+    end
+    return out
+  end
+
+  -- Inside a panel rect: the title tab, the command well and the content area.
+  function LAYOUT.panelParts(x0, y0, x1, y1, s)
+    local R = LAYOUT.REF
+    local inset = 8 * s
+    local title = {x0, y0, x1, y0 + R.panelTitle * s}
+    local cmd = {x0 + inset, title[4] + 4 * s, x1 - inset, title[4] + 4 * s + R.cmd * s}
+    local content = {x0 + inset, cmd[4] + 6 * s, x1 - inset, y1 - inset}
+    return {title = title, cmd = cmd, content = content}
+  end
+
+  -- The tape strip while the terminal is closed or collapsed in a match: centred at the top of the game window.
+  function LAYOUT.tapeRect(W, H, s)
+    local w = math.min(W * 0.62, 1200 * s)
+    local h = LAYOUT.REF.tape * s
+    local x0 = (W - w) / 2
+    local y0 = 6 * s
+    return x0, y0, x0 + w, y0 + h
+  end
+
+  -- The CHOAM chip in menus and lobbies: the top-right corner.
+  function LAYOUT.chipRect(W, H, s)
+    local w, h = 112 * s, 34 * s
+    return W - w - 16 * s, 14 * s, W - 16 * s, 14 * s + h
+  end
+end
+
 -- ==== src/55_atlas.lua ====
 -- Atlas layout, generated by tools/make_panels.py, make_icons.py and make_font.py (--emit-lua). Do not edit.
 -- All numbers are texture pixels of the 2x-authored PNGs (draw nine-slices with scale 0.5 for 1x).
@@ -2211,13 +2432,1761 @@ do
   CHOAM.debugSwatch = SKIN.debugSwatch
 end
 
+-- ==== src/70_widgets.lua ====
+-- W (src/70_widgets.lua): immediate-mode controls drawn with SKIN (adapted from Holo's). Every control claims its rect
+-- with wum.input.region in the frame it is drawn, so its clicks never reach the game, and reads the melange.input.*
+-- events Melange delivers to CHOAM only: a click is a press and a release in the same region, consumed by the control
+-- drawn with that id in a later frame. Keyboard events (key, char, paste) are queued for the shell, which owns focus.
+-- W.active = false draws controls without regions, hover or clicks (a faded terminal, or the pause menu over it).
+do
+  local C = SKIN.C
+  local CLICK_TTL = 500            -- ms an unconsumed click waits for its control
+  local TIP_DELAY = 450            -- ms the cursor rests on a control before its tooltip shows
+  local MAX_LINE = 200             -- characters on a command line (45_cmd's MAX_INPUT)
+  local MAX_KEYQ = 96
+
+  W.active = true
+  W.owner = nil                    -- set by the shell while it draws a panel: regions claimed meanwhile belong to it
+  W.mx, W.my, W.src = nil, nil, nil
+
+  local pressed = {}               -- region id -> {at, x, y} of the press we took, until its release
+  local clicks = {}                -- region id -> {at, x, y, double}
+  local wheel = {}                 -- region id -> notches
+  local claimed = {}               -- region ids claimed this frame
+  local rects = {}                 -- region id -> its last claimed rect (a release outside it is not a click)
+  local owners = {}                -- region id -> W.owner when it was claimed (the panel it belongs to)
+  local keyq = {}                  -- key, char and paste events while the shell holds focus
+  local tip = nil                  -- {id, text, since} the tooltip under the cursor
+  local tipShown = nil             -- the tooltip drawn last frame (tests)
+
+  local function now() return U.now() end
+
+  wum.events.on("melange.input.mouse", U.guard("w.mouse", function(p)
+    local r = type(p.region) == "string" and p.region or nil
+    if not r or (p.button ~= nil and p.button ~= "left") then return end
+    if p.down then
+      pressed[r] = {at = now(), x = U.num(p.x), y = U.num(p.y), double = p.double == true}
+      U.emit("w.press", r, owners[r], p)
+    else
+      -- Core sends the release to the region that took the press, wherever the cursor is now (a drag ends there);
+      -- a double-click is flagged on its press.
+      local pr, rc = pressed[r], rects[r]
+      local x, y = U.num(p.x), U.num(p.y)
+      if pr and rc and x and y and not (x >= rc[1] and x < rc[3] and y >= rc[2] and y < rc[4]) then pr = nil end
+      if pr then clicks[r] = {at = now(), x = U.num(p.x), y = U.num(p.y), double = pr.double or p.double == true} end
+      pressed = {}
+      U.emit("w.release", r, p)
+    end
+  end))
+
+  wum.events.on("melange.input.wheel", U.guard("w.wheel", function(p)
+    local r, d = type(p.region) == "string" and p.region, U.num(p.delta)
+    if r and d then wheel[r] = (wheel[r] or 0) + d end
+  end))
+
+  for _, name in ipairs{"key", "char", "paste"} do
+    wum.events.on("melange.input." .. name, U.guard("w." .. name, function(p)
+      if #keyq < MAX_KEYQ then
+        p.kind = name
+        keyq[#keyq + 1] = p
+      end
+    end))
+  end
+
+  -- The queued keyboard events since the last call (the shell applies them to the active command line).
+  function W.takeKeys()
+    local q = keyq
+    keyq = {}
+    return q
+  end
+  function W.dropKeys() keyq = {} end
+  -- A synthetic keyboard event (the debug hooks), queued after the real ones.
+  function W.inject(e)
+    if #keyq < MAX_KEYQ then keyq[#keyq + 1] = e end
+  end
+
+  ---------------------------------------------------------------- frame
+
+  function W.beginFrame()
+    local ok, x, y, src = pcall(wum.input.cursor)
+    if ok and type(x) == "number" and type(y) == "number" then
+      W.mx, W.my, W.src = x, y, src
+    else
+      W.mx, W.my, W.src = nil, nil, nil
+    end
+    claimed = {}
+    W.active = true
+    local n = now()
+    for id, c in pairs(clicks) do
+      if n - c.at > CLICK_TTL then clicks[id] = nil end
+    end
+    tipShown = nil
+  end
+
+  function W.endFrame()
+    -- a held press whose control is gone (the terminal closed under the mouse) is dropped
+    for id in pairs(pressed) do
+      if not claimed[id] then pressed[id] = nil end
+    end
+    wheel = {}
+  end
+
+  function W.inside(x0, y0, x1, y1)
+    local x, y = W.mx, W.my
+    return x ~= nil and x >= x0 and x < x1 and y >= y0 and y < y1
+  end
+
+  -- Claims a rect for this frame (renewed every frame while it shows). false while inactive or with no cursor: in a
+  -- match without pointer mode the game keeps the mouse at the centre, so a region there would take the fire button.
+  function W.region(id, x0, y0, x1, y1, cursor)
+    if not W.active or W.mx == nil or x1 <= x0 or y1 <= y0 then return false end
+    claimed[id] = true
+    rects[id] = {x0, y0, x1, y1}
+    owners[id] = W.owner
+    local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, {cursor = cursor or "hand"})
+    return ok and got == true
+  end
+
+  function W.claimed(id) return claimed[id] == true end
+
+  -- Consumes a click on a region: the click table {x, y, double} or nil.
+  function W.clicked(id)
+    local c = clicks[id]
+    if not c then return nil end
+    clicks[id] = nil
+    if not W.active then return nil end
+    return c
+  end
+
+  -- The press on a region still held: {at, x, y} or nil.
+  function W.held(id) return W.active and pressed[id] or nil end
+  function W.anyHeld() return next(pressed) ~= nil end
+
+  function W.wheel(id)
+    local d = wheel[id]
+    wheel[id] = nil
+    return d or 0
+  end
+
+  -- "off", "press", "hover" or "normal" for a control at a rect.
+  function W.state(id, x0, y0, x1, y1, enabled)
+    if enabled == false then return "off" end
+    if not W.active then return "normal" end
+    if pressed[id] then return "press" end
+    if W.inside(x0, y0, x1, y1) then return "hover" end
+    return "normal"
+  end
+
+  ---------------------------------------------------------------- tooltips
+
+  -- Notes a tooltip for a control under the cursor; it shows after a short rest (W.drawTooltip draws it last).
+  function W.tooltip(id, x0, y0, x1, y1, text)
+    if not (W.active and text and W.inside(x0, y0, x1, y1)) then return end
+    if tip and tip.id == id then
+      tip.text, tip.seen = text, true
+    else
+      tip = {id = id, text = text, since = now(), seen = true}
+    end
+  end
+
+  function W.drawTooltip()
+    local t = tip
+    if not t then return end
+    if not t.seen then
+      tip = nil
+      return
+    end
+    t.seen = false
+    if now() - t.since < TIP_DELAY or W.mx == nil then return end
+    local s = SKIN.s
+    local size = 14 * s
+    local tw = SKIN.measure(t.text, size, "mono")
+    local w, h = tw + 24 * s, 30 * s
+    local Wd, Hd = LAYOUT.windowSize()
+    local x0 = U.clamp(W.mx + 14 * s, 4 * s, Wd - w - 4 * s)
+    local y0 = W.my + 22 * s
+    if y0 + h > Hd - 4 * s then y0 = W.my - h - 8 * s end
+    SKIN.nine("tooltip", x0, y0, x0 + w, y0 + h)
+    SKIN.text(x0 + 12 * s, y0, t.text, size, C.cyan, {vcenter = h})
+    tipShown = t.text
+  end
+  function W.tooltipShown() return tipShown end
+
+  ---------------------------------------------------------------- buttons
+
+  -- A keycap: colour "yellow" | "red" | "green" | "grey", with a label. o: {enabled, tip, size}. Returns true when
+  -- clicked (and enabled); a disabled key still shows its tooltip.
+  function W.key(id, color, x0, y0, x1, y1, label, o)
+    local enabled = not (o and o.enabled == false)
+    W.region(id, x0, y0, x1, y1, enabled and "hand" or "arrow")
+    local st = W.state(id, x0, y0, x1, y1, enabled)
+    if o and o.lit and st == "normal" then st = "hover" end
+    SKIN.key(color, st, x0, y0, x1, y1, label, {size = o and o.size})
+    if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
+    local c = W.clicked(id)
+    return enabled and c ~= nil
+  end
+
+  -- An atlas icon as a button, `size` square at x, y. Returns true when clicked (and enabled).
+  function W.iconButton(id, icon, x, y, size, o)
+    local enabled = not (o and o.enabled == false)
+    W.region(id, x, y, x + size, y + size)
+    local st = W.state(id, x, y, x + size, y + size, enabled)
+    if o and o.on and st == "normal" then st = "press" end
+    SKIN.icon(icon, x, y, size, st)
+    if o and o.tip then W.tooltip(id, x, y, x + size, y + size, o.tip) end
+    local c = W.clicked(id)
+    return enabled and c ~= nil
+  end
+
+  -- A text button on a dark chip (setup actions in SRC). Returns true when clicked (and enabled).
+  function W.textButton(id, x0, y0, x1, y1, label, o)
+    local enabled = not (o and o.enabled == false)
+    W.region(id, x0, y0, x1, y1)
+    local st = W.state(id, x0, y0, x1, y1, enabled)
+    SKIN.nine(st == "hover" and "tab_on" or "tab", x0, y0, x1, y1, {a = st == "off" and 0.5 or 1})
+    SKIN.text((x0 + x1) / 2, y0, label, (o and o.size) or (y1 - y0) * 0.5,
+      st == "hover" and C.keyInk or (enabled and C.white or C.off),
+      {kind = "tag", align = "center", vcenter = y1 - y0, maxWidth = x1 - x0 - 8})
+    if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
+    local c = W.clicked(id)
+    return enabled and c ~= nil
+  end
+
+  ---------------------------------------------------------------- command line editing
+
+  local function prevChar(s, i)
+    if i <= 0 then return 0 end
+    i = i - 1
+    while i > 0 do
+      local b = s:byte(i + 1)
+      if b < 0x80 or b >= 0xC0 then break end
+      i = i - 1
+    end
+    return i
+  end
+  local function nextChar(s, i)
+    if i >= #s then return #s end
+    i = i + 1
+    while i < #s do
+      local b = s:byte(i + 1)
+      if b < 0x80 or b >= 0xC0 then break end
+      i = i + 1
+    end
+    return i
+  end
+  W.prevChar, W.nextChar = prevChar, nextChar
+
+  -- The core sends keys.h names; the first alias is sent, but both spellings are accepted.
+  local KEYS = {RETURN = "enter", ENTER = "enter", NUMPADENTER = "enter", BACK = "backspace", BACKSPACE = "backspace",
+    DELETE = "delete", DEL = "delete", LEFT = "left", RIGHT = "right", HOME = "home", END = "end", UP = "up",
+    DOWN = "down", ESCAPE = "esc", ESC = "esc", TAB = "tab", PRIOR = "pgup", PGUP = "pgup", NEXT = "pgdn",
+    PGDN = "pgdn", A = "a"}
+
+  function W.keyName(k)
+    if type(k) ~= "string" then return nil end
+    local u = k:upper()
+    if KEYS[u] then return KEYS[u] end
+    if u:match("^F%d%d?$") then return u end
+    return nil
+  end
+
+  -- A command line: {text, caret (bytes)}.
+  function W.newLine(text)
+    text = text or ""
+    return {text = text, caret = #text}
+  end
+
+  local function insert(st, ins)
+    ins = ins:gsub("%c", " ")
+    local room = MAX_LINE - (utf8.len(st.text) or #st.text)
+    if room <= 0 then return false end
+    if (utf8.len(ins) or #ins) > room then
+      ins = ins:sub(1, utf8.offset(ins, room + 1) and utf8.offset(ins, room + 1) - 1 or #ins)
+    end
+    st.text = st.text:sub(1, st.caret) .. ins .. st.text:sub(st.caret + 1)
+    st.caret = st.caret + #ins
+    return true
+  end
+  W.lineInsert = insert
+
+  -- Replaces the line (control characters become spaces; a trailing space is kept, the caret goes to the end).
+  function W.lineSet(st, text)
+    text = tostring(text or ""):gsub("%c", " ")
+    if not utf8.len(text) then text = text:gsub("[\128-\255]", "") end
+    if utf8.len(text) > MAX_LINE then text = text:sub(1, utf8.offset(text, MAX_LINE + 1) - 1) end
+    st.text = text
+    st.caret = #st.text
+  end
+
+  -- Applies one key, char or paste event to a line. Returns an action for the shell ("submit", "cancel", "up",
+  -- "down", "tab", "pgup", "pgdn", "F1".."F12", "changed") or nil.
+  function W.lineKey(st, e)
+    if e.kind == "char" and type(e.text) == "string" then
+      if e.text == "" or e.text:match("^%c+$") then return nil end
+      insert(st, e.text)
+      return "changed"
+    elseif e.kind == "paste" and type(e.text) == "string" then
+      insert(st, (e.text:gsub("[\r\n\t]+", " ")))
+      return "changed"
+    elseif e.kind ~= "key" or e.down == false then
+      return nil
+    end
+    local k = W.keyName(e.key)
+    if k == "enter" then return "submit"
+    elseif k == "esc" then return "cancel"
+    elseif k == "backspace" then
+      if st.caret > 0 then
+        local p
+        if e.ctrl then
+          -- Ctrl+Backspace: the word before the caret (and the spaces after it)
+          p = st.caret
+          while p > 0 and st.text:sub(p, p) == " " do p = p - 1 end
+          while p > 0 and st.text:sub(p, p) ~= " " do p = p - 1 end
+        else
+          p = prevChar(st.text, st.caret)
+        end
+        st.text = st.text:sub(1, p) .. st.text:sub(st.caret + 1)
+        st.caret = p
+      end
+      return "changed"
+    elseif k == "delete" then
+      if st.caret < #st.text then
+        st.text = st.text:sub(1, st.caret) .. st.text:sub(nextChar(st.text, st.caret) + 1)
+      end
+      return "changed"
+    elseif k == "left" then st.caret = prevChar(st.text, st.caret)
+    elseif k == "right" then st.caret = nextChar(st.text, st.caret)
+    elseif k == "home" then st.caret = 0
+    elseif k == "end" then st.caret = #st.text
+    elseif k == "up" or k == "down" or k == "tab" or k == "pgup" or k == "pgdn" then return k
+    elseif k and k:match("^F%d") then return k
+    end
+    return nil
+  end
+
+  -- Draws a command line in its well: "> " prompt, the text in amber, a blinking caret while focused, and an
+  -- optional dim hint after the text. o: {focused, hint, size, placeholder}.
+  function W.drawLine(st, x0, y0, x1, y1, o)
+    local s = SKIN.s
+    local h = y1 - y0
+    local size = (o and o.size) or math.max(12 * s, math.floor(h * 0.5 + 0.5))
+    SKIN.nine("well", x0, y0, x1, y1)
+    local px = x0 + 10 * s
+    SKIN.text(px, y0, ">", size, C.cyan, {vcenter = h})
+    local tx0 = px + SKIN.measure("> ", size)
+    local inner = x1 - 10 * s - tx0
+    local cx = SKIN.measure(st.text:sub(1, st.caret), size)
+    st.scroll = st.scroll or 0
+    if cx - st.scroll > inner then st.scroll = cx - inner end
+    if cx - st.scroll < 0 then st.scroll = cx end
+    if st.scroll < 0 then st.scroll = 0 end
+    SKIN.clip(tx0 - 2 * s, y0, x1 - 6 * s, y1)
+    local tx = tx0 - st.scroll
+    if st.text == "" and o and o.placeholder and not o.focused then
+      SKIN.text(tx0, y0, o.placeholder, size, C.off, {vcenter = h})
+    else
+      SKIN.text(tx, y0, st.text, size, C.amber, {vcenter = h})
+      if o and o.hint and o.hint ~= "" then
+        SKIN.text(tx + SKIN.measure(st.text, size) + 8 * s, y0, o.hint, size, C.off, {vcenter = h})
+      end
+    end
+    if o and o.focused and math.floor(U.now() / 530) % 2 == 0 then
+      SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 2 * s), y1 - h * 0.2, C.amber)
+    end
+    SKIN.clipEnd()
+  end
+end
+
+-- ==== src/80_shell.lua ====
+-- SHELL (src/80_shell.lua): the terminal window. The title band (the CHOAM mark, the ticker tape, the split buttons,
+-- the New York clock with the market status, close), 1, 2 or 4 panels each with its own command line, history and
+-- current security, the status line with sources and attributions, the F-key bar (F3, F4, F6 and F7 grey: no free
+-- source) with CANCEL and GO, drag and resize remembered per scene, toasts, and the closed views: the CHOAM chip in
+-- menus and lobbies and the tape strip in a match.
+--
+-- Views: "closed", "open" (the window, with the keyboard and, in a match, the pointer) and "collapsed" (a match on this
+-- machine's turn: only the tape and a pill, no input at all, so the player's keys move the worm).
+do
+  local C = SKIN.C
+  local PANELS_KEY = "panels.v1"
+  local TAPE_PX_PER_SEC = 60
+  local TOAST_MS = 3500
+  local DEFAULT_CMDS = {"NVDA US Equity GP 1Y CANDLE", "W", "WEI", "ANT US Equity DES"}
+  local TAPE_DEFAULT = {"NVDA", "ANT", "SPX Index", "NDX Index", "INDU Index", "VIX Index", "EURUSD Curncy",
+    "USDJPY Curncy", "CL1 Comdty", "GC1 Comdty", "BTC Crypto", "ETH Crypto"}
+  SHELL.DEFAULT_CMDS, SHELL.TAPE_DEFAULT = DEFAULT_CMDS, TAPE_DEFAULT
+
+  local view = "closed"
+  local scene = "menu"
+  local paused = false
+  local active = 1
+  local panels = {}
+  local toasts = {}
+  local drag = nil                 -- {kind = "move" | "resize", sx, sy, r0 = {x0, y0, x1, y1}, rect}
+  local hasFocus = false           -- we asked for focus and nothing (that we saw) ended it
+  local shown = {}                 -- panel index -> shown in the window last frame
+  local complete = {items = {}, sel = 0, prefix = ""}
+  local tapeSecs = nil
+  local tapeShown = false
+  local lastFrameStats = {}
+
+  ---------------------------------------------------------------- panels
+
+  local function newPanel(i)
+    return {i = i, owner = "p" .. i, line = W.newLine(""), hist = CMD.newHistory(50), back = {}, scroll = 0}
+  end
+  for i = 1, 4 do panels[i] = newPanel(i) end
+
+  function SHELL.panels() return panels end
+  function SHELL.panel(i) return panels[i or active] end
+  function SHELL.active() return active end
+  function SHELL.view() return view end
+  function SHELL.isOpen() return view == "open" end
+  function SHELL.scene() return scene end
+  function SHELL.paused() return paused end
+  function SHELL.hasFocus() return hasFocus end
+
+  local function savePanels()
+    local list = {}
+    for i, p in ipairs(panels) do
+      list[i] = {cmd = p.res and p.res.text or "", hist = p.hist:list()}
+    end
+    local ok, err = pcall(wum.storage.set, PANELS_KEY, {active = active, list = list})
+    if not ok then U.log("warn", "could not save the panels", err) end
+  end
+
+  -- Runs a parsed command in a panel (no history entry): the panel leaves its old function and joins the new one.
+  local function apply(p, res)
+    FN.detach(p)
+    p.res, p.fn, p.args, p.opts = res, res.fn, res.args, res.opts or {}
+    if res.sec then p.sec = res.sec end
+    p.scroll, p.status, p.err = 0, nil, nil
+    FN.attach(p)
+    FN.setVisible(p, view == "open" and shown[p.i] == true)
+  end
+
+  local function restorePanels()
+    local ok, v = pcall(wum.storage.get, PANELS_KEY)
+    local list = ok and type(v) == "table" and type(v.list) == "table" and v.list or nil
+    for i = 1, 4 do
+      local p = panels[i]
+      local e = list and list[i]
+      if type(e) == "table" and type(e.hist) == "table" then p.hist = CMD.newHistory(50, e.hist) end
+      local cmd = (type(e) == "table" and type(e.cmd) == "string") and e.cmd or (list and "" or DEFAULT_CMDS[i])
+      if cmd ~= "" then
+        local res = CMD.parse(cmd, {})
+        if res then apply(p, res) end
+      end
+    end
+    local a = ok and type(v) == "table" and math.tointeger(v.active)
+    active = (a and a >= 1 and a <= 4) and a or 1
+  end
+
+  function SHELL.setActive(i)
+    i = math.tointeger(i)
+    if not (i and panels[i]) or i == active then return end
+    active = i
+    complete = {items = {}, sel = 0, prefix = ""}
+    savePanels()
+  end
+
+  ---------------------------------------------------------------- toasts
+
+  function SHELL.toast(text, kind, ms)
+    local t = {text = U.trim(tostring(text), 140), kind = kind or "info", at = U.now(), life = ms or TOAST_MS}
+    for i, o in ipairs(toasts) do
+      if o.text == t.text then
+        toasts[i] = t
+        return t
+      end
+    end
+    toasts[#toasts + 1] = t
+    while #toasts > 4 do table.remove(toasts, 1) end
+    return t
+  end
+  function SHELL.toasts() return toasts end
+
+  ---------------------------------------------------------------- commands
+
+  -- Parses and runs `text` in panel i (default the active one). Returns the parsed command, or nil and the error.
+  function SHELL.exec(text, i)
+    local p = panels[i or active]
+    if not p then return nil, {message = "no such panel"} end
+    local res, err = CMD.parse(text, {sec = p.sec})
+    if not res then
+      p.err = err
+      p.errAt = U.now()
+      SKIN.sound("alert", 0.4)
+      return nil, err
+    end
+    p.hist:push(res.raw or text)
+    if p.res and p.res.text ~= res.text then
+      p.back[#p.back + 1] = p.res.text
+      while #p.back > 20 do table.remove(p.back, 1) end
+    end
+    apply(p, res)
+    W.lineSet(p.line, "")
+    complete = {items = {}, sel = 0, prefix = ""}
+    savePanels()
+    SKIN.sound("go", 0.5)
+    U.emit("shell.exec", p, res)
+    return res
+  end
+
+  -- Puts a command in a panel's line, and runs it when `run`.
+  function SHELL.load(p, text, run)
+    if type(p) == "number" then p = panels[p] end
+    if not p then return end
+    SHELL.setActive(p.i)
+    if run then return SHELL.exec(text, p.i) end
+    W.lineSet(p.line, text)
+  end
+  U.on("shell.load", function(p, text, run) SHELL.load(p, text, run) end)
+  -- A press anywhere in a panel (its title, line or the function's own controls) makes it the active one.
+  U.on("w.press", function(_, owner)
+    if view == "open" and owner then SHELL.setActive(owner) end
+  end)
+
+  -- CANCEL: clears the line; on an empty line goes back to the panel's previous command.
+  function SHELL.cancel()
+    local p = panels[active]
+    if p.line.text ~= "" then
+      W.lineSet(p.line, "")
+      complete = {items = {}, sel = 0, prefix = ""}
+      return "cleared"
+    end
+    local prev = table.remove(p.back)
+    if prev then
+      local res = CMD.parse(prev, {sec = p.sec})
+      if res then
+        apply(p, res)
+        savePanels()
+        return "back"
+      end
+    end
+    return "nothing"
+  end
+
+  -- A yellow key (F2..F12 or a click on the bar): on an empty line it runs the sector's own function, otherwise the
+  -- key word is added to the line (NVDA US <F8> GP). Keys without a free source only say so.
+  function SHELL.sectorKey(fkey)
+    local key = CMD.FKEYS[fkey]
+    if not key then return false end
+    local def = CMD.KEYDEF[key]
+    if def and def.free == false then
+      SHELL.toast(fkey .. " " .. def.label .. ": no free source", "warn")
+      SKIN.sound("alert", 0.3)
+      return false
+    end
+    local p = panels[active]
+    SKIN.sound("key", 0.4)
+    if p.line.text:match("^%s*$") then
+      return SHELL.exec(key) ~= nil
+    end
+    local t = p.line.text
+    if not t:match("%s$") then t = t .. " " end
+    W.lineSet(p.line, t .. key .. " ")
+    return true
+  end
+
+  ---------------------------------------------------------------- autocomplete
+
+  local function updateComplete(p)
+    local word = p.line.text:match("(%S+)$") or ""
+    if p.line.caret ~= #p.line.text or word == "" then
+      complete = {items = {}, sel = 0, prefix = ""}
+      return
+    end
+    if word == complete.prefix then return end
+    local ok, items = pcall(CMD.complete, word, 6)
+    complete = {items = ok and items or {}, sel = 0, prefix = word}
+    -- nothing to add when the only match is the word itself
+    if #complete.items == 1 and complete.items[1].text:upper() == word:upper() then complete.items = {} end
+  end
+
+  local function acceptComplete(p, idx)
+    local it = complete.items[idx or (complete.sel > 0 and complete.sel or 1)]
+    if not it then return false end
+    local head = p.line.text:gsub("(%S+)$", "")
+    W.lineSet(p.line, head .. it.text .. " ")
+    complete = {items = {}, sel = 0, prefix = ""}
+    return true
+  end
+  function SHELL.completion() return complete end
+
+  ---------------------------------------------------------------- input ownership
+
+  local function pointerActive()
+    local ok, on = pcall(wum.input.pointerActive)
+    return ok and on == true
+  end
+
+  local function myTurn()
+    local ok, t = pcall(wum.game.turn)
+    return ok and type(t) == "table" and t.mine == true
+  end
+  SHELL.myTurn = myTurn
+
+  local function pointerOn()
+    local o = {release = "manual"}
+    local tex, hot = SKIN.cursor()
+    if tex then
+      o.cursor = tex
+      if hot then o.hot = {x = hot.x or hot[1], y = hot.y or hot[2]} end
+    end
+    local ok, got, why = pcall(wum.input.pointer, true, o)
+    if ok and got then return true end
+    return false, ok and why or got
+  end
+
+  -- Takes the keyboard (and in a match the pointer) for the open window. Nothing while the pause menu is up.
+  function SHELL.takeInput()
+    if paused or view ~= "open" then return false end
+    local ok, got = pcall(wum.input.focus, true)
+    hasFocus = ok and got == true
+    if scene == "match" and not pointerActive() then
+      local pok, why = pointerOn()
+      if not pok and why ~= "unavailable" then U.dlog("pointer refused", why) end
+    end
+    return hasFocus
+  end
+
+  function SHELL.releaseInput()
+    if hasFocus then pcall(wum.input.focus, false) end
+    hasFocus = false
+    if pointerActive() then pcall(wum.input.pointer, false) end
+    W.dropKeys()
+    drag = nil
+  end
+
+  local function setView(v)
+    if v == view then return end
+    local was = view
+    view = v
+    if v == "open" then
+      SHELL.takeInput()
+    else
+      SHELL.releaseInput()
+    end
+    for i, p in ipairs(panels) do FN.setVisible(p, v == "open" and shown[i] == true) end
+    if (was == "open") ~= (v == "open") then U.emit("terminal", v == "open") end
+    U.emit("shell.view", v, was)
+  end
+  SHELL.setView = setView
+
+  function SHELL.open()
+    scene = LAYOUT.scene()
+    if scene == "match" and myTurn() then
+      setView("collapsed")
+      return "collapsed"
+    end
+    setView("open")
+    SKIN.sound("key", 0.4)
+    return "open"
+  end
+
+  function SHELL.close()
+    setView("closed")
+    complete = {items = {}, sel = 0, prefix = ""}
+    return "closed"
+  end
+
+  -- The hotkey: closed -> open (collapsed on my turn); open -> closed, except that an open window that lost its input
+  -- (the overlay, Alt+Tab) takes it back first; collapsed -> open on someone else's turn, closed on mine.
+  function SHELL.toggle()
+    scene = LAYOUT.scene()
+    if view == "closed" then return SHELL.open() end
+    if view == "collapsed" then
+      if scene == "match" and myTurn() then return SHELL.close() end
+      setView("open")
+      return "open"
+    end
+    if not paused and not hasFocus then
+      SHELL.takeInput()
+      return "open"
+    end
+    return SHELL.close()
+  end
+
+  -- This machine's turn started: drop focus and the pointer at once and collapse to the tape.
+  function SHELL.myTurnStarted()
+    if view == "open" then setView("collapsed") end
+  end
+
+  -- The pause menu (or a frontend popup) came up or went away: fade and release, or take the input back.
+  function SHELL.setPaused(on)
+    on = on == true
+    if on == paused then return end
+    paused = on
+    if on then
+      SHELL.releaseInput()
+    elseif view == "open" then
+      SHELL.takeInput()
+    end
+  end
+
+  -- The scene changed (menu, lobby, match): leaving or entering a match closes the terminal, so it never holds the
+  -- keyboard of a screen the player did not open it on.
+  function SHELL.sceneChanged(newScene)
+    newScene = newScene or LAYOUT.scene()
+    local was = scene
+    scene = newScene
+    if (was == "match") ~= (newScene == "match") and view ~= "closed" then SHELL.close() end
+  end
+
+  -- Every half second: keep the open window's input (core ends focus on Alt+Tab, the overlay or Esc).
+  function SHELL.maintain()
+    local sc = LAYOUT.scene()
+    if sc ~= scene then SHELL.sceneChanged(sc) end
+    if view ~= "open" or paused then return end
+    if scene == "match" and myTurn() then
+      setView("collapsed")
+      return
+    end
+    local ok, got = pcall(wum.input.focus, true)
+    hasFocus = ok and got == true
+    if scene == "match" and not pointerActive() then pointerOn() end
+  end
+
+  ---------------------------------------------------------------- keyboard
+
+  local function cyclePanel(dir)
+    local split = LAYOUT.split(scene)
+    local n = LAYOUT.maximised(scene) and 1 or split
+    if n <= 1 then return end
+    local i = active + dir
+    if i > n then i = 1 elseif i < 1 then i = n end
+    SHELL.setActive(i)
+  end
+
+  -- Applies the queued keyboard events to the active panel. Esc arrives after core already ended focus (and the
+  -- pointer): a line with text is cleared and the input taken back; an empty line closes the terminal.
+  function SHELL.handleKeys()
+    local q = W.takeKeys()
+    if view ~= "open" or paused then return end
+    local p = panels[active]
+    for _, e in ipairs(q) do
+      if view ~= "open" then break end
+      if e.kind == "key" and e.down ~= false and e.ctrl and type(e.key) == "string" and e.key:match("^[1-4]$") then
+        SHELL.setActive(tonumber(e.key))
+        p = panels[active]
+      else
+        local a = W.lineKey(p.line, e)
+        if a == "submit" then
+          if complete.sel > 0 then acceptComplete(p)
+          elseif p.line.text:match("%S") then SHELL.exec(p.line.text) end
+        elseif a == "cancel" then
+          if p.line.text ~= "" then
+            W.lineSet(p.line, "")
+            complete = {items = {}, sel = 0, prefix = ""}
+            SHELL.takeInput()
+          else
+            SHELL.close()
+          end
+        elseif a == "tab" then
+          if e.ctrl then cyclePanel(e.shift and -1 or 1); p = panels[active]
+          else acceptComplete(p) end
+        elseif a == "up" or a == "down" then
+          if #complete.items > 0 then
+            local n = #complete.items
+            complete.sel = a == "down" and (complete.sel % n) + 1 or ((complete.sel - 2) % n) + 1
+          elseif p.line.text == "" and FN.onKey(p, a, e) then
+            -- the function scrolled
+          elseif a == "up" then
+            W.lineSet(p.line, p.hist:prev(p.line.text))
+          else
+            local nx = p.hist:next()
+            if nx then W.lineSet(p.line, nx) end
+          end
+        elseif a == "pgup" or a == "pgdn" then
+          FN.onKey(p, a, e)
+        elseif a == "F1" then
+          SHELL.exec("HELP")
+        elseif a and a:match("^F%d") then
+          SHELL.sectorKey(a)
+        elseif a == "changed" then
+          p.err = nil
+        end
+        if a == "changed" or a == "submit" or a == "cancel" then updateComplete(p) end
+      end
+    end
+  end
+
+  ---------------------------------------------------------------- the tape
+
+  local function tapeList()
+    if tapeSecs then return tapeSecs end
+    tapeSecs = {}
+    for _, t in ipairs(TAPE_DEFAULT) do
+      local res = CMD.parse(t, {})
+      if res and res.sec then tapeSecs[#tapeSecs + 1] = res.sec end
+    end
+    return tapeSecs
+  end
+
+  -- The tape's securities (the W function sets the player's watchlist here).
+  function SHELL.setTapeList(secs)
+    tapeSecs = type(secs) == "table" and secs or nil
+    if NET.subscribe then pcall(NET.subscribe, "tape", {kind = "quote", secs = tapeList(), tape = true}) end
+  end
+  function SHELL.tapeSecs() return tapeList() end
+
+  local function quoteOf(sec)
+    if MODEL.quote and sec.sym then
+      local ok, q = pcall(MODEL.quote, sec.sym)
+      if ok and type(q) == "table" then return q end
+    end
+    return nil
+  end
+
+  local function flashOf(sec)
+    if MODEL.flashOf and sec.sym then
+      local ok, d = pcall(MODEL.flashOf, sec.sym)
+      if ok and type(d) == "number" then return d end
+    end
+    return 0
+  end
+
+  -- One scrolling line of the watchlist inside a rect: ticker, last, change with an arrow, green or red, flashing on
+  -- a change. Cells without data show a dash; nothing is made up.
+  function SHELL.drawTape(x0, y0, x1, y1, size)
+    local s = SKIN.s
+    tapeShown = true
+    local list = tapeList()
+    if #list == 0 or x1 - x0 < 40 * s then return end
+    size = size or 14 * s
+    local h = y1 - y0
+    local items, total = {}, 0
+    for _, sec in ipairs(list) do
+      local q = quoteOf(sec)
+      local label = sec.ticker or "?"
+      local price, chg, rgb = "-", "", C.white
+      if q and q.last then
+        price = U.fmtPrice(q.last)
+        if q.chgPct then
+          chg = (q.chgPct > 0 and "\u{25B2}" or q.chgPct < 0 and "\u{25BC}" or "") .. U.fmtNum(math.abs(q.chgPct), 2) .. "%"
+          rgb = q.chgPct > 0 and C.up or q.chgPct < 0 and C.down or C.white
+        end
+      end
+      local wl = SKIN.measure(label .. " ", size, "mono_s")
+      local wp = SKIN.measure(price .. " ", size, "mono_s")
+      local wc = SKIN.measure(chg, size, "mono_s")
+      local w = wl + wp + wc + 28 * s
+      items[#items + 1] = {sec = sec, label = label, price = price, chg = chg, rgb = rgb, wl = wl, wp = wp, w = w}
+      total = total + w
+    end
+    local off = (U.now() / 1000 * TAPE_PX_PER_SEC * s) % total
+    SKIN.clip(x0, y0, x1, y1)
+    local x = x0 - off
+    while x < x1 do
+      for _, it in ipairs(items) do
+        if x + it.w > x0 and x < x1 then
+          local fl = flashOf(it.sec)
+          if fl ~= 0 then SKIN.rect(x - 4 * s, y0 + 2 * s, x + it.w - 20 * s, y1 - 2 * s, fl > 0 and C.up or C.down, 0.35) end
+          SKIN.text(x, y0, it.label, size, C.amber, {kind = "mono_s", vcenter = h})
+          SKIN.text(x + it.wl, y0, it.price, size, C.white, {kind = "mono_s", vcenter = h})
+          if it.chg ~= "" then SKIN.text(x + it.wl + it.wp, y0, it.chg, size, it.rgb, {kind = "mono_s", vcenter = h}) end
+        end
+        x = x + it.w
+        if x >= x1 then break end
+      end
+    end
+    SKIN.clipEnd()
+  end
+
+  ---------------------------------------------------------------- pieces of the window
+
+  -- The CHOAM mark: three interlocking rings (the spice glyph) drawn as strokes, or a diamond without the batched API.
+  local function drawMark(x, y, size)
+    local r = size * 0.24
+    local cx, cy = x + size / 2, y + size / 2
+    local centres = {{cx - r * 0.75, cy + r * 0.45}, {cx + r * 0.75, cy + r * 0.45}, {cx, cy - r * 0.8}}
+    if wum.draw.hudPolyline then
+      local cols = {C.amber, C.yellowKey, C.cyan}
+      for k, c in ipairs(centres) do
+        local pts = {}
+        for a = 0, 15 do
+          local t = a / 16 * math.pi * 2
+          pts[#pts + 1] = c[1] + math.cos(t) * r
+          pts[#pts + 1] = c[2] + math.sin(t) * r
+        end
+        pcall(wum.draw.hudPolyline, pts, SKIN.col(cols[k]), math.max(1.5, size * 0.08),
+          {closed = true, outline = SKIN.col(C.black), outlineWidth = math.max(1, size * 0.04)})
+      end
+    else
+      SKIN.text(cx, y, "\u{25C6}", size, C.amber, {align = "center", vcenter = size})
+    end
+  end
+  SHELL.drawMark = drawMark
+
+  local STATUS_RGB = {open = C.up, pre = C.amber, post = C.amber, closed = C.down}
+
+  local function clockText()
+    local now = os.time()
+    local state, label = U.marketStatus(now)
+    return U.nyFormat(now, "%H:%M") .. " NY", "\u{25CF} " .. label, STATUS_RGB[state] or C.white
+  end
+  SHELL.clockText = clockText
+
+  local function drawTitleBand(x0, y0, x1, y1, wx0, wx1)
+    local s = SKIN.s
+    local h = y1 - y0
+    -- the drag handle first: the buttons claimed after it are on top
+    if W.region("drag:title", x0, y0, x1, y1, "arrow") then
+      -- a double-click on the window title puts the window back at the scene's default place
+      local c = W.clicked("drag:title")
+      if c and c.double then
+        LAYOUT.resetPlace(scene)
+      end
+    end
+    local mk = h * 0.9
+    drawMark(x0 + 10 * s, y0 + (h - mk) / 2, mk)
+    local tx = x0 + 14 * s + mk
+    SKIN.text(tx, y0, "CHOAM", 18 * s, C.white, {kind = "tag", vcenter = h})
+    tx = tx + SKIN.measure("CHOAM", 18 * s, "tag") + 14 * s
+    -- right side: close, clock and market status, split buttons
+    local is = h * 0.78
+    local bx = x1 - 10 * s - is
+    if W.iconButton("win.close", "close", bx, y0 + (h - is) / 2, is, {tip = "Close (" .. (CFG.hotkeyKey("open") or "")
+      .. " or Esc on an empty line)"}) then SHELL.close() end
+    local t1, t2, rgb = clockText()
+    local w2 = SKIN.measure(t2, 13 * s, "mono_s")
+    local w1 = SKIN.measure(t1 .. "  ", 13 * s, "mono_s")
+    bx = bx - 12 * s - w2
+    SKIN.text(bx, y0, t2, 13 * s, rgb, {kind = "mono_s", vcenter = h})
+    bx = bx - w1
+    SKIN.text(bx, y0, t1, 13 * s, C.white, {kind = "mono_s", vcenter = h})
+    local split = LAYOUT.split(scene)
+    for _, n in ipairs{4, 2, 1} do
+      bx = bx - 8 * s - is
+      if W.iconButton("win.split" .. n, "split" .. n, bx, y0 + (h - is) / 2, is,
+        {on = split == n and not LAYOUT.maximised(scene), tip = n .. (n == 1 and " panel" or " panels")}) then
+        LAYOUT.setSplit(scene, n)
+        if active > n and n > 1 then SHELL.setActive(1) end
+      end
+    end
+    -- the tape between the wordmark and the buttons
+    local tape0, tape1 = tx, bx - 14 * s
+    if tape1 - tape0 > 80 * s then
+      SKIN.rect(tape0, y0 + 4 * s, tape1, y1 - 4 * s, C.bg, 0.85)
+      SHELL.drawTape(tape0 + 6 * s, y0 + 4 * s, tape1 - 6 * s, y1 - 4 * s, 13 * s)
+    end
+  end
+
+  local function statusText(p)
+    local st = p.status
+    if p.err then return p.err.message or "error", C.down end
+    if type(st) ~= "table" then
+      if p.fn and not FN.implemented(p.fn) then return p.fn .. ": no view in this build", C.off end
+      return p.fn and (p.fn .. " ready") or "Type a command and press GO", C.off
+    end
+    local parts = {}
+    if st.src then parts[#parts + 1] = tostring(st.src) end
+    if U.num(st.delayMin) then parts[#parts + 1] = st.delayMin == 0 and "real time" or ("D " .. st.delayMin .. "m") end
+    if U.num(st.fetchedAt) then parts[#parts + 1] = "fetched " .. U.fmtAge(os.time() - st.fetchedAt) .. " ago" end
+    if st.stale then parts[#parts + 1] = "STALE" elseif st.cached then parts[#parts + 1] = "cached" end
+    if st.note then parts[#parts + 1] = tostring(st.note) end
+    if st.attribution and st.attribution ~= "" then parts[#parts + 1] = tostring(st.attribution) end
+    return table.concat(parts, "  \u{00B7}  "), st.stale and C.amber or C.white
+  end
+  SHELL.statusText = statusText
+
+  local function drawStatus(x0, y0, x1, y1)
+    local s = SKIN.s
+    local p = panels[active]
+    local h = y1 - y0
+    local text, rgb = statusText(p)
+    local right = active .. "/" .. (LAYOUT.maximised(scene) and 1 or LAYOUT.split(scene))
+    local rw = SKIN.measure(right, 12 * s, "mono_s")
+    SKIN.text(x0 + 4 * s, y0, text, 12 * s, rgb, {kind = "mono_s", vcenter = h, maxWidth = x1 - x0 - rw - 20 * s})
+    SKIN.text(x1 - 4 * s, y0, right, 12 * s, C.off, {kind = "mono_s", vcenter = h, align = "right"})
+  end
+
+  local function drawFkeys(x0, y0, x1, y1)
+    local s = SKIN.s
+    local keys = {{"F1", "grey", "F1 HELP", true, "HELP <GO>: every function"}}
+    for _, k in ipairs(CMD.KEYBAR) do
+      local def = CMD.KEYDEF[k.key]
+      keys[#keys + 1] = {k.fkey, "yellow", k.fkey .. " " .. (def and def.label:upper() or k.key), k.free,
+        k.free and (k.key .. " key") or "no free source"}
+    end
+    local gap = 6 * s
+    local extra = 1.25
+    local units = #keys + 2 * extra
+    local kw = (x1 - x0 - gap * (#keys + 1)) / units
+    local size = math.min(14 * s, kw * 0.16)
+    local x = x0
+    for _, k in ipairs(keys) do
+      if W.key("fkey." .. k[1], k[2], x, y0, x + kw, y1, k[3], {enabled = k[4], tip = k[5], size = size / s}) then
+        if k[1] == "F1" then SHELL.exec("HELP") else SHELL.sectorKey(k[1]) end
+      end
+      x = x + kw + gap
+    end
+    x = x + gap
+    local bw = kw * extra
+    if W.key("fkey.cancel", "red", x, y0, x + bw, y1, "CANCEL", {size = size / s, tip = "Clear the line (Esc)"}) then
+      SKIN.sound("key", 0.4)
+      SHELL.cancel()
+    end
+    x = x + bw + gap
+    if W.key("fkey.go", "green", x, y0, math.min(x + bw, x1), y1, "GO", {size = size / s, tip = "Run the line (Enter)"}) then
+      local p = panels[active]
+      if p.line.text:match("%S") then SHELL.exec(p.line.text) end
+    end
+  end
+
+  local function drawComplete(p, x0, y0, x1)
+    local s = SKIN.s
+    local items = complete.items
+    if #items == 0 then return end
+    local rowH = 24 * s
+    local w = math.min(x1 - x0, 520 * s)
+    local h = #items * rowH + 8 * s
+    SKIN.nine("tooltip", x0, y0, x0 + w, y0 + h)
+    for k, it in ipairs(items) do
+      local ry = y0 + 4 * s + (k - 1) * rowH
+      local id = "complete." .. k
+      W.region(id, x0 + 4 * s, ry, x0 + w - 4 * s, ry + rowH)
+      if k == complete.sel or (W.inside(x0, ry, x0 + w, ry + rowH) and W.active) then
+        SKIN.rect(x0 + 4 * s, ry, x0 + w - 4 * s, ry + rowH, C.hilite, 0.9)
+      end
+      local on = k == complete.sel
+      SKIN.text(x0 + 12 * s, ry, it.text, 14 * s, on and C.keyInk or C.amber, {vcenter = rowH})
+      SKIN.text(x0 + 140 * s, ry, it.label or "", 12 * s, on and C.keyInk or C.white,
+        {kind = "mono_s", vcenter = rowH, maxWidth = w - 150 * s})
+      if W.clicked(id) then acceptComplete(p, k) end
+    end
+  end
+
+  local function drawPanel(p, x0, y0, x1, y1)
+    local s = SKIN.s
+    local isActive = p.i == active
+    local parts = LAYOUT.panelParts(x0, y0, x1, y1, s)
+    W.owner = p.i
+    W.region("panel." .. p.i, x0, y0, x1, y1, "arrow")
+    SKIN.nine("frame", x0, y0, x1, y1, {tint = isActive and 0xFFFFFF or 0xD8DCE0})
+    -- title tab: amber on the active panel
+    local t = parts.title
+    local th = t[4] - t[2]
+    W.region("ptitle." .. p.i, t[1], t[2], t[3], t[4], "hand")
+    SKIN.nine(isActive and "tab_on" or "tab", t[1] + 4 * s, t[2] + 2 * s, t[3] - 4 * s, t[4])
+    local is = th * 0.7
+    local maxed = LAYOUT.maximised(scene) == p.i
+    local title = p.i .. " \u{2500} " .. FN.title(p)
+    SKIN.text(t[1] + 14 * s, t[2] + 2 * s, title, 14 * s, isActive and C.keyInk or C.white,
+      {kind = "tag", vcenter = th - 2 * s, maxWidth = t[3] - t[1] - is - 34 * s})
+    if W.iconButton("pmax." .. p.i, maxed and "split4" or "split1", t[3] - 10 * s - is, t[2] + (th - is) / 2 + s, is,
+      {tip = maxed and "Restore" or "Maximise (or double-click the title)"}) then
+      LAYOUT.toggleMax(scene, p.i)
+      SHELL.setActive(p.i)
+    end
+    local c = W.clicked("ptitle." .. p.i)
+    if c then
+      SHELL.setActive(p.i)
+      if c.double then LAYOUT.toggleMax(scene, p.i) end
+    end
+    -- the command line
+    local cm = parts.cmd
+    W.region("pcmd." .. p.i, cm[1], cm[2], cm[3], cm[4], "ibeam")
+    local hint = nil
+    if isActive and p.err and p.err.fixes and p.err.fixes[1] and p.line.text ~= "" then hint = "? " .. p.err.fixes[1] end
+    W.drawLine(p.line, cm[1], cm[2], cm[3], cm[4], {focused = isActive and hasFocus and W.active, hint = hint,
+      size = 15 * s, placeholder = isActive and (hasFocus and "" or "click here to type") or ""})
+    if W.clicked("pcmd." .. p.i) then
+      SHELL.setActive(p.i)
+      if not hasFocus then SHELL.takeInput() end
+    end
+    if W.clicked("panel." .. p.i) then SHELL.setActive(p.i) end
+    -- the function's view
+    local ct = parts.content
+    if ct[4] - ct[2] > 10 * s then
+      SKIN.clip(ct[1], ct[2], ct[3], ct[4])
+      local ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      SKIN.clipEnd()
+      if not ok then
+        p.drawErrors = (p.drawErrors or 0) + 1
+        if p.drawErrors <= 3 then U.log("error", "panel", p.i, p.fn, err) end
+        FN.message(ct[1], ct[2], ct[3], ct[4], (p.fn or "?") .. " failed to draw", C.down, tostring(err):sub(1, 120))
+      end
+    end
+    -- the error line under the command, over the content
+    if p.err and isActive then
+      local e = p.err
+      local msg = e.message or "error"
+      if e.suggestions and e.suggestions[1] then msg = msg .. "  Did you mean " .. e.suggestions[1] .. "?" end
+      local ew = math.min(SKIN.measure(msg, 13 * s, "mono_s") + 20 * s, cm[3] - cm[1])
+      SKIN.rect(cm[1], cm[4] + 2 * s, cm[1] + ew, cm[4] + 24 * s, C.bg, 0.95)
+      SKIN.text(cm[1] + 10 * s, cm[4] + 2 * s, msg, 13 * s, C.down, {kind = "mono_s", vcenter = 22 * s,
+        maxWidth = ew - 14 * s})
+    end
+    W.owner = nil
+    return parts
+  end
+
+  local function windowRect()
+    if drag and drag.rect then return drag.rect[1], drag.rect[2], drag.rect[3], drag.rect[4] end
+    return LAYOUT.windowRect(scene)
+  end
+  SHELL.windowRect = windowRect
+
+  -- Moving the window by its title band and resizing it by the corner grip; stored per scene on release.
+  local function updateDrag(x0, y0, x1, y1)
+    local s = SKIN.s
+    local Wd, Hd = LAYOUT.windowSize()
+    local hm, hr = W.held("drag:title"), W.held("drag:grip")
+    if not drag and (hm or hr) and W.mx and (W.anyHeld()) then
+      local h = hm or hr
+      drag = {kind = hm and "move" or "resize", sx = h.x or W.mx, sy = h.y or W.my, r0 = {x0, y0, x1, y1}}
+    end
+    if not drag then return end
+    if not (W.held(drag.kind == "move" and "drag:title" or "drag:grip")) then
+      if drag.rect and drag.moved then
+        LAYOUT.setWindowRect(scene, drag.rect[1], drag.rect[2], drag.rect[3], drag.rect[4], Wd, Hd)
+      end
+      drag = nil
+      return
+    end
+    if not W.mx then return end
+    local dx, dy = W.mx - drag.sx, W.my - drag.sy
+    if math.abs(dx) + math.abs(dy) > 3 then drag.moved = true end
+    local r = drag.r0
+    if drag.kind == "move" then
+      local w, h = r[3] - r[1], r[4] - r[2]
+      local nx = U.clamp(r[1] + dx, 0, math.max(0, Wd - w))
+      local ny = U.clamp(r[2] + dy, 0, math.max(0, Hd - h))
+      drag.rect = {nx, ny, nx + w, ny + h}
+    else
+      local nx1 = U.clamp(r[3] + dx, r[1] + LAYOUT.MIN_W * s, Wd)
+      local ny1 = U.clamp(r[4] + dy, r[2] + LAYOUT.MIN_H * s, Hd)
+      drag.rect = {r[1], r[2], nx1, ny1}
+    end
+  end
+  function SHELL.dragging() return drag end
+
+  -- The open window.
+  function SHELL.drawWindow()
+    local s = SKIN.s
+    local x0, y0, x1, y1 = windowRect()
+    updateDrag(x0, y0, x1, y1)
+    x0, y0, x1, y1 = windowRect()
+    local tb = SKIN.titleBar(s)
+    local b = LAYOUT.bands(x0, y0, x1, y1, s, tb)
+    -- the whole window takes the mouse first; everything claimed after it sits on top
+    W.region("win", x0, y0, x1, y1, "arrow")
+    SKIN.nine("frame_title", x0, y0, x1, y1)
+    drawTitleBand(b.title[1], b.title[2], b.title[3], b.title[4], x0, x1)
+    -- panels
+    local split = LAYOUT.split(scene)
+    local maxi = LAYOUT.maximised(scene)
+    if not maxi and split > 1 and active > split then active = 1 end
+    local rects = LAYOUT.panelRects(b.body[1], b.body[2], b.body[3], b.body[4], split, maxi, active, LAYOUT.REF.gap * s)
+    local now = {}
+    local activeParts = nil
+    for i = 1, 4 do
+      local r = rects[i]
+      if r then
+        now[i] = true
+        local parts = drawPanel(panels[i], r[1], r[2], r[3], r[4])
+        if i == active then activeParts = parts end
+      end
+    end
+    for i = 1, 4 do
+      if (now[i] == true) ~= (shown[i] == true) then FN.setVisible(panels[i], now[i] == true) end
+    end
+    shown = now
+    drawStatus(b.status[1], b.status[2], b.status[3], b.status[4])
+    drawFkeys(b.fbar[1], b.fbar[2], b.fbar[3], b.fbar[4])
+    -- the resize grip
+    local g = b.grip
+    W.region("drag:grip", g[1], g[2], g[3], g[4], "hand")
+    local gs = (g[3] - g[1])
+    for k = 1, 3 do
+      local o = gs * k / 4
+      wum.draw.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
+    end
+    -- the autocomplete list over everything else of the window
+    if activeParts and hasFocus then
+      local cm = activeParts.cmd
+      drawComplete(panels[active], cm[1] + 20 * s, cm[4] + 2 * s, cm[3])
+    end
+    lastFrameStats.window = {x0, y0, x1, y1}
+  end
+
+  -- The strip in a match while the terminal is closed or collapsed: the tape and, collapsed, a pill.
+  function SHELL.drawStrip(collapsed)
+    local s = SKIN.s
+    local Wd, Hd = LAYOUT.windowSize()
+    local x0, y0, x1, y1 = LAYOUT.tapeRect(Wd, Hd, s)
+    local tapeOn = CFG.get("tape") ~= "off"
+    if tapeOn then
+      SKIN.nine("tape", x0, y0, x1, y1)
+      local pill = collapsed and 150 * s or 0
+      SHELL.drawTape(x0 + 12 * s, y0, x1 - 12 * s - pill, y1, 13 * s)
+    end
+    if collapsed then
+      local px1 = tapeOn and x1 - 8 * s or (Wd + 150 * s) / 2
+      local px0 = px1 - 142 * s
+      SKIN.nine("chip", px0, y0 + 3 * s, px1, y1 - 3 * s)
+      drawMark(px0 + 6 * s, y0 + 5 * s, (y1 - y0) - 10 * s)
+      SKIN.text(px0 + (y1 - y0) + 2 * s, y0, "CHOAM: your turn", 12 * s, C.amber,
+        {kind = "mono_s", vcenter = y1 - y0, maxWidth = px1 - px0 - (y1 - y0) - 6 * s})
+    end
+  end
+
+  -- The chip in menus and lobbies (setting showChip; hidden under a game popup).
+  function SHELL.drawChip()
+    local s = SKIN.s
+    local Wd, Hd = LAYOUT.windowSize()
+    local x0, y0, x1, y1 = LAYOUT.chipRect(Wd, Hd, s)
+    W.region("chip", x0, y0, x1, y1, "hand")
+    local st = W.state("chip", x0, y0, x1, y1, true)
+    SKIN.nine("chip", x0, y0, x1, y1, {tint = st == "hover" and 0xFFF2D0 or 0xFFFFFF})
+    local h = y1 - y0
+    drawMark(x0 + 8 * s, y0 + 5 * s, h - 10 * s)
+    SKIN.text(x0 + h + 2 * s, y0, "CHOAM", 16 * s, st == "hover" and C.yellowKey or C.amber,
+      {kind = "tag", vcenter = h})
+    W.tooltip("chip", x0, y0, x1, y1, "Open the CHOAM terminal (" .. (CFG.hotkeyKey("open") or "") .. ")")
+    if W.clicked("chip") then SHELL.open() end
+  end
+
+  function SHELL.drawToasts()
+    local now = U.now()
+    for i = #toasts, 1, -1 do
+      if now - toasts[i].at >= toasts[i].life then table.remove(toasts, i) end
+    end
+    local s = SKIN.s
+    local Wd = LAYOUT.windowSize()
+    local y = 46 * s
+    for i = 1, math.min(#toasts, 3) do
+      local t = toasts[i]
+      local left = t.life - (now - t.at)
+      local base = SKIN.alpha
+      SKIN.alpha = base * U.clamp(left / 300, 0, 1) * U.clamp((now - t.at) / 150, 0, 1)
+      local size = 17 * s
+      local tw = math.min(SKIN.measure(t.text, size, "display"), Wd * 0.6)
+      local icon = (t.kind == "warn" or t.kind == "error") and "warning" or nil
+      local iw = icon and 28 * s or 0
+      local w, h = tw + iw + 40 * s, 44 * s
+      local x0 = (Wd - w) / 2
+      SKIN.nine("toast", x0, y, x0 + w, y + h)
+      local x = x0 + 20 * s
+      if icon then
+        SKIN.icon(icon, x, y + (h - 24 * s) / 2, 24 * s)
+        x = x + iw
+      end
+      SKIN.text(x, y, t.text, size, t.kind == "error" and C.down or C.white, {kind = "display", vcenter = h,
+        maxWidth = tw + 1})
+      SKIN.alpha = base
+      y = y + h + 6 * s
+    end
+  end
+
+  -- One frame of every surface for the current view.
+  function SHELL.draw()
+    tapeShown = false
+    local u = nil
+    local okU, ui = pcall(wum.game.ui)
+    if okU and type(ui) == "table" then u = ui end
+    local pauseNow = u ~= nil and u.pause == true
+    if pauseNow ~= paused then SHELL.setPaused(pauseNow) end
+    if view == "open" then
+      SHELL.handleKeys()
+      if paused then
+        SKIN.alpha, W.active = 0.3, false
+      end
+      SHELL.drawWindow()
+      SKIN.alpha, W.active = 1, true
+    elseif scene == "match" then
+      local tapeSetting = CFG.get("tape")
+      if view == "collapsed" then
+        SHELL.drawStrip(true)
+      elseif tapeSetting == "always" or (tapeSetting == "others" and not myTurn()) then
+        SHELL.drawStrip(false)
+      end
+    elseif CFG.get("showChip") and not paused then
+      SHELL.drawChip()
+    end
+    SHELL.drawToasts()
+    W.drawTooltip()
+    if NET.setVisible and tapeShown ~= SHELL._tapeWasShown then
+      SHELL._tapeWasShown = tapeShown
+      pcall(NET.setVisible, "tape", tapeShown)
+    end
+  end
+
+  -- Hands the shell's state to the debug hook and the tests.
+  function SHELL.state()
+    local list = {}
+    for i, p in ipairs(panels) do
+      list[i] = {cmd = p.res and p.res.text or "", line = p.line.text, fn = p.fn, err = p.err and p.err.message or nil,
+        shown = shown[i] == true}
+    end
+    return {view = view, scene = scene, paused = paused, focus = hasFocus, pointer = pointerActive(), active = active,
+      split = LAYOUT.split(scene), max = LAYOUT.maximised(scene), panels = list, window = lastFrameStats.window,
+      completions = #complete.items, toasts = #toasts}
+  end
+
+  function SHELL.init()
+    restorePanels()
+    scene = LAYOUT.scene()
+    if NET.subscribe then pcall(NET.subscribe, "tape", {kind = "quote", secs = tapeList(), tape = true, visible = false}) end
+  end
+end
+
+-- ==== src/85_fn_registry.lua ====
+-- FN (src/85_fn_registry.lua): the function registry the panels run, on top of 45_cmd's mnemonic table (title, desc,
+-- sample, needsSec, keys, args). A function file adds its view with FN.register(name, impl):
+--
+--   impl.subscribe(panel)            the panel now shows this function: NET.subscribe(panel.owner, ...) what it needs
+--   impl.unsubscribe(panel)          optional; the default is NET.unsubscribe(panel.owner)
+--   impl.draw(panel, x0, y0, x1, y1) draws the content area (the shell has set SKIN.s and a clip to the rect)
+--   impl.onKey(panel, action, e)     optional: "up" "down" "pgup" "pgdn" "tab" while the command line is empty;
+--                                    return true to take the key
+--   impl.caption(panel)              optional: the panel title (default: the canonical command); `title` stays the
+--                                    mnemonic's name in HELP
+--
+-- A panel is {i, owner = "p<i>", res (the parsed command), fn, sec, args, opts, line, hist, scroll, status, err}; it
+-- may set panel.status = {src, delayMin, fetchedAt, cached, stale, attribution, note} for the status line.
+-- This file also holds the two functions the shell itself needs: HELP and SRC. Both end with the footer
+-- "Information only. Delayed public data. Not investment advice."
+do
+  local C = SKIN.C
+  FN.FOOTER = "Information only. Delayed public data. Not investment advice."
+
+  function FN.spec(name) return CMD.mnemonics[name] end
+
+  function FN.register(name, impl) return CMD.register(name, impl) end
+
+  function FN.implemented(name)
+    local sp = CMD.mnemonics[name]
+    return sp ~= nil and type(sp.draw) == "function"
+  end
+
+  -- The panel now shows its command's function: subscribe what it needs.
+  function FN.attach(panel)
+    local sp = panel.fn and CMD.mnemonics[panel.fn]
+    if sp and type(sp.subscribe) == "function" then
+      local ok, err = pcall(sp.subscribe, panel)
+      if not ok then U.log("error", "subscribe", panel.fn, err) end
+    end
+  end
+
+  -- The panel leaves its function (another command, or the terminal is being torn down).
+  function FN.detach(panel)
+    local sp = panel.fn and CMD.mnemonics[panel.fn]
+    if sp and type(sp.unsubscribe) == "function" then
+      local ok, err = pcall(sp.unsubscribe, panel)
+      if not ok then U.log("error", "unsubscribe", panel.fn, err) end
+    elseif NET.unsubscribe then
+      pcall(NET.unsubscribe, panel.owner)
+    end
+  end
+
+  -- Whether a panel's subscriptions may poll (it is shown and the terminal is open).
+  function FN.setVisible(panel, visible)
+    if NET.setVisible then pcall(NET.setVisible, panel.owner, visible) end
+  end
+
+  function FN.title(panel)
+    local sp = panel.fn and CMD.mnemonics[panel.fn]
+    if sp and type(sp.caption) == "function" then
+      local ok, t = pcall(sp.caption, panel)
+      if ok and type(t) == "string" then return t end
+    end
+    if panel.res and panel.res.text then return panel.res.text end
+    return "Empty"
+  end
+
+  -- A key for the function (the command line is empty): true when it took it.
+  function FN.onKey(panel, action, e)
+    local sp = panel.fn and CMD.mnemonics[panel.fn]
+    if sp and type(sp.onKey) == "function" then
+      local ok, took = pcall(sp.onKey, panel, action, e)
+      if ok then return took == true end
+      U.log("error", "onKey", panel.fn, took)
+    end
+    return false
+  end
+
+  ---------------------------------------------------------------- drawing helpers for function views
+
+  -- A scrolling list of n rows of rowH pixels: wheel over it, PgUp/PgDn through FN.scrollBy, and a scrollbar when it
+  -- overflows. drawRow(i, x0, y0, x1, y1) draws row i. Returns the first visible row.
+  function FN.list(panel, id, x0, y0, x1, y1, n, rowH, drawRow)
+    local s = SKIN.s
+    local visible = math.max(1, math.floor((y1 - y0) / rowH))
+    local maxTop = math.max(0, n - visible)
+    W.region(id, x0, y0, x1, y1, "arrow")
+    local d = W.wheel(id)
+    if d ~= 0 then panel.scroll = (panel.scroll or 0) - d * 3 end
+    panel.scroll = U.clamp(math.floor(panel.scroll or 0), 0, maxTop)
+    panel.page = visible
+    local bar = n > visible
+    local rx1 = bar and x1 - 14 * s or x1
+    for k = 0, visible - 1 do
+      local i = panel.scroll + k + 1
+      if i > n then break end
+      local ry = y0 + k * rowH
+      drawRow(i, x0, ry, rx1, ry + rowH)
+    end
+    if bar then
+      SKIN.nine("scrollbar", x1 - 10 * s, y0, x1 - 2 * s, y1)
+      local th = math.max(20 * s, (y1 - y0) * visible / n)
+      local ty = y0 + (y1 - y0 - th) * (maxTop > 0 and panel.scroll / maxTop or 0)
+      SKIN.nine("scrollbar_thumb", x1 - 10 * s, ty, x1 - 2 * s, ty + th)
+    end
+    return panel.scroll + 1
+  end
+
+  -- Page and line scrolling for list views (PgUp/PgDn always, Up/Down when the line is empty).
+  function FN.scrollKey(panel, action)
+    local page = math.max(1, (panel.page or 10) - 1)
+    if action == "pgdn" then panel.scroll = (panel.scroll or 0) + page
+    elseif action == "pgup" then panel.scroll = (panel.scroll or 0) - page
+    elseif action == "down" then panel.scroll = (panel.scroll or 0) + 1
+    elseif action == "up" then panel.scroll = (panel.scroll or 0) - 1
+    else return false end
+    if panel.scroll < 0 then panel.scroll = 0 end
+    return true
+  end
+
+  -- A one-line message in the middle of a content area (no data, setup needed, not in this build).
+  function FN.message(x0, y0, x1, y1, text, rgb, sub)
+    local s = SKIN.s
+    local cy = (y0 + y1) / 2
+    SKIN.text((x0 + x1) / 2, cy - 22 * s, text, 16 * s, rgb or C.amber,
+      {align = "center", maxWidth = x1 - x0 - 20 * s})
+    if sub then
+      SKIN.text((x0 + x1) / 2, cy + 4 * s, sub, 12 * s, C.off, {kind = "mono_s", align = "center",
+        maxWidth = x1 - x0 - 20 * s})
+    end
+  end
+
+  -- The view of a function whose file is not in this build: says so, never shows made-up data.
+  local function placeholder(panel, x0, y0, x1, y1)
+    local sp = CMD.mnemonics[panel.fn] or {}
+    FN.message(x0, y0, x1, y1, panel.fn .. ": " .. (sp.title or "function"),
+      C.amber, "This view is not in this build yet. HELP <GO> lists every function.")
+  end
+
+  function FN.draw(panel, x0, y0, x1, y1)
+    local sp = panel.fn and CMD.mnemonics[panel.fn]
+    if not sp then
+      FN.message(x0, y0, x1, y1, "Type a command, then GO", C.amber, "For example: NVDA US Equity GP, or HELP")
+      return
+    end
+    if type(sp.draw) == "function" then
+      sp.draw(panel, x0, y0, x1, y1)
+    else
+      placeholder(panel, x0, y0, x1, y1)
+    end
+  end
+
+  local function footer(x0, y1, x1)
+    local s = SKIN.s
+    SKIN.text(x0, y1 - 16 * s, FN.FOOTER, 12 * s, C.off, {kind = "mono_s", maxWidth = x1 - x0})
+  end
+  FN.footer = footer
+
+  ---------------------------------------------------------------- HELP
+
+  -- Functions in HELP order: the mnemonic table sorted, aliases folded into their target's line.
+  local function helpRows()
+    local rows = {}
+    for _, name in ipairs(CMD.fnNames) do
+      local sp = CMD.mnemonics[name]
+      if sp then rows[#rows + 1] = sp end
+    end
+    return rows
+  end
+  FN.helpRows = helpRows
+
+  local function keyList(sp)
+    if not sp.keys then return "any" end
+    local out = {}
+    for k in pairs(sp.keys) do out[#out + 1] = CMD.KEYDEF[k] and CMD.KEYDEF[k].label or k end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+
+  local function drawHelpTopic(panel, sp, x0, y0, x1, y1)
+    local s = SKIN.s
+    local y = y0 + 4 * s
+    SKIN.text(x0, y, sp.name .. "  " .. (sp.title or ""), 22 * s, C.white, {kind = "tag", maxWidth = x1 - x0})
+    y = y + 34 * s
+    local lines = {
+      {"What", sp.desc or ""},
+      {"Try", sp.sample or ""},
+      {"Security", sp.needsSec == true and "required" or sp.needsSec == "opt" and "optional" or "none"},
+      {"Keys", keyList(sp)},
+      {"View", FN.implemented(sp.name) and "in this build" or "not in this build yet"},
+    }
+    for _, l in ipairs(lines) do
+      SKIN.text(x0, y, l[1], 14 * s, C.cyan)
+      SKIN.text(x0 + 110 * s, y, l[2], 14 * s, l[1] == "Try" and C.amber or C.white, {maxWidth = x1 - x0 - 110 * s})
+      y = y + 24 * s
+    end
+    footer(x0, y1, x1)
+  end
+
+  local function drawHelp(panel, x0, y0, x1, y1)
+    local s = SKIN.s
+    local topic = panel.opts and panel.opts.topic
+    if topic and topic ~= "HELP" and CMD.mnemonics[topic] then
+      drawHelpTopic(panel, CMD.mnemonics[topic], x0, y0, x1, y1)
+      return
+    end
+    local rows = helpRows()
+    local head = 22 * s
+    SKIN.text(x0, y0, "FUNCTION", 12 * s, C.cyan, {kind = "mono_s"})
+    SKIN.text(x0 + 80 * s, y0, "WHAT", 12 * s, C.cyan, {kind = "mono_s"})
+    local sampleX = x0 + math.max(330 * s, (x1 - x0) * 0.52)
+    if x1 - sampleX > 140 * s then SKIN.text(sampleX, y0, "TRY", 12 * s, C.cyan, {kind = "mono_s"}) end
+    local rowH = 22 * s
+    local ly1 = y1 - 22 * s
+    FN.list(panel, "help." .. panel.i, x0, y0 + head, x1, ly1, #rows, rowH, function(i, rx0, ry0, rx1, ry1)
+      local sp = rows[i]
+      local id = "help." .. panel.i .. "." .. sp.name
+      W.region(id, rx0, ry0, rx1, ry1)
+      if W.inside(rx0, ry0, rx1, ry1) and W.active then SKIN.rect(rx0, ry0, rx1, ry1, C.grid, 0.9) end
+      SKIN.text(rx0 + 2 * s, ry0, sp.name, 15 * s, C.amber, {vcenter = ry1 - ry0})
+      local wx1 = (rx1 - sampleX > 140 * s) and sampleX - 10 * s or rx1
+      SKIN.text(rx0 + 80 * s, ry0, sp.title or "", 15 * s, C.white, {vcenter = ry1 - ry0, maxWidth = wx1 - rx0 - 80 * s})
+      if rx1 - sampleX > 140 * s then
+        SKIN.text(sampleX, ry0, sp.sample or "", 13 * s, C.off, {kind = "mono_s", vcenter = ry1 - ry0,
+          maxWidth = rx1 - sampleX})
+      end
+      W.tooltip(id, rx0, ry0, rx1, ry1, sp.desc)
+      if W.clicked(id) then U.emit("shell.load", panel, sp.sample or sp.name, false) end
+    end)
+    footer(x0, y1, x1)
+  end
+
+  FN.register("HELP", {
+    draw = drawHelp,
+    onKey = function(panel, action) return FN.scrollKey(panel, action) end,
+    caption = function(panel)
+      local t = panel.opts and panel.opts.topic
+      return t and ("HELP " .. t) or "HELP  Functions"
+    end,
+  })
+
+  ---------------------------------------------------------------- SRC
+
+  local STATE_TEXT = {ok = "OK", ["needs-key"] = "NEEDS KEY", ["needs-contact"] = "NEEDS CONTACT",
+    ["not-allowed"] = "NOT ALLOWED", cooldown = "COOLING DOWN", unknown = "UNKNOWN"}
+  local STATE_RGB = {ok = C.up, cooldown = C.amber}
+  local AVAIL_TEXT = {
+    disabled = "Network feeds are off ([NetFeeds] Enabled=0).",
+    unavailable = "Melange's network module did not start.",
+    undeclared = "None of CHOAM's sources is in this Melange's registry.",
+    consent = "Waiting for your answer in Melange's network consent window.",
+    offline = "You chose Keep offline. Review it in the overlay: Thumper > Network.",
+  }
+  FN.SRC_STATE_TEXT = STATE_TEXT
+
+  local srcCache = {at = -1e9}
+
+  -- wum.net.sources() and stats(), at most twice a second (the table is drawn every frame).
+  local function srcData()
+    local n = U.now()
+    if n - srcCache.at < 500 then return srcCache end
+    srcCache = {at = n, rows = {}, stats = {}, avail = false, reason = "no wum.net"}
+    if not wum.net then return srcCache end
+    local okA, a, why = pcall(wum.net.available)
+    srcCache.avail, srcCache.reason = okA and a == true, okA and why or tostring(a)
+    local okS, list = pcall(wum.net.sources)
+    if okS and type(list) == "table" then srcCache.rows = list end
+    local okT, st = pcall(wum.net.stats)
+    if okT and type(st) == "table" then srcCache.stats = st.perSource or {} end
+    return srcCache
+  end
+  FN.srcData = srcData
+
+  local srcMsg = nil       -- {text, rgb, until} the outcome of the last setup click
+
+  local function setupClick(kind, id)
+    local ok, r, why
+    if kind == "paste" then ok, r, why = pcall(wum.net.pasteKey, id)
+    elseif kind == "clear" then ok, r, why = pcall(wum.net.clearKey, id)
+    else ok, r, why = pcall(wum.net.setContact, "sec") end
+    local text
+    if not ok then text = "Error: " .. tostring(r)
+    elseif r == nil or r == false then text = "Not done: " .. tostring(why)
+    elseif kind == "paste" then text = "Key stored for " .. id .. (type(r) == "table" and r.hint and (" (" .. r.hint .. ")") or "")
+    elseif kind == "clear" then text = "Key removed for " .. id
+    else text = "Melange's contact window is open" end
+    srcMsg = {text = text, rgb = (ok and r) and C.up or C.down, untilAt = U.now() + 6000}
+    srcCache.at = -1e9
+  end
+
+  local function drawSrc(panel, x0, y0, x1, y1)
+    local s = SKIN.s
+    if not wum.net then
+      FN.message(x0, y0, x1, y1, "This Melange has no network feeds", C.amber, "CHOAM's data needs Melange 0.18.0 or later.")
+      footer(x0, y1, x1)
+      return
+    end
+    local d = srcData()
+    local y = y0
+    if not d.avail then
+      SKIN.text(x0, y, AVAIL_TEXT[d.reason] or ("Network: " .. tostring(d.reason)), 14 * s, C.down, {maxWidth = x1 - x0})
+    else
+      SKIN.text(x0, y, "Network allowed. Every source is fetched by Melange, cached and rate-limited.", 14 * s, C.up,
+        {maxWidth = x1 - x0})
+    end
+    y = y + 22 * s
+    if srcMsg and U.now() < srcMsg.untilAt then
+      SKIN.text(x0, y, srcMsg.text, 13 * s, srcMsg.rgb, {kind = "mono_s", maxWidth = x1 - x0})
+    end
+    y = y + 18 * s
+    local cols = {0, 150, 300, 360}
+    local hostX = x0 + 360 * s
+    SKIN.text(x0, y, "SOURCE", 12 * s, C.cyan, {kind = "mono_s"})
+    SKIN.text(x0 + cols[2] * s, y, "STATE", 12 * s, C.cyan, {kind = "mono_s"})
+    SKIN.text(x0 + cols[3] * s, y, "RISK", 12 * s, C.cyan, {kind = "mono_s"})
+    SKIN.text(hostX, y, "HOST / ATTRIBUTION / LAST ERROR", 12 * s, C.cyan, {kind = "mono_s", maxWidth = x1 - hostX})
+    y = y + 20 * s
+    local rowH = 24 * s
+    local rows = d.rows
+    FN.list(panel, "src." .. panel.i, x0, y, x1, y1 - 22 * s, #rows, rowH, function(i, rx0, ry0, rx1, ry1)
+      local r = rows[i]
+      local h = ry1 - ry0
+      local st = d.stats[r.id] or {}
+      SKIN.text(rx0, ry0, r.id or "?", 14 * s, C.amber, {vcenter = h, maxWidth = 145 * s})
+      SKIN.text(rx0 + cols[2] * s, ry0, STATE_TEXT[r.state] or tostring(r.state), 13 * s, STATE_RGB[r.state] or C.down,
+        {kind = "mono_s", vcenter = h, maxWidth = 145 * s})
+      SKIN.text(rx0 + cols[3] * s, ry0, r.risk == "high" and "HIGH" or "low", 13 * s, r.risk == "high" and C.down or C.off,
+        {kind = "mono_s", vcenter = h})
+      -- setup buttons at the right end
+      local bx1 = rx1 - 4 * s
+      local bw = 96 * s
+      local buttons = {}
+      if r.needsKey then
+        buttons[#buttons + 1] = r.hasKey and {"Clear key", "clear"} or {"Paste key", "paste"}
+      end
+      if r.needsContact and not r.hasContact then buttons[#buttons + 1] = {"Set contact", "contact"} end
+      for j = #buttons, 1, -1 do
+        local b = buttons[j]
+        local bid = "src." .. panel.i .. "." .. r.id .. "." .. b[2]
+        if W.textButton(bid, bx1 - bw, ry0 + 2 * s, bx1, ry1 - 2 * s, b[1], {size = 13 * s,
+          tip = b[2] == "paste" and "Copy the key first: Melange reads it from the clipboard" or
+            b[2] == "contact" and "The SEC asks for a contact; Melange sends it only to sec.gov" or nil}) then
+          setupClick(b[2], r.id)
+        end
+        bx1 = bx1 - bw - 6 * s
+      end
+      local note = r.host or ""
+      if st.lastError and st.lastError ~= "" then note = note .. "  last error: " .. tostring(st.lastError)
+      elseif r.attribution and r.attribution ~= "" then note = note .. "  " .. r.attribution end
+      SKIN.text(rx0 + cols[4] * s, ry0, note, 12 * s, C.white, {kind = "mono_s", vcenter = h,
+        maxWidth = math.max(10, bx1 - rx0 - cols[4] * s - 6 * s)})
+    end)
+    footer(x0, y1, x1)
+  end
+
+  FN.register("SRC", {
+    draw = drawSrc,
+    onKey = function(panel, action) return FN.scrollKey(panel, action) end,
+    caption = function() return "SRC  Data sources" end,
+  })
+end
+
 -- ==== src/90_main.lua ====
--- main: wires the pieces together. The terminal itself arrives with the shell fragment; the scaffold only loads, reads
--- its settings, registers the open hotkey and answers CHOAM.parse.
+-- main: wires the pieces together. The open hotkey (Ctrl+Shift+T by default) toggles the terminal; the game's events
+-- drive the shell: a turn of this machine's player collapses it to the tape (focus and pointer dropped at once), the
+-- pause menu fades it and releases the pointer, a scene change between a match and the menus closes it. One "screen"
+-- draw callback runs every surface; a half-second timer keeps the open window's input.
 do
   U.on("hotkey", function(name)
-    if name == "open" then U.dlog("open hotkey pressed (the terminal is not built yet)") end
+    if name == "open" then
+      local v = SHELL.toggle()
+      U.dlog("open hotkey:", v)
+    end
   end)
+
+  wum.events.on("melange.turn", U.guard("main.turn", function(ev)
+    if type(ev) == "table" and ev.mine == true then SHELL.myTurnStarted() end
+  end))
+
+  wum.events.on("melange.ui", U.guard("main.ui", function(ev)
+    if type(ev) == "table" and ev.pause ~= nil then SHELL.setPaused(ev.pause == true) end
+  end))
+
+  for _, name in ipairs{"melange.scene", "melange.match.start", "melange.match.end", "melange.lobby.enter",
+    "melange.lobby.leave"} do
+    wum.events.on(name, U.guard("main.scene", function() SHELL.sceneChanged() end))
+  end
+
+  function MAIN.draw()
+    SKIN.ensure()
+    SKIN.s = LAYOUT.scale()
+    SKIN.alpha = 1
+    W.beginFrame()
+    SHELL.draw()
+    SKIN.alpha, W.active = 1, true
+    W.endFrame()
+  end
+
+  SHELL.init()
+  wum.draw.on("screen", U.guard("draw", MAIN.draw))
+  wum.timers.every(0.5, U.guard("maintain", SHELL.maintain))
+
+  ---------------------------------------------------------------- debug and test hooks
+  -- CHOAM.state() is always there (read-only). The others act on the terminal and work only while the "Debug hooks"
+  -- setting is on: CHOAM.exec(cmd[, panel]), CHOAM.open(), CHOAM.close(), CHOAM.split(n), CHOAM.type(text) (the
+  -- characters as if typed into the active line: the harness's documented fallback where key injection cannot reach
+  -- a mod) and CHOAM.key(name[, {ctrl, shift}]) (one key press, e.g. "RETURN", "ESCAPE", "F8").
+  function CHOAM.state() return SHELL.state() end
+
+  local function debugOn()
+    if CFG.get("debug") then return true end
+    return false, "turn on the Debug hooks setting first"
+  end
+
+  function CHOAM.exec(text, i)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    if SHELL.view() ~= "open" then SHELL.open() end
+    local res, err = SHELL.exec(text, i)
+    if not res then return nil, err and err.message end
+    return res.text
+  end
+
+  function CHOAM.open()
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return SHELL.open()
+  end
+
+  function CHOAM.close()
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return SHELL.close()
+  end
+
+  function CHOAM.split(n)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return LAYOUT.setSplit(SHELL.scene(), n)
+  end
+
+  -- Queued like real keyboard events; the next frame applies them (only while the window is open and focused).
+  function CHOAM.type(text)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    for _, cp in utf8.codes(tostring(text)) do W.inject({kind = "char", text = utf8.char(cp)}) end
+    return true
+  end
+
+  function CHOAM.key(name, mods)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    local m = type(mods) == "table" and mods or {}
+    W.inject({kind = "key", key = tostring(name), down = true, ctrl = m.ctrl == true, shift = m.shift == true})
+    return true
+  end
 
   if wum.net then
     U.log("info", "CHOAM " .. VERSION .. " started; network feeds available")

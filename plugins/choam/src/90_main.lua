@@ -1,9 +1,96 @@
--- main: wires the pieces together. The terminal itself arrives with the shell fragment; the scaffold only loads, reads
--- its settings, registers the open hotkey and answers CHOAM.parse.
+-- main: wires the pieces together. The open hotkey (Ctrl+Shift+T by default) toggles the terminal; the game's events
+-- drive the shell: a turn of this machine's player collapses it to the tape (focus and pointer dropped at once), the
+-- pause menu fades it and releases the pointer, a scene change between a match and the menus closes it. One "screen"
+-- draw callback runs every surface; a half-second timer keeps the open window's input.
 do
   U.on("hotkey", function(name)
-    if name == "open" then U.dlog("open hotkey pressed (the terminal is not built yet)") end
+    if name == "open" then
+      local v = SHELL.toggle()
+      U.dlog("open hotkey:", v)
+    end
   end)
+
+  wum.events.on("melange.turn", U.guard("main.turn", function(ev)
+    if type(ev) == "table" and ev.mine == true then SHELL.myTurnStarted() end
+  end))
+
+  wum.events.on("melange.ui", U.guard("main.ui", function(ev)
+    if type(ev) == "table" and ev.pause ~= nil then SHELL.setPaused(ev.pause == true) end
+  end))
+
+  for _, name in ipairs{"melange.scene", "melange.match.start", "melange.match.end", "melange.lobby.enter",
+    "melange.lobby.leave"} do
+    wum.events.on(name, U.guard("main.scene", function() SHELL.sceneChanged() end))
+  end
+
+  function MAIN.draw()
+    SKIN.ensure()
+    SKIN.s = LAYOUT.scale()
+    SKIN.alpha = 1
+    W.beginFrame()
+    SHELL.draw()
+    SKIN.alpha, W.active = 1, true
+    W.endFrame()
+  end
+
+  SHELL.init()
+  wum.draw.on("screen", U.guard("draw", MAIN.draw))
+  wum.timers.every(0.5, U.guard("maintain", SHELL.maintain))
+
+  ---------------------------------------------------------------- debug and test hooks
+  -- CHOAM.state() is always there (read-only). The others act on the terminal and work only while the "Debug hooks"
+  -- setting is on: CHOAM.exec(cmd[, panel]), CHOAM.open(), CHOAM.close(), CHOAM.split(n), CHOAM.type(text) (the
+  -- characters as if typed into the active line: the harness's documented fallback where key injection cannot reach
+  -- a mod) and CHOAM.key(name[, {ctrl, shift}]) (one key press, e.g. "RETURN", "ESCAPE", "F8").
+  function CHOAM.state() return SHELL.state() end
+
+  local function debugOn()
+    if CFG.get("debug") then return true end
+    return false, "turn on the Debug hooks setting first"
+  end
+
+  function CHOAM.exec(text, i)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    if SHELL.view() ~= "open" then SHELL.open() end
+    local res, err = SHELL.exec(text, i)
+    if not res then return nil, err and err.message end
+    return res.text
+  end
+
+  function CHOAM.open()
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return SHELL.open()
+  end
+
+  function CHOAM.close()
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return SHELL.close()
+  end
+
+  function CHOAM.split(n)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    return LAYOUT.setSplit(SHELL.scene(), n)
+  end
+
+  -- Queued like real keyboard events; the next frame applies them (only while the window is open and focused).
+  function CHOAM.type(text)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    for _, cp in utf8.codes(tostring(text)) do W.inject({kind = "char", text = utf8.char(cp)}) end
+    return true
+  end
+
+  function CHOAM.key(name, mods)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    local m = type(mods) == "table" and mods or {}
+    W.inject({kind = "key", key = tostring(name), down = true, ctrl = m.ctrl == true, shift = m.shift == true})
+    return true
+  end
 
   if wum.net then
     U.log("info", "CHOAM " .. VERSION .. " started; network feeds available")

@@ -15,12 +15,14 @@ function T.check(cond, what)
   end
 end
 
--- Boots CHOAM in a fresh mock. opts as MW.new, plus opts.config = {key = value}.
+-- Boots CHOAM in a fresh mock. opts as MW.new, plus opts.config = {key = value} and opts.storage (a storage table
+-- from an earlier mock: a restart).
 function T.boot(opts)
   opts = opts or {}
   local wum, mock = MW.new(opts)
   wum._choamTest = {}
   for k, v in pairs(opts.config or {}) do mock.configValues[k] = v end
+  if opts.storage then mock.storageData = opts.storage end
   local env, ok, err = MW.load("mod/client/init.lua", wum)
   T.check(ok, "init.lua runs: " .. tostring(err))
   return wum, mock, wum._choamTest.ns, env

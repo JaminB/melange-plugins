@@ -24,9 +24,12 @@ do
   check(SKIN.fontFor("display", 30) == SKIN.font("display") and SKIN.fontFor("tag", 22) == SKIN.font("tag"), "tag and display")
 end
 
+-- The shell draws its menu chip on the same "screen" stage; these checks count only the helpers' own calls.
+local QUIET = {config = {showChip = false}}
+
 ---------------------------------------------------------------- helpers draw what the atlas says
 do
-  local wum, mock, ns = T.boot()
+  local wum, mock, ns = T.boot(QUIET)
   local SKIN = ns.SKIN
   check(wum.draw.on("screen", function()
     SKIN.ensure()
@@ -112,7 +115,7 @@ end
 
 ---------------------------------------------------------------- the swatch
 do
-  local wum, mock, ns = T.boot()
+  local wum, mock, ns = T.boot(QUIET)
   local env = ns.SKIN
   check(env.debugSwatch(false) == false, "hiding a hidden swatch is false")
   check(env.debugSwatch(true) == true, "swatch on")
