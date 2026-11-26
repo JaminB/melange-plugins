@@ -224,6 +224,7 @@ do
       local chg = h.last - h.start
       local rgb = chg > 0 and C.up or chg < 0 and C.down or C.white
       if h.flashAt and now - h.flashAt < FLASH_MS and CFG.get("flash") ~= false then
+        SKIN.redrawIn(0)   -- the alert fades frame by frame
         SKIN.rect(x0, y, x1, y + rowH - 2 * s, C.down, 0.55 * (1 - (now - h.flashAt) / FLASH_MS))
       end
       local id = "house." .. panel.i .. "." .. slot
@@ -252,7 +253,11 @@ do
   FN.register("HOUSE", {
     subscribe = function(panel) HOUSE.sample(true) end,
     unsubscribe = function() end,
-    draw = draw,
+    -- the board samples the game's health while it draws (at most 5 times a second): its record lasts that long
+    draw = function(...)
+      SKIN.redrawIn(200)
+      return draw(...)
+    end,
     caption = function() return "HOUSE  Game board" end,
   })
 

@@ -1225,10 +1225,13 @@ do
       vs.fb = false
     elseif not vs.fb and (CFG.get("equitySource") ~= "yahoo" or os.time() - vs.t0 >= FALLBACK_AFTER) then
       vs.fb, vs.fbDone = true, false
+    elseif not vs.fb then
+      SKIN.redrawIn((vs.t0 + FALLBACK_AFTER - os.time()) * 1000)
     end
     if vs.fb then
       if not vs.fbDone then
         vs.fbDone = universeStep()
+        if not vs.fbDone then SKIN.redrawIn(0) end   -- parsed a few per frame
         if vs.fbDone then FN.sub(panel, "u", {kind = "quote", secs = universe.secs, every = 120}) end
       end
       rows = fallbackRows(tab)

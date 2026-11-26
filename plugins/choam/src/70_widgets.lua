@@ -29,6 +29,7 @@ do
   wum.events.on("melange.input.mouse", U.guard("w.mouse", function(p)
     local r = type(p.region) == "string" and p.region or nil
     if not r or (p.button ~= nil and p.button ~= "left") then return end
+    U.touch()
     if p.down then
       pressed[r] = {at = now(), x = U.num(p.x), y = U.num(p.y), double = p.double == true}
       U.emit("w.press", r, owners[r], p)
@@ -46,7 +47,10 @@ do
 
   wum.events.on("melange.input.wheel", U.guard("w.wheel", function(p)
     local r, d = type(p.region) == "string" and p.region, U.num(p.delta)
-    if r and d then wheel[r] = (wheel[r] or 0) + d end
+    if r and d then
+      wheel[r] = (wheel[r] or 0) + d
+      U.touch()
+    end
   end))
 
   -- Keys are queued only while the shell says the open window takes them (W.acceptKeys), and never during a short
@@ -63,6 +67,7 @@ do
       if W.acceptKeys and U.now() >= muteUntil and #keyq < MAX_KEYQ then
         p.kind = name
         keyq[#keyq + 1] = p
+        U.touch()
       end
     end))
   end
@@ -77,6 +82,7 @@ do
   -- A synthetic keyboard event (the debug hooks), queued after the real ones.
   function W.inject(e)
     if #keyq < MAX_KEYQ then keyq[#keyq + 1] = e end
+    U.touch()
   end
 
   ---------------------------------------------------------------- frame
@@ -113,12 +119,22 @@ do
   -- Claims a rect for this frame (renewed every frame while it shows). false while inactive or with no cursor: in a
   -- match without pointer mode the game keeps the mouse at the centre, so a region there would take the fire button.
   function W.region(id, x0, y0, x1, y1, cursor)
+    if SKIN.recording() then SKIN.recordOp(W.regionAs, W.owner, id, x0, y0, x1, y1, cursor) end
     if not W.active or W.mx == nil or x1 <= x0 or y1 <= y0 then return false end
     claimed[id] = true
     rects[id] = {x0, y0, x1, y1}
     owners[id] = W.owner
     local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, {cursor = cursor or "hand"})
     return ok and got == true
+  end
+
+  -- A recorded region claim replayed (SKIN.cached): the owner it had when it was recorded.
+  function W.regionAs(owner, id, x0, y0, x1, y1, cursor)
+    local o = W.owner
+    W.owner = owner
+    local got = W.region(id, x0, y0, x1, y1, cursor)
+    W.owner = o
+    return got
   end
 
   function W.claimed(id) return claimed[id] == true end
@@ -134,6 +150,8 @@ do
     if not c then return nil end
     clicks[id] = nil
     if not W.active then return nil end
+    -- the control acts on it while it draws (often stopping there): its record must not outlive this frame
+    SKIN.redrawIn(0)
     return c
   end
 
@@ -144,6 +162,7 @@ do
   function W.wheel(id)
     local d = wheel[id]
     wheel[id] = nil
+    if d then SKIN.redrawIn(0) end
     return d or 0
   end
 
@@ -160,6 +179,7 @@ do
 
   -- Notes a tooltip for a control under the cursor; it shows after a short rest (W.drawTooltip draws it last).
   function W.tooltip(id, x0, y0, x1, y1, text)
+    if SKIN.recording() then SKIN.recordOp(W.tooltip, id, x0, y0, x1, y1, text) end
     if not (W.active and text and W.inside(x0, y0, x1, y1)) then return end
     if tip and tip.id == id then
       tip.text, tip.seen = text, true
@@ -370,6 +390,7 @@ do
         SKIN.text(tx + SKIN.measure(st.text, size) + 8 * s, y0, o.hint, size, C.off, {vcenter = h})
       end
     end
+    if o and o.focused then SKIN.redrawIn(530 - U.now() % 530) end
     if o and o.focused and math.floor(U.now() / 530) % 2 == 0 then
       SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 2 * s), y1 - h * 0.2, C.amber)
     end

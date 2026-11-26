@@ -176,11 +176,11 @@ do
     end
     local g = o.geo
     if opts and opts.region and wum.input and wum.input.region then
-      wum.input.region(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
+      SKIN.inputRegion(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
     end
-    if g.clip and wum.draw.hudClip then wum.draw.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
+    if g.clip and SKIN.D.hudClip then SKIN.D.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
     run(g.ops)
-    if g.clip and wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if g.clip and SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     run(g.top)
     -- hover: a highlight and a tooltip for the cell, bar or point under the cursor
     local cx, cy
@@ -1442,8 +1442,8 @@ do
     local W, H = 1920, 1080
     if wum.render and wum.render.windowSize then W, H = wum.render.windowSize() end
     local r = dbg2.rect or {W * 0.04, H * 0.06, W * 0.96, H * 0.94}
-    wum.draw.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
-    wum.draw.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
+    SKIN.D.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
+    SKIN.D.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
     local x0, y0, x1, y1 = floor(r[1] + 8), floor(r[2] + 28), floor(r[3] - 8), floor(r[4] - 8)
     local opts = {region = "choam.dbg2", cursor = dbg2.cursor}
     local k = dbg2.kind
@@ -1451,7 +1451,7 @@ do
       -- a W-like list of 48x16 sparklines
       for i = 1, 14 do
         local yy = y0 + (i - 1) * 24
-        wum.draw.hudText(x0, yy + 2, "DEMO" .. i, col(P.white), 12, {shadow = false})
+        SKIN.D.hudText(x0, yy + 2, "DEMO" .. i, col(P.white), 12, {shadow = false})
         CHART.spark("dbg" .. i, dbg2.data[i], x0 + 90, yy, 48, 16, opts)
       end
     elseif k == "imap" then dbg2.geo = CHART.treemap(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)

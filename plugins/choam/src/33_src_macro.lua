@@ -66,7 +66,11 @@ do
   function SRC.waiting() return #waiting end
 
   function SRC.call(source, req, cb)
-    local run = U.guard("src." .. source, cb)
+    local guarded = U.guard("src." .. source, cb)
+    local function run(res)
+      U.touch()   -- what panels draw may change: their drawing caches key on U.rev
+      return guarded(res)
+    end
     if not wum.net then
       run({ok = false, error = "unavailable", setup = true, source = source})
       return nil

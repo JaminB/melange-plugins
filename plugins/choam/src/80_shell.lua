@@ -426,6 +426,8 @@ do
 
   ---------------------------------------------------------------- the tape
 
+  local tapeCells = nil   -- {key, items, total}: the tape's cells for one model revision and size
+
   local function tapeList()
     if tapeSecs then return tapeSecs end
     tapeSecs = {}
@@ -468,8 +470,15 @@ do
     if #list == 0 or x1 - x0 < 40 * s then return end
     size = size or 14 * s
     local h = y1 - y0
-    local items, total = {}, 0
-    for _, sec in ipairs(list) do
+    -- the cells only change with the data: built once per model revision (the tape still moves every frame)
+    local key = string.format("%s|%d|%.3f|%.4f", tostring(list), MODEL.rev, size, s)
+    local items, total
+    if tapeCells and tapeCells.key == key then
+      items, total = tapeCells.items, tapeCells.total
+    else
+      items, total = {}, 0
+    end
+    for _, sec in ipairs(items[1] == nil and list or {}) do
       local q = quoteOf(sec)
       local label = sec.ticker or "?"
       local price, chg, rgb = "-", "", C.white
@@ -487,6 +496,7 @@ do
       items[#items + 1] = {sec = sec, label = label, price = price, chg = chg, rgb = rgb, wl = wl, wp = wp, w = w}
       total = total + w
     end
+    tapeCells = {key = key, items = items, total = total}
     local off = (U.now() / 1000 * TAPE_PX_PER_SEC * s) % total
     SKIN.clip(x0, y0, x1, y1)
     local x = x0 - off
@@ -513,7 +523,7 @@ do
     local r = size * 0.24
     local cx, cy = x + size / 2, y + size / 2
     local centres = {{cx - r * 0.75, cy + r * 0.45}, {cx + r * 0.75, cy + r * 0.45}, {cx, cy - r * 0.8}}
-    if wum.draw.hudPolyline then
+    if SKIN.D.hudPolyline then
       local cols = {C.amber, C.yellowKey, C.cyan}
       for k, c in ipairs(centres) do
         local pts = {}
@@ -522,7 +532,7 @@ do
           pts[#pts + 1] = c[1] + math.cos(t) * r
           pts[#pts + 1] = c[2] + math.sin(t) * r
         end
-        pcall(wum.draw.hudPolyline, pts, SKIN.col(cols[k]), math.max(1.5, size * 0.08),
+        pcall(SKIN.D.hudPolyline, pts, SKIN.col(cols[k]), math.max(1.5, size * 0.08),
           {closed = true, outline = SKIN.col(C.black), outlineWidth = math.max(1, size * 0.04)})
       end
     else
@@ -577,12 +587,8 @@ do
         if active > n and n > 1 then SHELL.setActive(1) end
       end
     end
-    -- the tape between the wordmark and the buttons
-    local tape0, tape1 = tx, bx - 14 * s
-    if tape1 - tape0 > 80 * s then
-      SKIN.rect(tape0, y0 + 4 * s, tape1, y1 - 4 * s, C.bg, 0.85)
-      SHELL.drawTape(tape0 + 6 * s, y0 + 4 * s, tape1 - 6 * s, y1 - 4 * s, 13 * s)
-    end
+    -- the tape between the wordmark and the buttons: it moves every frame, so the caller draws it (SHELL.drawTape)
+    return tx, bx - 14 * s
   end
 
   local function statusText(p)
@@ -670,11 +676,17 @@ do
     end
   end
 
-  local function drawPanel(p, x0, y0, x1, y1)
+  -- Everything a panel's view reads besides its data and the clock (SKIN.cached): a change draws it again.
+  local function cacheSig(p, r, isActive)
+    local mx, my = W.mx, W.my
+    if not (mx and W.inside(r[1], r[2], r[3], r[4])) then mx, my = -1, -1 end
+    return string.format("%d|%d|%s|%.1f|%.1f|%.1f|%.1f|%.4f|%.3f|%s|%s|%s|%.1f|%.1f", U.rev, MODEL.rev, tostring(p.fn),
+      r[1], r[2], r[3], r[4], SKIN.s, SKIN.alpha, tostring(W.active), tostring(isActive), tostring(hasFocus), mx, my)
+  end
+
+  -- A panel's frame, title tab, maximise button and command line (cached like its view: the caret asks for its blink).
+  local function panelChrome(p, parts, x0, y0, x1, y1, isActive)
     local s = SKIN.s
-    local isActive = p.i == active
-    local parts = LAYOUT.panelParts(x0, y0, x1, y1, s)
-    W.owner = p.i
     W.region("panel." .. p.i, x0, y0, x1, y1, "arrow")
     SKIN.nine("frame", x0, y0, x1, y1, {tint = isActive and 0xFFFFFF or 0xD8DCE0})
     -- title tab: amber on the active panel
@@ -709,12 +721,39 @@ do
       if not hasFocus then SHELL.takeInput() end
     end
     if W.clicked("panel." .. p.i) then SHELL.setActive(p.i) end
+  end
+
+  -- The same for the window's bands (title, status line, F-key bar).
+  local function chromeSig(r)
+    local mx, my = W.mx, W.my
+    if not (mx and W.inside(r[1], r[2], r[3], r[4])) then mx, my = -1, -1 end
+    return string.format("%d|%d|%.1f|%.1f|%.1f|%.1f|%.4f|%.3f|%s|%s|%.1f|%.1f", U.rev, MODEL.rev, r[1], r[2], r[3], r[4],
+      SKIN.s, SKIN.alpha, tostring(W.active), tostring(hasFocus), mx, my)
+  end
+
+  local function drawPanel(p, x0, y0, x1, y1)
+    local s = SKIN.s
+    local isActive = p.i == active
+    local parts = LAYOUT.panelParts(x0, y0, x1, y1, s)
+    W.owner = p.i
+    if W.anyHeld() then
+      panelChrome(p, parts, x0, y0, x1, y1, isActive)
+    else
+      local pr = {x0, y0, x1, y1}
+      SKIN.cached("chrome" .. p.i, cacheSig(p, pr, isActive) .. "|" .. tostring(LAYOUT.maximised(scene)) .. "|"
+        .. p.line.text, panelChrome, p, parts, x0, y0, x1, y1, isActive)
+    end
     -- the function's view
     local ct = parts.content
     if ct[4] - ct[2] > 10 * s then
       SKIN.clip(ct[1], ct[2], ct[3], ct[4])
       local t0 = SHELL.perf and os.clock()
-      local ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      local ok, err
+      if W.anyHeld() then
+        ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      else
+        ok, err = pcall(SKIN.cached, "panel" .. p.i, cacheSig(p, ct, isActive), FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      end
       if t0 then SHELL.perf[p.fn or "-"] = (SHELL.perf[p.fn or "-"] or 0) + (os.clock() - t0) * 1000 end
       SKIN.clipEnd()
       if not ok then
@@ -725,6 +764,7 @@ do
     end
     -- the error line under the command, over the content
     if p.err and isActive then
+      local cm = parts.cmd
       local e = p.err
       local msg = e.message or "error"
       if e.suggestions and e.suggestions[1] then msg = msg .. "  Did you mean " .. e.suggestions[1] .. "?" end
@@ -788,7 +828,19 @@ do
     -- the whole window takes the mouse first; everything claimed after it sits on top
     W.region("win", x0, y0, x1, y1, "arrow")
     SKIN.nine("frame_title", x0, y0, x1, y1)
-    drawTitleBand(b.title[1], b.title[2], b.title[3], b.title[4], x0, x1)
+    local bt = b.title
+    local tape0, tape1
+    if W.anyHeld() then
+      tape0, tape1 = drawTitleBand(bt[1], bt[2], bt[3], bt[4], x0, x1)
+    else
+      -- the clock shows minutes: the band's record lasts at most a second anyway
+      tape0, tape1 = SKIN.cached("title", chromeSig(bt) .. "|" .. LAYOUT.split(scene) .. "|"
+        .. tostring(LAYOUT.maximised(scene)), drawTitleBand, bt[1], bt[2], bt[3], bt[4], x0, x1)
+    end
+    if tape0 and tape1 - tape0 > 80 * s then
+      SKIN.rect(tape0, bt[2] + 4 * s, tape1, bt[4] - 4 * s, C.bg, 0.85)
+      SHELL.drawTape(tape0 + 6 * s, bt[2] + 4 * s, tape1 - 6 * s, bt[4] - 4 * s, 13 * s)
+    end
     -- panels
     local split = LAYOUT.split(scene)
     local maxi = LAYOUT.maximised(scene)
@@ -808,15 +860,23 @@ do
       if (now[i] == true) ~= (shown[i] == true) then FN.setVisible(panels[i], now[i] == true) end
     end
     shown = now
-    drawStatus(b.status[1], b.status[2], b.status[3], b.status[4])
-    drawFkeys(b.fbar[1], b.fbar[2], b.fbar[3], b.fbar[4])
+    local bs, bf = b.status, b.fbar
+    if W.anyHeld() then
+      drawStatus(bs[1], bs[2], bs[3], bs[4])
+      drawFkeys(bf[1], bf[2], bf[3], bf[4])
+    else
+      -- the status line shows ages in seconds: os.time() is part of its key
+      SKIN.cached("status", chromeSig(bs) .. "|" .. active .. "|" .. os.time() .. "|" .. tostring(LAYOUT.split(scene))
+        .. "|" .. tostring(LAYOUT.maximised(scene)), drawStatus, bs[1], bs[2], bs[3], bs[4])
+      SKIN.cached("fkeys", chromeSig(bf), drawFkeys, bf[1], bf[2], bf[3], bf[4])
+    end
     -- the resize grip
     local g = b.grip
     W.region("drag:grip", g[1], g[2], g[3], g[4], "hand")
     local gs = (g[3] - g[1])
     for k = 1, 3 do
       local o = gs * k / 4
-      wum.draw.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
+      SKIN.D.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
     end
     -- the autocomplete list over everything else of the window
     if activeParts and hasFocus then

@@ -279,7 +279,11 @@ do
   -- wum.net.sources() and stats(), at most twice a second (the table is drawn every frame).
   local function srcData()
     local n = U.now()
-    if n - srcCache.at < 500 then return srcCache end
+    if n - srcCache.at < 500 then
+      SKIN.redrawIn(500 - (n - srcCache.at))   -- the table follows these at most twice a second
+      return srcCache
+    end
+    SKIN.redrawIn(500)
     srcCache = {at = n, rows = {}, stats = {}, avail = false, reason = "no wum.net"}
     if not wum.net then return srcCache end
     local okA, a, why = pcall(wum.net.available)

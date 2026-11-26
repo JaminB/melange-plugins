@@ -8,7 +8,7 @@
 --   * volume bars, moving averages 20/50/200, Bollinger bands (20, 2) and event flags;
 --   * a crosshair with a readout box, wheel zoom and drag pan.
 -- Geometry is built into flat arrays once per (series data, rect, view, style, overlays) and handed to the batched
--- wum.draw.hud* calls of Melange 0.18 every frame, so an unchanged chart costs a handful of calls. Without the batched
+-- wum.draw.hud* calls (through SKIN.D) of Melange 0.18 every frame, so an unchanged chart costs a handful of calls. Without the batched
 -- calls (an older core) the same arrays are drawn with hudLine and hudRect loops.
 --
 -- A series is the model's shape: {key, sym, interval = "1d" | "5m" | seconds, session = "us" | "24x7" | "time",
@@ -66,33 +66,33 @@ do
   function D.segments(segs, color, width)
     if #segs == 0 then return end
     count(true)
-    if wum.draw.hudSegments then return wum.draw.hudSegments(segs, color, width or 1) end
+    if SKIN.D.hudSegments then return SKIN.D.hudSegments(segs, color, width or 1) end
     local n = 0
     for i = 1, #segs - 3, 4 do
       n = n + 1
       if n > FALLBACK_CAP then break end
-      wum.draw.hudLine(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], color, width or 1)
+      SKIN.D.hudLine(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], color, width or 1)
     end
   end
 
   function D.polyline(pts, color, width, opts)
     if #pts < 4 then return end
     count(true)
-    if wum.draw.hudPolyline then return wum.draw.hudPolyline(pts, color, width or 1, opts) end
+    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width or 1, opts) end
     local step = max(1, floor((#pts / 2) / FALLBACK_CAP))
     local lastX, lastY = pts[1], pts[2]
     for i = 1 + 2 * step, #pts - 1, 2 * step do
-      wum.draw.hudLine(lastX, lastY, pts[i], pts[i + 1], color, width or 1)
+      SKIN.D.hudLine(lastX, lastY, pts[i], pts[i + 1], color, width or 1)
       lastX, lastY = pts[i], pts[i + 1]
     end
-    if lastX ~= pts[#pts - 1] then wum.draw.hudLine(lastX, lastY, pts[#pts - 1], pts[#pts], color, width or 1) end
+    if lastX ~= pts[#pts - 1] then SKIN.D.hudLine(lastX, lastY, pts[#pts - 1], pts[#pts], color, width or 1) end
   end
 
   -- colors: one 0xRRGGBBAA or one per rect. opts.outline / opts.outlineWidth as hudRects.
   function D.rects(rects, colors, opts)
     if #rects == 0 then return end
     count(true)
-    if wum.draw.hudRects then return wum.draw.hudRects(rects, colors, opts) end
+    if SKIN.D.hudRects then return SKIN.D.hudRects(rects, colors, opts) end
     local per = type(colors) == "table"
     local n = 0
     for i = 1, #rects - 3, 4 do
@@ -100,8 +100,8 @@ do
       if n > FALLBACK_CAP then break end
       local c = per and colors[n] or colors
       local x0, y0, x1, y1 = rects[i], rects[i + 1], rects[i + 2], rects[i + 3]
-      if (c & 0xFF) ~= 0 then wum.draw.hudRect(x0, y0, x1, y1, c, true) end
-      if opts and opts.outline then wum.draw.hudRect(x0, y0, x1, y1, opts.outline, false, opts.outlineWidth or 1) end
+      if (c & 0xFF) ~= 0 then SKIN.D.hudRect(x0, y0, x1, y1, c, true) end
+      if opts and opts.outline then SKIN.D.hudRect(x0, y0, x1, y1, opts.outline, false, opts.outlineWidth or 1) end
     end
   end
 
@@ -110,18 +110,18 @@ do
   function D.tris(verts)
     if #verts < 9 then return end
     count(true)
-    if wum.draw.hudTris then return wum.draw.hudTris(verts) end
+    if SKIN.D.hudTris then return SKIN.D.hudTris(verts) end
     local n = 0
     for i = 1, #verts - 8, 18 do
       n = n + 1
       if n > FALLBACK_CAP then break end
-      wum.draw.hudLine(verts[i], verts[i + 1], verts[i + 3], verts[i + 4], verts[i + 2], 1)
+      SKIN.D.hudLine(verts[i], verts[i + 1], verts[i + 3], verts[i + 4], verts[i + 2], 1)
     end
   end
 
   local function hudRect(x0, y0, x1, y1, c)
     count(false)
-    wum.draw.hudRect(x0, y0, x1, y1, c, true)
+    SKIN.D.hudRect(x0, y0, x1, y1, c, true)
   end
 
   -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
@@ -142,7 +142,7 @@ do
     end
     TEXT_OPTS.align = align or "left"
     TEXT_OPTS.shadow = not noShadow and 0x000000C0 or false
-    wum.draw.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
+    SKIN.D.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
   end
   local function measure(s, size)
     if SKIN.measure then return SKIN.measure(s, size, size < 14 and "mono_s" or "mono") end
@@ -156,6 +156,7 @@ do
   function CHART.takeBuild(weight)
     if buildsLeft <= 0 then
       stats.deferred = stats.deferred + 1
+      SKIN.redrawIn(0)
       return false
     end
     buildsLeft = buildsLeft - (weight or 1)
@@ -1036,6 +1037,7 @@ do
     if (ch.pending or seriesChanged(ch, s)) then
       if buildsLeft <= 0 then
         ch.pending = true
+        SKIN.redrawIn(0)
       else
         ch.pending = nil
         ch.p = prepare(s)
@@ -1044,6 +1046,7 @@ do
     end
     if not ch.p then
       stats.deferred = stats.deferred + 1
+      SKIN.redrawIn(0)
       return nil
     end
     local fresh = geoFresh(ch, x0, y0, x1, y1)
@@ -1067,6 +1070,7 @@ do
       else
         -- over this frame's allowance: keep the old picture, and forget the key so the next frame builds
         stats.deferred = stats.deferred + 1
+        SKIN.redrawIn(0)
         ch.gk[1] = nil
         if not ch.geo then return nil end
       end
@@ -1078,12 +1082,12 @@ do
     end
     if opts and opts.region and ch.interactive and wum.input and wum.input.region then
       count(false)
-      wum.input.region(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
+      SKIN.inputRegion(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
     end
     count(false)
-    if wum.draw.hudClip then wum.draw.hudClip(g.px0, g.py0, g.px1, g.py1) end
+    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0, g.py0, g.px1, g.py1) end
     drawCached(g)
-    if wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     count(false)
     drawAxes(ch, g)
     ch.readout = nil
@@ -1181,8 +1185,8 @@ do
       local cx0 = r[1] + ((k - 1) % cols) * cw
       local cy0 = r[2] + ((k - 1) // cols) * chh
       local x0, y0, x1, y1 = floor(cx0 + 6), floor(cy0 + 26), floor(cx0 + cw - 6), floor(cy0 + chh - 6)
-      wum.draw.hudRect(x0 - 4, y0 - 22, x1 + 4, y1 + 4, col(P.bg, 0.97), true)
-      wum.draw.hudText(x0 + 2, y0 - 19, d.title, col(P.amber), 14, {shadow = false})
+      SKIN.D.hudRect(x0 - 4, y0 - 22, x1 + 4, y1 + 4, col(P.bg, 0.97), true)
+      SKIN.D.hudText(x0 + 2, y0 - 19, d.title, col(P.amber), 14, {shadow = false})
       local cursor = d.cursor or (k == dbg.crossOn and dbg.cursor) or nil
       CHART.draw(d.ch, d.series, x0, y0, x1, y1, {region = "choam.dbg." .. k, cursor = cursor})
       batched, calls = batched + stats.batched, calls + stats.calls

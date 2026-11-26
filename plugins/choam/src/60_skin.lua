@@ -25,6 +25,113 @@ do
   SKIN.s = 1                 -- the layout scale (LAYOUT.scale()), set once per frame by MAIN
   SKIN.fontCalls = 0         -- how many wum.draw.font calls succeeded (the cap is 4 per mod)
 
+  ---------------------------------------------------------------- retained drawing
+  -- The terminal draws the same panels every frame, and formatting and laying them out is most of its Lua time.
+  -- SKIN.cached(slot, sig, fn, ...) runs fn(...) once while recording the HUD calls it makes (every hud* call goes
+  -- through SKIN.D) and the input regions and tooltips it claims (W records them with SKIN.recordOp); later frames
+  -- replay that record instead of running fn, while `sig` is unchanged and the record has not expired.
+  --   * sig is the caller's string of everything the drawing reads besides the data and the clock: rect, scale,
+  --     alpha, focus, the cursor when it is over the rect, U.rev (input, internal events, every fetch answer) and
+  --     MODEL.rev (every model write).
+  --   * A record lives MAX_AGE ms (plus a random part, so panels do not all redraw in the same frame). Drawing that
+  --     changes sooner says so: SKIN.redrawIn(ms) (a spinner, a caret, a flash, a chart still building), and
+  --     SKIN.redrawIn(0) draws it live again next frame.
+  --   * A press held anywhere draws live (drags read the cursor every frame): the caller leaves it out of the cache.
+  -- SKIN.cacheOn = false turns it off (tests compare both).
+  SKIN.MAX_AGE = 1000
+  SKIN.cacheOn = true
+  SKIN.cacheStats = {hits = 0, misses = 0}
+  local REAL = wum.draw
+  local DRAW_NAMES = {"hudRect", "hudLine", "hudText", "hudImage", "hudImageUV", "hudNine", "hudPolyline", "hudSegments",
+    "hudRects", "hudTris", "hudClip", "hudClipEnd"}
+  -- the options argument of each call: copied when recorded (callers may reuse one table for many calls)
+  local OPTS_AT = {hudText = 6, hudNine = 10, hudPolyline = 4, hudRects = 3, hudTris = 2}
+  local rec = nil            -- the record being made: {n = ops, [i] = table.pack(fn, args...), expires}
+  local recDraw = {}
+  for _, name in ipairs(DRAW_NAMES) do
+    if REAL[name] then
+      local at = OPTS_AT[name]
+      recDraw[name] = function(...)
+        local f = REAL[name]
+        local r = rec
+        if r then
+          local op = table.pack(f, ...)
+          if at then
+            local o = op[at + 1]
+            if type(o) == "table" then
+              local c = {}
+              for k, v in pairs(o) do c[k] = v end
+              op[at + 1] = c
+            end
+          end
+          local n = r.n + 1
+          r.n, r[n] = n, op
+        end
+        return f(...)
+      end
+    end
+  end
+  SKIN.D = REAL
+
+  function SKIN.recording() return rec ~= nil end
+
+  -- wum.input.region for drawing that claims a region itself (the charts), recorded with the draw calls.
+  function SKIN.inputRegion(id, x0, y0, x1, y1, o)
+    local r = rec
+    if r then
+      local n = r.n + 1
+      r.n, r[n] = n, table.pack(wum.input.region, id, x0, y0, x1, y1, o)
+    end
+    return wum.input.region(id, x0, y0, x1, y1, o)
+  end
+
+  -- Adds a non-draw call (a region claim, a tooltip) to the record being made.
+  function SKIN.recordOp(fn, ...)
+    local r = rec
+    if not r then return end
+    local n = r.n + 1
+    r.n, r[n] = n, table.pack(fn, ...)
+  end
+
+  -- The drawing being recorded changes in `ms` milliseconds: its record expires then.
+  function SKIN.redrawIn(ms)
+    local r = rec
+    if not r then return end
+    local t = U.now() + (ms or 0)
+    if t < r.expires then r.expires = t end
+  end
+
+  local records = {}
+  function SKIN.cached(slot, sig, fn, ...)
+    if rec then return fn(...) end             -- nested: part of the outer record
+    local now = U.now()
+    local e = records[slot]
+    if SKIN.cacheOn and e and e.sig == sig and now < e.expires then
+      for i = 1, e.n do
+        local op = e[i]
+        op[1](table.unpack(op, 2, op.n))
+      end
+      SKIN.cacheStats.hits = SKIN.cacheStats.hits + 1
+      return e.ret, e.ret2
+    end
+    SKIN.cacheStats.misses = SKIN.cacheStats.misses + 1
+    records[slot] = nil
+    local r = {n = 0, expires = now + SKIN.MAX_AGE + math.random() * 250}
+    rec, SKIN.D = r, recDraw
+    local ok, ret, ret2 = pcall(fn, ...)
+    rec, SKIN.D = nil, REAL
+    if not ok then error(ret, 0) end
+    if SKIN.cacheOn and r.expires > now then
+      r.sig, r.ret, r.ret2 = sig, ret, ret2
+      records[slot] = r
+    end
+    return ret, ret2
+  end
+
+  function SKIN.dropCached(slot)
+    if slot then records[slot] = nil else records = {} end
+  end
+
   local function loadTex(key)
     local a = SKIN.atlas and SKIN.atlas[key]
     if not a then return false end
@@ -84,8 +191,8 @@ do
     local tint, a = o and o.tint or 0xFFFFFF, o and o.a or 1
     if not r or not texId then
       local fill = tint ~= 0xFFFFFF and tint or fallback or C.bg
-      wum.draw.hudRect(x0, y0, x1, y1, col(fill, a), true)
-      wum.draw.hudRect(x0, y0, x1, y1, col(C.black, a), false, 2)
+      SKIN.D.hudRect(x0, y0, x1, y1, col(fill, a), true)
+      SKIN.D.hudRect(x0, y0, x1, y1, col(C.black, a), false, 2)
       return
     end
     local ns = 0.5 * (o and o.s or SKIN.s)
@@ -94,7 +201,7 @@ do
     if vlr > 0 and w < vlr * ns then ns = w / vlr end
     if vtb > 0 and h < vtb * ns then ns = h / vtb end
     local u = cachedUV(cacheKey, atlas, r)
-    wum.draw.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, texId,
+    SKIN.D.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, texId,
       r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
   end
 
@@ -138,11 +245,11 @@ do
     if not rs or not tex.icons then
       local c = si == 4 and C.off or (si == 2 and C.pure or C.white)
       local inset = size * 0.25
-      wum.draw.hudRect(x + inset, y + inset, x + size - inset, y + size - inset, col(c, a), true)
+      SKIN.D.hudRect(x + inset, y + inset, x + size - inset, y + size - inset, col(c, a), true)
       return
     end
     local u = cachedUV("i:" .. name .. ":" .. si, icons, rs[si] or rs[1])
-    wum.draw.hudImageUV(x, y, x + size, y + size, tex.icons, u[1], u[2], u[3], u[4], col(o and o.tint or 0xFFFFFF, a))
+    SKIN.D.hudImageUV(x, y, x + size, y + size, tex.icons, u[1], u[2], u[3], u[4], col(o and o.tint or 0xFFFFFF, a))
   end
 
   -- The cursor arrow `size` pixels square with its tip at x, y (pass the texture to wum.input.pointer({cursor = ...})
@@ -153,6 +260,7 @@ do
   end
 
   function SKIN.spinner()
+    SKIN.redrawIn(1000 / 12)
     return "spinner" .. (math.floor(os.clock() * 12) % 8 + 1)
   end
 
@@ -223,21 +331,21 @@ do
       opts.maxWidth = math.max(1, o.maxWidth)
       opts.ellipsis = true
     end
-    wum.draw.hudText(x, y, text, col(rgb or C.amber, o and o.a or 1), size, opts)
+    SKIN.D.hudText(x, y, text, col(rgb or C.amber, o and o.a or 1), size, opts)
   end
 
   -- A plain filled rect in the palette (selection bars, volume bars, fills the atlas has no piece for).
   function SKIN.rect(x0, y0, x1, y1, rgb, a)
     if x1 <= x0 or y1 <= y0 then return end
-    wum.draw.hudRect(x0, y0, x1, y1, col(rgb, a), true)
+    SKIN.D.hudRect(x0, y0, x1, y1, col(rgb, a), true)
   end
 
   -- Clips nest at most 4 deep in the core; callers use at most two.
   function SKIN.clip(x0, y0, x1, y1)
-    if wum.draw.hudClip then wum.draw.hudClip(x0, y0, x1, y1) end
+    if SKIN.D.hudClip then SKIN.D.hudClip(x0, y0, x1, y1) end
   end
   function SKIN.clipEnd()
-    if wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
   end
 
   ---------------------------------------------------------------- sounds
@@ -344,7 +452,7 @@ do
     local ctex = tex.cursor
     local cur = SKIN.atlas and SKIN.atlas.cursor
     if ctex and cur then
-      wum.draw.hudImageUV(kx + 160 * s, iy - 6 * s, kx + 208 * s, iy + 42 * s, ctex, 0, 0, 1, 1, col(0xFFFFFF, 1))
+      SKIN.D.hudImageUV(kx + 160 * s, iy - 6 * s, kx + 208 * s, iy + 42 * s, ctex, 0, 0, 1, 1, col(0xFFFFFF, 1))
     end
   end
 

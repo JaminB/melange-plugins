@@ -1220,6 +1220,7 @@ do
       local quoteOf = function(sec) return sec and MODEL.quote(sec.sym) end
       local st = imapState
       local now = os.time()
+      if st.rev ~= MODEL.rev and now - st.at < 2 then SKIN.redrawIn((2 - (now - st.at)) * 1000) end
       if (st.rev ~= MODEL.rev and now - st.at >= 2) or not st.data.tree then
         st.rev, st.at = MODEL.rev, now
         st.dataRev = (st.dataRev or 0) + 1

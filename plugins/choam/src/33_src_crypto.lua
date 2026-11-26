@@ -2,9 +2,10 @@
 -- is cooling down or not allowed. Both are low-risk sources that need no key. Quotes land in MODEL under the product
 -- name ("BTC-USD"), the key CMD gives a crypto security as `sym`.
 --
--- Coinbase has no batch call, so each coin is one ticker request every 30 s plus one stats request every 5 min (the
--- 24 h open for the change); the scheduler spreads them inside the 40 a minute budget. Kraken answers a whole batch
--- of pairs in one call.
+-- Coinbase has no batch call, so each coin is one ticker request per refresh plus one stats request every 5 min (the
+-- 24 h open for the change). Kraken answers a whole batch of pairs in one call, so two or more coins on screen are one
+-- Kraken request per refresh (its change is since midnight UTC), and Coinbase prices a single coin, the coins Kraken
+-- has no pair for, and everything once a batch was refused (an unknown pair fails the whole call).
 do
   local function num(v) return MODEL.num(v) end
 
@@ -146,29 +147,19 @@ do
 
   NET.COINBASE_STATS_EVERY = 300
   NET.KRAKEN_BATCH = 10
-  NET.addPlanner(function(now)
-    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
-    local out = {}
-    if #items == 0 then return out end
-    if coinbaseOk(now) then
-      for _, it in ipairs(items) do
-        local pair = it.sec.cb
-        local path = "/products/" .. pair
-        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
-          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
-          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
-        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
-          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
-          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
-      end
-      return out
-    end
-    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
-    local ks = {}
+  K.batchRefused = false   -- a batch answered with an error that is not a rate limit: Coinbase per coin from then on
+
+  local function krakenOk(now) return NET.sourceStatus("kraken", now).state == "ok" end
+
+  -- Kraken batches of up to 10 pairs for the items it has pairs for; returns the jobs and the items left over.
+  local function krakenJobs(items, out)
+    local ks, rest = {}, {}
     for _, it in ipairs(items) do
       local pair, kbase, quote = K.pairOf(it.sec)
       if pair then
         ks[#ks + 1] = {sym = it.sym, pair = pair, kbase = kbase, quote = quote, every = it.every, prio = it.prio}
+      else
+        rest[#rest + 1] = it
       end
     end
     table.sort(ks, function(a, b) return a.pair < b.pair end)
@@ -182,8 +173,36 @@ do
       end
       out[#out + 1] = {id = "kq:" .. ((i - 1) // NET.KRAKEN_BATCH + 1), source = "kraken", every = every,
         prio = prio, sig = table.concat(names, ","), path = "/0/public/Ticker",
-        query = {pair = table.concat(names, ",")}, onData = function(data) return K.applyTicker(data, batch, os.time()) end}
+        query = {pair = table.concat(names, ",")}, onData = function(data)
+          -- an error that is not a rate limit (an unknown pair fails the whole batch): Coinbase per coin from now on
+          if krakenError(data) == "status" then K.batchRefused = true end
+          return K.applyTicker(data, batch, os.time())
+        end}
     end
+    return rest
+  end
+
+  NET.addPlanner(function(now)
+    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
+    local out = {}
+    if #items == 0 then return out end
+    local cbOk = coinbaseOk(now)
+    if cbOk and #items >= 2 and not K.batchRefused and krakenOk(now) then items = krakenJobs(items, out) end
+    if cbOk then
+      for _, it in ipairs(items) do
+        local pair = it.sec.cb
+        local path = "/products/" .. pair
+        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
+          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
+        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
+          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
+      end
+      return out
+    end
+    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
+    krakenJobs(items, out)
     return out
   end)
 

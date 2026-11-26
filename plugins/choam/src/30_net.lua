@@ -108,11 +108,9 @@ do
     return out
   end
 
-  -- Refresh period of a security, from the setting (crypto at most 30 s).
+  -- Refresh period of a security, from the setting (crypto too: two or more coins are one Kraken call per period).
   function NET.refreshSecs(sec)
-    local r = tonumber(CFG.get("refresh")) or 60
-    if sec and sec.feed == "coinbase" then return math.min(r, 30) end
-    return r
+    return tonumber(CFG.get("refresh")) or 60
   end
 
   -- The distinct securities of the active quote subscriptions that pass `accept(sec)`, in first-seen order:
@@ -293,6 +291,7 @@ do
     req.ttl = math.max(ttl, NET.MINTTL[job.source] or 10)
     st.sig = job.sig
     local id, why = wum.net.fetch(job.source, req, function(res)
+      U.touch()
       st.inflight = nil
       local t = os.time()
       if res.ok then

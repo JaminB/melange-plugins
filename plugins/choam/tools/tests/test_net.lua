@@ -364,9 +364,37 @@ do
   check(q.time == U.parseDate("2026-11-26") + 9 * 3600 + 30 * 60 + 20, "the ticker's time is parsed")
   mock.frames(200, 1)
   local tickers = count(mock, "coinbase", "/ticker$")
-  check(tickers >= 6 and tickers <= 8, "ticker every 30 s (" .. tickers .. " in 204 s)")
+  check(tickers >= 3 and tickers <= 5, "ticker every refresh, 60 s by default (" .. tickers .. " in 204 s)")
   check(count(mock, "coinbase", "/stats$") <= 2, "stats every 5 min")
   check(count(mock, "kraken") == 0, "no Kraken while Coinbase works")
+end
+
+do -- two or more coins: one Kraken batch per refresh instead of a Coinbase ticker per coin
+  local wum, mock, ns = boot()
+  local NET, MODEL = ns.NET, ns.MODEL
+  NET.subscribe("c", {kind = "quote", secs = {secOf(ns, "BTC"), secOf(ns, "ETH")}})
+  NET.setOpen(true)
+  mock.frames(4, 1)
+  check(count(mock, "kraken", "Ticker$") == 1 and count(mock, "coinbase") == 0, "two coins: one Kraken request, no Coinbase")
+  local req
+  for _, r in ipairs(mock.net.requests) do if r.source == "kraken" then req = r end end
+  check(req and req.query.pair == "ETHUSD,XBTUSD", "both pairs in one call (" .. tostring(req and req.query.pair) .. ")")
+  local q = MODEL.quote("BTC-USD")
+  check(q and q.src == "kraken" and q.last == 60694.1, "BTC is priced from the batch")
+  mock.frames(240, 1)
+  local n = count(mock, "kraken", "Ticker$")
+  check(n >= 4 and n <= 6, "one batch per 60 s refresh (" .. n .. " in 244 s)")
+  -- a refused batch (an unknown pair fails the whole call) hands the coins back to Coinbase
+  local wum2, mock2, ns2 = boot()
+  table.insert(mock2.net.fixtures, 1, {source = "kraken", pattern = "Ticker$",
+    data = function() return {error = {"EQuery:Unknown asset pair"}, result = {}} end})
+  ns2.NET.subscribe("c", {kind = "quote", secs = {secOf(ns2, "BTC"), secOf(ns2, "ETH")}})
+  ns2.NET.setOpen(true)
+  mock2.frames(4, 1)
+  check(ns2.NET.kraken.batchRefused == true, "the refused batch is noted")
+  mock2.frames(70, 1)
+  check(count(mock2, "coinbase", "/ticker$") >= 2, "Coinbase prices each coin after a refused batch")
+  check(ns2.MODEL.quote("BTC-USD") and ns2.MODEL.quote("BTC-USD").src == "coinbase", "BTC from Coinbase")
 end
 
 do -- an unknown product is not the source failing

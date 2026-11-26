@@ -84,7 +84,12 @@ do
     return false
   end
 
+  -- U.rev counts state changes (every internal event, input, every fetch answer): drawing caches key on it.
+  U.rev = 0
+  function U.touch() U.rev = U.rev + 1 end
+
   function U.emit(name, ...)
+    U.rev = U.rev + 1
     local l = listeners[name]
     if not l then return end
     local copy = {table.unpack(l)}
@@ -1147,11 +1152,9 @@ do
     return out
   end
 
-  -- Refresh period of a security, from the setting (crypto at most 30 s).
+  -- Refresh period of a security, from the setting (crypto too: two or more coins are one Kraken call per period).
   function NET.refreshSecs(sec)
-    local r = tonumber(CFG.get("refresh")) or 60
-    if sec and sec.feed == "coinbase" then return math.min(r, 30) end
-    return r
+    return tonumber(CFG.get("refresh")) or 60
   end
 
   -- The distinct securities of the active quote subscriptions that pass `accept(sec)`, in first-seen order:
@@ -1332,6 +1335,7 @@ do
     req.ttl = math.max(ttl, NET.MINTTL[job.source] or 10)
     st.sig = job.sig
     local id, why = wum.net.fetch(job.source, req, function(res)
+      U.touch()
       st.inflight = nil
       local t = os.time()
       if res.ok then
@@ -1902,9 +1906,10 @@ end
 -- is cooling down or not allowed. Both are low-risk sources that need no key. Quotes land in MODEL under the product
 -- name ("BTC-USD"), the key CMD gives a crypto security as `sym`.
 --
--- Coinbase has no batch call, so each coin is one ticker request every 30 s plus one stats request every 5 min (the
--- 24 h open for the change); the scheduler spreads them inside the 40 a minute budget. Kraken answers a whole batch
--- of pairs in one call.
+-- Coinbase has no batch call, so each coin is one ticker request per refresh plus one stats request every 5 min (the
+-- 24 h open for the change). Kraken answers a whole batch of pairs in one call, so two or more coins on screen are one
+-- Kraken request per refresh (its change is since midnight UTC), and Coinbase prices a single coin, the coins Kraken
+-- has no pair for, and everything once a batch was refused (an unknown pair fails the whole call).
 do
   local function num(v) return MODEL.num(v) end
 
@@ -2046,29 +2051,19 @@ do
 
   NET.COINBASE_STATS_EVERY = 300
   NET.KRAKEN_BATCH = 10
-  NET.addPlanner(function(now)
-    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
-    local out = {}
-    if #items == 0 then return out end
-    if coinbaseOk(now) then
-      for _, it in ipairs(items) do
-        local pair = it.sec.cb
-        local path = "/products/" .. pair
-        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
-          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
-          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
-        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
-          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
-          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
-      end
-      return out
-    end
-    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
-    local ks = {}
+  K.batchRefused = false   -- a batch answered with an error that is not a rate limit: Coinbase per coin from then on
+
+  local function krakenOk(now) return NET.sourceStatus("kraken", now).state == "ok" end
+
+  -- Kraken batches of up to 10 pairs for the items it has pairs for; returns the jobs and the items left over.
+  local function krakenJobs(items, out)
+    local ks, rest = {}, {}
     for _, it in ipairs(items) do
       local pair, kbase, quote = K.pairOf(it.sec)
       if pair then
         ks[#ks + 1] = {sym = it.sym, pair = pair, kbase = kbase, quote = quote, every = it.every, prio = it.prio}
+      else
+        rest[#rest + 1] = it
       end
     end
     table.sort(ks, function(a, b) return a.pair < b.pair end)
@@ -2082,8 +2077,36 @@ do
       end
       out[#out + 1] = {id = "kq:" .. ((i - 1) // NET.KRAKEN_BATCH + 1), source = "kraken", every = every,
         prio = prio, sig = table.concat(names, ","), path = "/0/public/Ticker",
-        query = {pair = table.concat(names, ",")}, onData = function(data) return K.applyTicker(data, batch, os.time()) end}
+        query = {pair = table.concat(names, ",")}, onData = function(data)
+          -- an error that is not a rate limit (an unknown pair fails the whole batch): Coinbase per coin from now on
+          if krakenError(data) == "status" then K.batchRefused = true end
+          return K.applyTicker(data, batch, os.time())
+        end}
     end
+    return rest
+  end
+
+  NET.addPlanner(function(now)
+    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
+    local out = {}
+    if #items == 0 then return out end
+    local cbOk = coinbaseOk(now)
+    if cbOk and #items >= 2 and not K.batchRefused and krakenOk(now) then items = krakenJobs(items, out) end
+    if cbOk then
+      for _, it in ipairs(items) do
+        local pair = it.sec.cb
+        local path = "/products/" .. pair
+        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
+          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
+        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
+          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
+      end
+      return out
+    end
+    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
+    krakenJobs(items, out)
     return out
   end)
 
@@ -2222,7 +2245,11 @@ do
   function SRC.waiting() return #waiting end
 
   function SRC.call(source, req, cb)
-    local run = U.guard("src." .. source, cb)
+    local guarded = U.guard("src." .. source, cb)
+    local function run(res)
+      U.touch()   -- what panels draw may change: their drawing caches key on U.rev
+      return guarded(res)
+    end
     if not wum.net then
       run({ok = false, error = "unavailable", setup = true, source = source})
       return nil
@@ -3921,10 +3948,12 @@ do
     local fl = q and q.flash
     if not fl then return 0 end
     if CFG.get and not CFG.get("flash") then return 0 end
-    if (now or MODEL.clock()) - fl.at >= FLASH_SECS then
+    local age = (now or MODEL.clock()) - fl.at
+    if age >= FLASH_SECS then
       q.flash = nil
       return 0
     end
+    if SKIN.redrawIn then SKIN.redrawIn((FLASH_SECS - age) * 1000) end
     return fl.dir
   end
 
@@ -5393,6 +5422,113 @@ do
   SKIN.s = 1                 -- the layout scale (LAYOUT.scale()), set once per frame by MAIN
   SKIN.fontCalls = 0         -- how many wum.draw.font calls succeeded (the cap is 4 per mod)
 
+  ---------------------------------------------------------------- retained drawing
+  -- The terminal draws the same panels every frame, and formatting and laying them out is most of its Lua time.
+  -- SKIN.cached(slot, sig, fn, ...) runs fn(...) once while recording the HUD calls it makes (every hud* call goes
+  -- through SKIN.D) and the input regions and tooltips it claims (W records them with SKIN.recordOp); later frames
+  -- replay that record instead of running fn, while `sig` is unchanged and the record has not expired.
+  --   * sig is the caller's string of everything the drawing reads besides the data and the clock: rect, scale,
+  --     alpha, focus, the cursor when it is over the rect, U.rev (input, internal events, every fetch answer) and
+  --     MODEL.rev (every model write).
+  --   * A record lives MAX_AGE ms (plus a random part, so panels do not all redraw in the same frame). Drawing that
+  --     changes sooner says so: SKIN.redrawIn(ms) (a spinner, a caret, a flash, a chart still building), and
+  --     SKIN.redrawIn(0) draws it live again next frame.
+  --   * A press held anywhere draws live (drags read the cursor every frame): the caller leaves it out of the cache.
+  -- SKIN.cacheOn = false turns it off (tests compare both).
+  SKIN.MAX_AGE = 1000
+  SKIN.cacheOn = true
+  SKIN.cacheStats = {hits = 0, misses = 0}
+  local REAL = wum.draw
+  local DRAW_NAMES = {"hudRect", "hudLine", "hudText", "hudImage", "hudImageUV", "hudNine", "hudPolyline", "hudSegments",
+    "hudRects", "hudTris", "hudClip", "hudClipEnd"}
+  -- the options argument of each call: copied when recorded (callers may reuse one table for many calls)
+  local OPTS_AT = {hudText = 6, hudNine = 10, hudPolyline = 4, hudRects = 3, hudTris = 2}
+  local rec = nil            -- the record being made: {n = ops, [i] = table.pack(fn, args...), expires}
+  local recDraw = {}
+  for _, name in ipairs(DRAW_NAMES) do
+    if REAL[name] then
+      local at = OPTS_AT[name]
+      recDraw[name] = function(...)
+        local f = REAL[name]
+        local r = rec
+        if r then
+          local op = table.pack(f, ...)
+          if at then
+            local o = op[at + 1]
+            if type(o) == "table" then
+              local c = {}
+              for k, v in pairs(o) do c[k] = v end
+              op[at + 1] = c
+            end
+          end
+          local n = r.n + 1
+          r.n, r[n] = n, op
+        end
+        return f(...)
+      end
+    end
+  end
+  SKIN.D = REAL
+
+  function SKIN.recording() return rec ~= nil end
+
+  -- wum.input.region for drawing that claims a region itself (the charts), recorded with the draw calls.
+  function SKIN.inputRegion(id, x0, y0, x1, y1, o)
+    local r = rec
+    if r then
+      local n = r.n + 1
+      r.n, r[n] = n, table.pack(wum.input.region, id, x0, y0, x1, y1, o)
+    end
+    return wum.input.region(id, x0, y0, x1, y1, o)
+  end
+
+  -- Adds a non-draw call (a region claim, a tooltip) to the record being made.
+  function SKIN.recordOp(fn, ...)
+    local r = rec
+    if not r then return end
+    local n = r.n + 1
+    r.n, r[n] = n, table.pack(fn, ...)
+  end
+
+  -- The drawing being recorded changes in `ms` milliseconds: its record expires then.
+  function SKIN.redrawIn(ms)
+    local r = rec
+    if not r then return end
+    local t = U.now() + (ms or 0)
+    if t < r.expires then r.expires = t end
+  end
+
+  local records = {}
+  function SKIN.cached(slot, sig, fn, ...)
+    if rec then return fn(...) end             -- nested: part of the outer record
+    local now = U.now()
+    local e = records[slot]
+    if SKIN.cacheOn and e and e.sig == sig and now < e.expires then
+      for i = 1, e.n do
+        local op = e[i]
+        op[1](table.unpack(op, 2, op.n))
+      end
+      SKIN.cacheStats.hits = SKIN.cacheStats.hits + 1
+      return e.ret, e.ret2
+    end
+    SKIN.cacheStats.misses = SKIN.cacheStats.misses + 1
+    records[slot] = nil
+    local r = {n = 0, expires = now + SKIN.MAX_AGE + math.random() * 250}
+    rec, SKIN.D = r, recDraw
+    local ok, ret, ret2 = pcall(fn, ...)
+    rec, SKIN.D = nil, REAL
+    if not ok then error(ret, 0) end
+    if SKIN.cacheOn and r.expires > now then
+      r.sig, r.ret, r.ret2 = sig, ret, ret2
+      records[slot] = r
+    end
+    return ret, ret2
+  end
+
+  function SKIN.dropCached(slot)
+    if slot then records[slot] = nil else records = {} end
+  end
+
   local function loadTex(key)
     local a = SKIN.atlas and SKIN.atlas[key]
     if not a then return false end
@@ -5452,8 +5588,8 @@ do
     local tint, a = o and o.tint or 0xFFFFFF, o and o.a or 1
     if not r or not texId then
       local fill = tint ~= 0xFFFFFF and tint or fallback or C.bg
-      wum.draw.hudRect(x0, y0, x1, y1, col(fill, a), true)
-      wum.draw.hudRect(x0, y0, x1, y1, col(C.black, a), false, 2)
+      SKIN.D.hudRect(x0, y0, x1, y1, col(fill, a), true)
+      SKIN.D.hudRect(x0, y0, x1, y1, col(C.black, a), false, 2)
       return
     end
     local ns = 0.5 * (o and o.s or SKIN.s)
@@ -5462,7 +5598,7 @@ do
     if vlr > 0 and w < vlr * ns then ns = w / vlr end
     if vtb > 0 and h < vtb * ns then ns = h / vtb end
     local u = cachedUV(cacheKey, atlas, r)
-    wum.draw.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, texId,
+    SKIN.D.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, texId,
       r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
   end
 
@@ -5506,11 +5642,11 @@ do
     if not rs or not tex.icons then
       local c = si == 4 and C.off or (si == 2 and C.pure or C.white)
       local inset = size * 0.25
-      wum.draw.hudRect(x + inset, y + inset, x + size - inset, y + size - inset, col(c, a), true)
+      SKIN.D.hudRect(x + inset, y + inset, x + size - inset, y + size - inset, col(c, a), true)
       return
     end
     local u = cachedUV("i:" .. name .. ":" .. si, icons, rs[si] or rs[1])
-    wum.draw.hudImageUV(x, y, x + size, y + size, tex.icons, u[1], u[2], u[3], u[4], col(o and o.tint or 0xFFFFFF, a))
+    SKIN.D.hudImageUV(x, y, x + size, y + size, tex.icons, u[1], u[2], u[3], u[4], col(o and o.tint or 0xFFFFFF, a))
   end
 
   -- The cursor arrow `size` pixels square with its tip at x, y (pass the texture to wum.input.pointer({cursor = ...})
@@ -5521,6 +5657,7 @@ do
   end
 
   function SKIN.spinner()
+    SKIN.redrawIn(1000 / 12)
     return "spinner" .. (math.floor(os.clock() * 12) % 8 + 1)
   end
 
@@ -5591,21 +5728,21 @@ do
       opts.maxWidth = math.max(1, o.maxWidth)
       opts.ellipsis = true
     end
-    wum.draw.hudText(x, y, text, col(rgb or C.amber, o and o.a or 1), size, opts)
+    SKIN.D.hudText(x, y, text, col(rgb or C.amber, o and o.a or 1), size, opts)
   end
 
   -- A plain filled rect in the palette (selection bars, volume bars, fills the atlas has no piece for).
   function SKIN.rect(x0, y0, x1, y1, rgb, a)
     if x1 <= x0 or y1 <= y0 then return end
-    wum.draw.hudRect(x0, y0, x1, y1, col(rgb, a), true)
+    SKIN.D.hudRect(x0, y0, x1, y1, col(rgb, a), true)
   end
 
   -- Clips nest at most 4 deep in the core; callers use at most two.
   function SKIN.clip(x0, y0, x1, y1)
-    if wum.draw.hudClip then wum.draw.hudClip(x0, y0, x1, y1) end
+    if SKIN.D.hudClip then SKIN.D.hudClip(x0, y0, x1, y1) end
   end
   function SKIN.clipEnd()
-    if wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
   end
 
   ---------------------------------------------------------------- sounds
@@ -5712,7 +5849,7 @@ do
     local ctex = tex.cursor
     local cur = SKIN.atlas and SKIN.atlas.cursor
     if ctex and cur then
-      wum.draw.hudImageUV(kx + 160 * s, iy - 6 * s, kx + 208 * s, iy + 42 * s, ctex, 0, 0, 1, 1, col(0xFFFFFF, 1))
+      SKIN.D.hudImageUV(kx + 160 * s, iy - 6 * s, kx + 208 * s, iy + 42 * s, ctex, 0, 0, 1, 1, col(0xFFFFFF, 1))
     end
   end
 
@@ -5742,7 +5879,7 @@ end
 --   * volume bars, moving averages 20/50/200, Bollinger bands (20, 2) and event flags;
 --   * a crosshair with a readout box, wheel zoom and drag pan.
 -- Geometry is built into flat arrays once per (series data, rect, view, style, overlays) and handed to the batched
--- wum.draw.hud* calls of Melange 0.18 every frame, so an unchanged chart costs a handful of calls. Without the batched
+-- wum.draw.hud* calls (through SKIN.D) of Melange 0.18 every frame, so an unchanged chart costs a handful of calls. Without the batched
 -- calls (an older core) the same arrays are drawn with hudLine and hudRect loops.
 --
 -- A series is the model's shape: {key, sym, interval = "1d" | "5m" | seconds, session = "us" | "24x7" | "time",
@@ -5800,33 +5937,33 @@ do
   function D.segments(segs, color, width)
     if #segs == 0 then return end
     count(true)
-    if wum.draw.hudSegments then return wum.draw.hudSegments(segs, color, width or 1) end
+    if SKIN.D.hudSegments then return SKIN.D.hudSegments(segs, color, width or 1) end
     local n = 0
     for i = 1, #segs - 3, 4 do
       n = n + 1
       if n > FALLBACK_CAP then break end
-      wum.draw.hudLine(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], color, width or 1)
+      SKIN.D.hudLine(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], color, width or 1)
     end
   end
 
   function D.polyline(pts, color, width, opts)
     if #pts < 4 then return end
     count(true)
-    if wum.draw.hudPolyline then return wum.draw.hudPolyline(pts, color, width or 1, opts) end
+    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width or 1, opts) end
     local step = max(1, floor((#pts / 2) / FALLBACK_CAP))
     local lastX, lastY = pts[1], pts[2]
     for i = 1 + 2 * step, #pts - 1, 2 * step do
-      wum.draw.hudLine(lastX, lastY, pts[i], pts[i + 1], color, width or 1)
+      SKIN.D.hudLine(lastX, lastY, pts[i], pts[i + 1], color, width or 1)
       lastX, lastY = pts[i], pts[i + 1]
     end
-    if lastX ~= pts[#pts - 1] then wum.draw.hudLine(lastX, lastY, pts[#pts - 1], pts[#pts], color, width or 1) end
+    if lastX ~= pts[#pts - 1] then SKIN.D.hudLine(lastX, lastY, pts[#pts - 1], pts[#pts], color, width or 1) end
   end
 
   -- colors: one 0xRRGGBBAA or one per rect. opts.outline / opts.outlineWidth as hudRects.
   function D.rects(rects, colors, opts)
     if #rects == 0 then return end
     count(true)
-    if wum.draw.hudRects then return wum.draw.hudRects(rects, colors, opts) end
+    if SKIN.D.hudRects then return SKIN.D.hudRects(rects, colors, opts) end
     local per = type(colors) == "table"
     local n = 0
     for i = 1, #rects - 3, 4 do
@@ -5834,8 +5971,8 @@ do
       if n > FALLBACK_CAP then break end
       local c = per and colors[n] or colors
       local x0, y0, x1, y1 = rects[i], rects[i + 1], rects[i + 2], rects[i + 3]
-      if (c & 0xFF) ~= 0 then wum.draw.hudRect(x0, y0, x1, y1, c, true) end
-      if opts and opts.outline then wum.draw.hudRect(x0, y0, x1, y1, opts.outline, false, opts.outlineWidth or 1) end
+      if (c & 0xFF) ~= 0 then SKIN.D.hudRect(x0, y0, x1, y1, c, true) end
+      if opts and opts.outline then SKIN.D.hudRect(x0, y0, x1, y1, opts.outline, false, opts.outlineWidth or 1) end
     end
   end
 
@@ -5844,18 +5981,18 @@ do
   function D.tris(verts)
     if #verts < 9 then return end
     count(true)
-    if wum.draw.hudTris then return wum.draw.hudTris(verts) end
+    if SKIN.D.hudTris then return SKIN.D.hudTris(verts) end
     local n = 0
     for i = 1, #verts - 8, 18 do
       n = n + 1
       if n > FALLBACK_CAP then break end
-      wum.draw.hudLine(verts[i], verts[i + 1], verts[i + 3], verts[i + 4], verts[i + 2], 1)
+      SKIN.D.hudLine(verts[i], verts[i + 1], verts[i + 3], verts[i + 4], verts[i + 2], 1)
     end
   end
 
   local function hudRect(x0, y0, x1, y1, c)
     count(false)
-    wum.draw.hudRect(x0, y0, x1, y1, c, true)
+    SKIN.D.hudRect(x0, y0, x1, y1, c, true)
   end
 
   -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
@@ -5876,7 +6013,7 @@ do
     end
     TEXT_OPTS.align = align or "left"
     TEXT_OPTS.shadow = not noShadow and 0x000000C0 or false
-    wum.draw.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
+    SKIN.D.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
   end
   local function measure(s, size)
     if SKIN.measure then return SKIN.measure(s, size, size < 14 and "mono_s" or "mono") end
@@ -5890,6 +6027,7 @@ do
   function CHART.takeBuild(weight)
     if buildsLeft <= 0 then
       stats.deferred = stats.deferred + 1
+      SKIN.redrawIn(0)
       return false
     end
     buildsLeft = buildsLeft - (weight or 1)
@@ -6770,6 +6908,7 @@ do
     if (ch.pending or seriesChanged(ch, s)) then
       if buildsLeft <= 0 then
         ch.pending = true
+        SKIN.redrawIn(0)
       else
         ch.pending = nil
         ch.p = prepare(s)
@@ -6778,6 +6917,7 @@ do
     end
     if not ch.p then
       stats.deferred = stats.deferred + 1
+      SKIN.redrawIn(0)
       return nil
     end
     local fresh = geoFresh(ch, x0, y0, x1, y1)
@@ -6801,6 +6941,7 @@ do
       else
         -- over this frame's allowance: keep the old picture, and forget the key so the next frame builds
         stats.deferred = stats.deferred + 1
+        SKIN.redrawIn(0)
         ch.gk[1] = nil
         if not ch.geo then return nil end
       end
@@ -6812,12 +6953,12 @@ do
     end
     if opts and opts.region and ch.interactive and wum.input and wum.input.region then
       count(false)
-      wum.input.region(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
+      SKIN.inputRegion(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
     end
     count(false)
-    if wum.draw.hudClip then wum.draw.hudClip(g.px0, g.py0, g.px1, g.py1) end
+    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0, g.py0, g.px1, g.py1) end
     drawCached(g)
-    if wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     count(false)
     drawAxes(ch, g)
     ch.readout = nil
@@ -6915,8 +7056,8 @@ do
       local cx0 = r[1] + ((k - 1) % cols) * cw
       local cy0 = r[2] + ((k - 1) // cols) * chh
       local x0, y0, x1, y1 = floor(cx0 + 6), floor(cy0 + 26), floor(cx0 + cw - 6), floor(cy0 + chh - 6)
-      wum.draw.hudRect(x0 - 4, y0 - 22, x1 + 4, y1 + 4, col(P.bg, 0.97), true)
-      wum.draw.hudText(x0 + 2, y0 - 19, d.title, col(P.amber), 14, {shadow = false})
+      SKIN.D.hudRect(x0 - 4, y0 - 22, x1 + 4, y1 + 4, col(P.bg, 0.97), true)
+      SKIN.D.hudText(x0 + 2, y0 - 19, d.title, col(P.amber), 14, {shadow = false})
       local cursor = d.cursor or (k == dbg.crossOn and dbg.cursor) or nil
       CHART.draw(d.ch, d.series, x0, y0, x1, y1, {region = "choam.dbg." .. k, cursor = cursor})
       batched, calls = batched + stats.batched, calls + stats.calls
@@ -7191,11 +7332,11 @@ do
     end
     local g = o.geo
     if opts and opts.region and wum.input and wum.input.region then
-      wum.input.region(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
+      SKIN.inputRegion(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
     end
-    if g.clip and wum.draw.hudClip then wum.draw.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
+    if g.clip and SKIN.D.hudClip then SKIN.D.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
     run(g.ops)
-    if g.clip and wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    if g.clip and SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     run(g.top)
     -- hover: a highlight and a tooltip for the cell, bar or point under the cursor
     local cx, cy
@@ -8457,8 +8598,8 @@ do
     local W, H = 1920, 1080
     if wum.render and wum.render.windowSize then W, H = wum.render.windowSize() end
     local r = dbg2.rect or {W * 0.04, H * 0.06, W * 0.96, H * 0.94}
-    wum.draw.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
-    wum.draw.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
+    SKIN.D.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
+    SKIN.D.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
     local x0, y0, x1, y1 = floor(r[1] + 8), floor(r[2] + 28), floor(r[3] - 8), floor(r[4] - 8)
     local opts = {region = "choam.dbg2", cursor = dbg2.cursor}
     local k = dbg2.kind
@@ -8466,7 +8607,7 @@ do
       -- a W-like list of 48x16 sparklines
       for i = 1, 14 do
         local yy = y0 + (i - 1) * 24
-        wum.draw.hudText(x0, yy + 2, "DEMO" .. i, col(P.white), 12, {shadow = false})
+        SKIN.D.hudText(x0, yy + 2, "DEMO" .. i, col(P.white), 12, {shadow = false})
         CHART.spark("dbg" .. i, dbg2.data[i], x0 + 90, yy, 48, 16, opts)
       end
     elseif k == "imap" then dbg2.geo = CHART.treemap(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
@@ -8557,6 +8698,7 @@ do
   wum.events.on("melange.input.mouse", U.guard("w.mouse", function(p)
     local r = type(p.region) == "string" and p.region or nil
     if not r or (p.button ~= nil and p.button ~= "left") then return end
+    U.touch()
     if p.down then
       pressed[r] = {at = now(), x = U.num(p.x), y = U.num(p.y), double = p.double == true}
       U.emit("w.press", r, owners[r], p)
@@ -8574,7 +8716,10 @@ do
 
   wum.events.on("melange.input.wheel", U.guard("w.wheel", function(p)
     local r, d = type(p.region) == "string" and p.region, U.num(p.delta)
-    if r and d then wheel[r] = (wheel[r] or 0) + d end
+    if r and d then
+      wheel[r] = (wheel[r] or 0) + d
+      U.touch()
+    end
   end))
 
   -- Keys are queued only while the shell says the open window takes them (W.acceptKeys), and never during a short
@@ -8591,6 +8736,7 @@ do
       if W.acceptKeys and U.now() >= muteUntil and #keyq < MAX_KEYQ then
         p.kind = name
         keyq[#keyq + 1] = p
+        U.touch()
       end
     end))
   end
@@ -8605,6 +8751,7 @@ do
   -- A synthetic keyboard event (the debug hooks), queued after the real ones.
   function W.inject(e)
     if #keyq < MAX_KEYQ then keyq[#keyq + 1] = e end
+    U.touch()
   end
 
   ---------------------------------------------------------------- frame
@@ -8641,12 +8788,22 @@ do
   -- Claims a rect for this frame (renewed every frame while it shows). false while inactive or with no cursor: in a
   -- match without pointer mode the game keeps the mouse at the centre, so a region there would take the fire button.
   function W.region(id, x0, y0, x1, y1, cursor)
+    if SKIN.recording() then SKIN.recordOp(W.regionAs, W.owner, id, x0, y0, x1, y1, cursor) end
     if not W.active or W.mx == nil or x1 <= x0 or y1 <= y0 then return false end
     claimed[id] = true
     rects[id] = {x0, y0, x1, y1}
     owners[id] = W.owner
     local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, {cursor = cursor or "hand"})
     return ok and got == true
+  end
+
+  -- A recorded region claim replayed (SKIN.cached): the owner it had when it was recorded.
+  function W.regionAs(owner, id, x0, y0, x1, y1, cursor)
+    local o = W.owner
+    W.owner = owner
+    local got = W.region(id, x0, y0, x1, y1, cursor)
+    W.owner = o
+    return got
   end
 
   function W.claimed(id) return claimed[id] == true end
@@ -8662,6 +8819,8 @@ do
     if not c then return nil end
     clicks[id] = nil
     if not W.active then return nil end
+    -- the control acts on it while it draws (often stopping there): its record must not outlive this frame
+    SKIN.redrawIn(0)
     return c
   end
 
@@ -8672,6 +8831,7 @@ do
   function W.wheel(id)
     local d = wheel[id]
     wheel[id] = nil
+    if d then SKIN.redrawIn(0) end
     return d or 0
   end
 
@@ -8688,6 +8848,7 @@ do
 
   -- Notes a tooltip for a control under the cursor; it shows after a short rest (W.drawTooltip draws it last).
   function W.tooltip(id, x0, y0, x1, y1, text)
+    if SKIN.recording() then SKIN.recordOp(W.tooltip, id, x0, y0, x1, y1, text) end
     if not (W.active and text and W.inside(x0, y0, x1, y1)) then return end
     if tip and tip.id == id then
       tip.text, tip.seen = text, true
@@ -8898,6 +9059,7 @@ do
         SKIN.text(tx + SKIN.measure(st.text, size) + 8 * s, y0, o.hint, size, C.off, {vcenter = h})
       end
     end
+    if o and o.focused then SKIN.redrawIn(530 - U.now() % 530) end
     if o and o.focused and math.floor(U.now() / 530) % 2 == 0 then
       SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 2 * s), y1 - h * 0.2, C.amber)
     end
@@ -9334,6 +9496,8 @@ do
 
   ---------------------------------------------------------------- the tape
 
+  local tapeCells = nil   -- {key, items, total}: the tape's cells for one model revision and size
+
   local function tapeList()
     if tapeSecs then return tapeSecs end
     tapeSecs = {}
@@ -9376,8 +9540,15 @@ do
     if #list == 0 or x1 - x0 < 40 * s then return end
     size = size or 14 * s
     local h = y1 - y0
-    local items, total = {}, 0
-    for _, sec in ipairs(list) do
+    -- the cells only change with the data: built once per model revision (the tape still moves every frame)
+    local key = string.format("%s|%d|%.3f|%.4f", tostring(list), MODEL.rev, size, s)
+    local items, total
+    if tapeCells and tapeCells.key == key then
+      items, total = tapeCells.items, tapeCells.total
+    else
+      items, total = {}, 0
+    end
+    for _, sec in ipairs(items[1] == nil and list or {}) do
       local q = quoteOf(sec)
       local label = sec.ticker or "?"
       local price, chg, rgb = "-", "", C.white
@@ -9395,6 +9566,7 @@ do
       items[#items + 1] = {sec = sec, label = label, price = price, chg = chg, rgb = rgb, wl = wl, wp = wp, w = w}
       total = total + w
     end
+    tapeCells = {key = key, items = items, total = total}
     local off = (U.now() / 1000 * TAPE_PX_PER_SEC * s) % total
     SKIN.clip(x0, y0, x1, y1)
     local x = x0 - off
@@ -9421,7 +9593,7 @@ do
     local r = size * 0.24
     local cx, cy = x + size / 2, y + size / 2
     local centres = {{cx - r * 0.75, cy + r * 0.45}, {cx + r * 0.75, cy + r * 0.45}, {cx, cy - r * 0.8}}
-    if wum.draw.hudPolyline then
+    if SKIN.D.hudPolyline then
       local cols = {C.amber, C.yellowKey, C.cyan}
       for k, c in ipairs(centres) do
         local pts = {}
@@ -9430,7 +9602,7 @@ do
           pts[#pts + 1] = c[1] + math.cos(t) * r
           pts[#pts + 1] = c[2] + math.sin(t) * r
         end
-        pcall(wum.draw.hudPolyline, pts, SKIN.col(cols[k]), math.max(1.5, size * 0.08),
+        pcall(SKIN.D.hudPolyline, pts, SKIN.col(cols[k]), math.max(1.5, size * 0.08),
           {closed = true, outline = SKIN.col(C.black), outlineWidth = math.max(1, size * 0.04)})
       end
     else
@@ -9485,12 +9657,8 @@ do
         if active > n and n > 1 then SHELL.setActive(1) end
       end
     end
-    -- the tape between the wordmark and the buttons
-    local tape0, tape1 = tx, bx - 14 * s
-    if tape1 - tape0 > 80 * s then
-      SKIN.rect(tape0, y0 + 4 * s, tape1, y1 - 4 * s, C.bg, 0.85)
-      SHELL.drawTape(tape0 + 6 * s, y0 + 4 * s, tape1 - 6 * s, y1 - 4 * s, 13 * s)
-    end
+    -- the tape between the wordmark and the buttons: it moves every frame, so the caller draws it (SHELL.drawTape)
+    return tx, bx - 14 * s
   end
 
   local function statusText(p)
@@ -9578,11 +9746,17 @@ do
     end
   end
 
-  local function drawPanel(p, x0, y0, x1, y1)
+  -- Everything a panel's view reads besides its data and the clock (SKIN.cached): a change draws it again.
+  local function cacheSig(p, r, isActive)
+    local mx, my = W.mx, W.my
+    if not (mx and W.inside(r[1], r[2], r[3], r[4])) then mx, my = -1, -1 end
+    return string.format("%d|%d|%s|%.1f|%.1f|%.1f|%.1f|%.4f|%.3f|%s|%s|%s|%.1f|%.1f", U.rev, MODEL.rev, tostring(p.fn),
+      r[1], r[2], r[3], r[4], SKIN.s, SKIN.alpha, tostring(W.active), tostring(isActive), tostring(hasFocus), mx, my)
+  end
+
+  -- A panel's frame, title tab, maximise button and command line (cached like its view: the caret asks for its blink).
+  local function panelChrome(p, parts, x0, y0, x1, y1, isActive)
     local s = SKIN.s
-    local isActive = p.i == active
-    local parts = LAYOUT.panelParts(x0, y0, x1, y1, s)
-    W.owner = p.i
     W.region("panel." .. p.i, x0, y0, x1, y1, "arrow")
     SKIN.nine("frame", x0, y0, x1, y1, {tint = isActive and 0xFFFFFF or 0xD8DCE0})
     -- title tab: amber on the active panel
@@ -9617,12 +9791,39 @@ do
       if not hasFocus then SHELL.takeInput() end
     end
     if W.clicked("panel." .. p.i) then SHELL.setActive(p.i) end
+  end
+
+  -- The same for the window's bands (title, status line, F-key bar).
+  local function chromeSig(r)
+    local mx, my = W.mx, W.my
+    if not (mx and W.inside(r[1], r[2], r[3], r[4])) then mx, my = -1, -1 end
+    return string.format("%d|%d|%.1f|%.1f|%.1f|%.1f|%.4f|%.3f|%s|%s|%.1f|%.1f", U.rev, MODEL.rev, r[1], r[2], r[3], r[4],
+      SKIN.s, SKIN.alpha, tostring(W.active), tostring(hasFocus), mx, my)
+  end
+
+  local function drawPanel(p, x0, y0, x1, y1)
+    local s = SKIN.s
+    local isActive = p.i == active
+    local parts = LAYOUT.panelParts(x0, y0, x1, y1, s)
+    W.owner = p.i
+    if W.anyHeld() then
+      panelChrome(p, parts, x0, y0, x1, y1, isActive)
+    else
+      local pr = {x0, y0, x1, y1}
+      SKIN.cached("chrome" .. p.i, cacheSig(p, pr, isActive) .. "|" .. tostring(LAYOUT.maximised(scene)) .. "|"
+        .. p.line.text, panelChrome, p, parts, x0, y0, x1, y1, isActive)
+    end
     -- the function's view
     local ct = parts.content
     if ct[4] - ct[2] > 10 * s then
       SKIN.clip(ct[1], ct[2], ct[3], ct[4])
       local t0 = SHELL.perf and os.clock()
-      local ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      local ok, err
+      if W.anyHeld() then
+        ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      else
+        ok, err = pcall(SKIN.cached, "panel" .. p.i, cacheSig(p, ct, isActive), FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      end
       if t0 then SHELL.perf[p.fn or "-"] = (SHELL.perf[p.fn or "-"] or 0) + (os.clock() - t0) * 1000 end
       SKIN.clipEnd()
       if not ok then
@@ -9633,6 +9834,7 @@ do
     end
     -- the error line under the command, over the content
     if p.err and isActive then
+      local cm = parts.cmd
       local e = p.err
       local msg = e.message or "error"
       if e.suggestions and e.suggestions[1] then msg = msg .. "  Did you mean " .. e.suggestions[1] .. "?" end
@@ -9696,7 +9898,19 @@ do
     -- the whole window takes the mouse first; everything claimed after it sits on top
     W.region("win", x0, y0, x1, y1, "arrow")
     SKIN.nine("frame_title", x0, y0, x1, y1)
-    drawTitleBand(b.title[1], b.title[2], b.title[3], b.title[4], x0, x1)
+    local bt = b.title
+    local tape0, tape1
+    if W.anyHeld() then
+      tape0, tape1 = drawTitleBand(bt[1], bt[2], bt[3], bt[4], x0, x1)
+    else
+      -- the clock shows minutes: the band's record lasts at most a second anyway
+      tape0, tape1 = SKIN.cached("title", chromeSig(bt) .. "|" .. LAYOUT.split(scene) .. "|"
+        .. tostring(LAYOUT.maximised(scene)), drawTitleBand, bt[1], bt[2], bt[3], bt[4], x0, x1)
+    end
+    if tape0 and tape1 - tape0 > 80 * s then
+      SKIN.rect(tape0, bt[2] + 4 * s, tape1, bt[4] - 4 * s, C.bg, 0.85)
+      SHELL.drawTape(tape0 + 6 * s, bt[2] + 4 * s, tape1 - 6 * s, bt[4] - 4 * s, 13 * s)
+    end
     -- panels
     local split = LAYOUT.split(scene)
     local maxi = LAYOUT.maximised(scene)
@@ -9716,15 +9930,23 @@ do
       if (now[i] == true) ~= (shown[i] == true) then FN.setVisible(panels[i], now[i] == true) end
     end
     shown = now
-    drawStatus(b.status[1], b.status[2], b.status[3], b.status[4])
-    drawFkeys(b.fbar[1], b.fbar[2], b.fbar[3], b.fbar[4])
+    local bs, bf = b.status, b.fbar
+    if W.anyHeld() then
+      drawStatus(bs[1], bs[2], bs[3], bs[4])
+      drawFkeys(bf[1], bf[2], bf[3], bf[4])
+    else
+      -- the status line shows ages in seconds: os.time() is part of its key
+      SKIN.cached("status", chromeSig(bs) .. "|" .. active .. "|" .. os.time() .. "|" .. tostring(LAYOUT.split(scene))
+        .. "|" .. tostring(LAYOUT.maximised(scene)), drawStatus, bs[1], bs[2], bs[3], bs[4])
+      SKIN.cached("fkeys", chromeSig(bf), drawFkeys, bf[1], bf[2], bf[3], bf[4])
+    end
     -- the resize grip
     local g = b.grip
     W.region("drag:grip", g[1], g[2], g[3], g[4], "hand")
     local gs = (g[3] - g[1])
     for k = 1, 3 do
       local o = gs * k / 4
-      wum.draw.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
+      SKIN.D.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
     end
     -- the autocomplete list over everything else of the window
     if activeParts and hasFocus then
@@ -10179,7 +10401,11 @@ do
   -- wum.net.sources() and stats(), at most twice a second (the table is drawn every frame).
   local function srcData()
     local n = U.now()
-    if n - srcCache.at < 500 then return srcCache end
+    if n - srcCache.at < 500 then
+      SKIN.redrawIn(500 - (n - srcCache.at))   -- the table follows these at most twice a second
+      return srcCache
+    end
+    SKIN.redrawIn(500)
     srcCache = {at = n, rows = {}, stats = {}, avail = false, reason = "no wum.net"}
     if not wum.net then return srcCache end
     local okA, a, why = pcall(wum.net.available)
@@ -11509,10 +11735,13 @@ do
       vs.fb = false
     elseif not vs.fb and (CFG.get("equitySource") ~= "yahoo" or os.time() - vs.t0 >= FALLBACK_AFTER) then
       vs.fb, vs.fbDone = true, false
+    elseif not vs.fb then
+      SKIN.redrawIn((vs.t0 + FALLBACK_AFTER - os.time()) * 1000)
     end
     if vs.fb then
       if not vs.fbDone then
         vs.fbDone = universeStep()
+        if not vs.fbDone then SKIN.redrawIn(0) end   -- parsed a few per frame
         if vs.fbDone then FN.sub(panel, "u", {kind = "quote", secs = universe.secs, every = 120}) end
       end
       rows = fallbackRows(tab)
@@ -14186,6 +14415,7 @@ do
       local quoteOf = function(sec) return sec and MODEL.quote(sec.sym) end
       local st = imapState
       local now = os.time()
+      if st.rev ~= MODEL.rev and now - st.at < 2 then SKIN.redrawIn((2 - (now - st.at)) * 1000) end
       if (st.rev ~= MODEL.rev and now - st.at >= 2) or not st.data.tree then
         st.rev, st.at = MODEL.rev, now
         st.dataRev = (st.dataRev or 0) + 1
@@ -14741,6 +14971,7 @@ do
       local chg = h.last - h.start
       local rgb = chg > 0 and C.up or chg < 0 and C.down or C.white
       if h.flashAt and now - h.flashAt < FLASH_MS and CFG.get("flash") ~= false then
+        SKIN.redrawIn(0)   -- the alert fades frame by frame
         SKIN.rect(x0, y, x1, y + rowH - 2 * s, C.down, 0.55 * (1 - (now - h.flashAt) / FLASH_MS))
       end
       local id = "house." .. panel.i .. "." .. slot
@@ -14769,7 +15000,11 @@ do
   FN.register("HOUSE", {
     subscribe = function(panel) HOUSE.sample(true) end,
     unsubscribe = function() end,
-    draw = draw,
+    -- the board samples the game's health while it draws (at most 5 times a second): its record lasts that long
+    draw = function(...)
+      SKIN.redrawIn(200)
+      return draw(...)
+    end,
     caption = function() return "HOUSE  Game board" end,
   })
 

@@ -87,10 +87,12 @@ do
     local fl = q and q.flash
     if not fl then return 0 end
     if CFG.get and not CFG.get("flash") then return 0 end
-    if (now or MODEL.clock()) - fl.at >= FLASH_SECS then
+    local age = (now or MODEL.clock()) - fl.at
+    if age >= FLASH_SECS then
       q.flash = nil
       return 0
     end
+    if SKIN.redrawIn then SKIN.redrawIn((FLASH_SECS - age) * 1000) end
     return fl.dir
   end
 

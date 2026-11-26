@@ -60,7 +60,12 @@ do
     return false
   end
 
+  -- U.rev counts state changes (every internal event, input, every fetch answer): drawing caches key on it.
+  U.rev = 0
+  function U.touch() U.rev = U.rev + 1 end
+
   function U.emit(name, ...)
+    U.rev = U.rev + 1
     local l = listeners[name]
     if not l then return end
     local copy = {table.unpack(l)}

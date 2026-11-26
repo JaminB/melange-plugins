@@ -434,4 +434,83 @@ do
   check(#logs == 0, "no errors logged (" .. tostring(logs[1]) .. ")")
 end
 
+---------------------------------------------------------------- retained drawing: a replayed frame is the live frame
+-- The shell records each panel's view and its chrome (SKIN.cached) and replays the record while nothing it reads has
+-- changed: the replayed frame must make the same draw calls and claim the same regions as a live one, data and input
+-- must draw again, and the 4-panel frame must cost far less than drawing it live.
+do
+  local wum, mock, ns, env = boot({config = {debug = true}})
+  local CHOAM, SKIN, MODEL = env.CHOAM, ns.SKIN, ns.MODEL
+  mock.validateBatch = false
+  mock.net.loadFixtures("tools/tests/fixtures/eq")
+  T.loadMacro(mock)
+  CHOAM.open()
+  CHOAM.split(4)
+  for i, c in ipairs{"NVDA US Equity GP 1Y CANDLE", "W", "WEI", "NVDA US Equity N"} do CHOAM.exec(c, i) end
+  for _ = 1, 90 do mock.frame(0.2) end
+  local function ser(v)
+    if type(v) ~= "table" then return tostring(v) end
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+    table.sort(keys)
+    local out = {}
+    for _, k in ipairs(keys) do out[#out + 1] = k .. "=" .. tostring(v[k] == nil and v[tonumber(k)] or v[k]) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  local function snapshot()
+    local out = {}
+    for _, c in ipairs(mock.drawCalls()) do
+      local a = {}
+      for i = 1, c.args.n do a[i] = ser(c.args[i]) end
+      out[#out + 1] = c.fn .. "(" .. table.concat(a, ";") .. ")"
+    end
+    local regs = {}
+    for _, r in ipairs(mock.regions()) do
+      regs[#regs + 1] = string.format("%s %.1f %.1f %.1f %.1f", r.id, r.x0, r.y0, r.x1, r.y1)
+    end
+    table.sort(regs)
+    return table.concat(out, "\n"), table.concat(regs, "\n"), #out, #regs
+  end
+  -- live (cache off), then two cached frames at the same instant: the first records, the second replays
+  SKIN.cacheOn = false
+  mock.frame(0)
+  local liveDraw, liveRegs, nDraw, nRegs = snapshot()
+  local liveInstr = mock.instructionCount
+  SKIN.cacheOn = true
+  mock.frame(0)
+  local h0 = SKIN.cacheStats.hits
+  mock.frame(0)
+  check(SKIN.cacheStats.hits - h0 >= 8, "the second frame replays the panels and the bands (" .. (SKIN.cacheStats.hits - h0) .. ")")
+  local repDraw, repRegs = snapshot()
+  check(nDraw > 300 and nRegs > 20, "the 4-panel frame draws " .. nDraw .. " calls and " .. nRegs .. " regions")
+  check(repDraw == liveDraw, "a replayed frame makes the same draw calls as a live one")
+  check(repRegs == liveRegs, "and claims the same regions")
+  if repRegs ~= liveRegs then print("LIVE:" .. liveRegs .. ":REPLAY:" .. repRegs) end
+  local repInstr = mock.instructionCount
+  check(repInstr * 2 < liveInstr, "replaying costs under half of drawing live (" .. repInstr .. " vs " .. liveInstr .. ")")
+  print("4-panel frame live " .. liveInstr .. " instructions, replayed " .. repInstr)
+  -- a model write draws again (the W row shows the new price)
+  local nv = ns.CMD.parse("NVDA", {}).sec
+  MODEL.putQuote(nv.sym, {last = 4321.5, prev = 4000}, "yahoo", os.time())
+  mock.frame(0)
+  check(texts(mock):find("4,321.50", 1, true) or texts(mock):find("4321.50", 1, true), "a new price shows in the next frame")
+  -- a record expires: the clock-driven text draws again within MAX_AGE
+  local m0 = SKIN.cacheStats.misses
+  mock.frame(0.3)
+  mock.frame(SKIN.MAX_AGE / 1000 + 0.3)
+  check(SKIN.cacheStats.misses > m0, "records expire after MAX_AGE")
+  -- a click on a W row is acted on (the input draws live)
+  local r
+  for _, x in ipairs(mock.regions()) do if x.id == "p2.wr.1" then r = x end end
+  check(r ~= nil, "the replayed W rows keep their regions")
+  if r then
+    mock.press((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+    mock.release((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+    mock.frame()
+    mock.frame()
+    check(ns.SHELL.panel(2).fn == "GP", "a click on a replayed row still opens GP (" .. tostring(ns.SHELL.panel(2).fn) .. ")")
+  end
+  check(#mock.logsOf("error") == 0, "no errors logged (" .. tostring(mock.logsOf("error")[1]) .. ")")
+end
+
 T.finish("test_shell")
