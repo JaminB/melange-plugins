@@ -10,9 +10,11 @@
 --   NET.sec.fetchFacts(cik, cb, opts)    companyconcept for the FA concept list, cached 24 h: cb(F | nil, err)
 --                                        F = {cik, at, by = {revenue = Facts, ...}, errors = {key = res}}
 --   NET.sec.periods(rows, kind)          "Q" | "A": one row per period, the latest-filed value of each, newest first
+--   NET.sec.fetchFilingLinks(cik, cb, opts)  the browse-edgar Atom feed (sec-files): cb({[accession] = link} | nil, err)
 -- A Filing is {form, date, accession, primaryDoc, title, report, items, url (index page), docUrl, linkId}. linkId is
--- core's opaque id for NET openLink when the answer carried the link (the submissions decoder does not mint ids today,
--- so it is nil and the shell shows the filing without the open arrow).
+-- core's opaque id for NET openLink. Core mints ids only for links inside a decoded RSS/Atom item, so submissions
+-- rows carry none; fetchFilingLinks reads the same filings from EDGAR's Atom feed, whose entry links are the filing
+-- index pages, and the caller matches them by accession number.
 do
   local SRC = NET.src
   local SEC = {}
@@ -305,6 +307,62 @@ do
       out.fetchedAt = res.fetchedAt
       cb(out)
     end)
+  end
+
+  ---------------------------------------------------------------- filing links (browse-edgar Atom)
+  local function accessionOf(url)
+    return type(url) == "string" and url:match("/(%d%d%d%d%d%d%d%d%d%d%-%d%d%-%d%d%d%d%d%d)%-index%.html?$") or nil
+  end
+  SEC.accessionOf = accessionOf
+
+  -- The decoded feed ({items = {{title, link, linkId, published}}}) -> {[accession] = {linkId, url, title, form,
+  -- published}}. An entry's link is the filing index page; core fills its linkId (also in res.linkIds by URL).
+  function SEC.parseFilingFeed(data, linkIds)
+    if type(data) ~= "table" or type(data.items) ~= "table" then return nil end
+    local out, n = {}, 0
+    for _, it in ipairs(data.items) do
+      if type(it) == "table" then
+        local link = str(it.link)
+        local acc = accessionOf(link)
+        local id = num(it.linkId)
+        if not id or id <= 0 then id = linkIds and num(linkIds[link]) or nil end
+        if acc and id and id > 0 then
+          local title = str(it.title)
+          out[acc] = {linkId = math.floor(id), url = link, title = title, published = num(it.published),
+            form = title and title:match("^(%S+)") or nil}
+          n = n + 1
+        end
+      end
+    end
+    return out, n
+  end
+
+  local FEED_COUNTS = {10, 20, 40, 80, 100}   -- what the registry allows
+  -- opts = {form = "10-K" (EDGAR matches it as a prefix), before = "2024-01-31" (that day and older), count = 40}
+  function SEC.feedQuery(cik, opts)
+    opts = opts or {}
+    local count = 100
+    for _, c in ipairs(FEED_COUNTS) do
+      if c >= (opts.count or 40) then count = c break end
+    end
+    local q = {action = "getcompany", CIK = ("%010d"):format(math.floor(tonumber(cik) or 0)), owner = "include",
+      count = tostring(count), output = "atom"}
+    if type(opts.form) == "string" and opts.form:match("^[A-Z0-9/-]+$") and #opts.form <= 10 then q.type = opts.form end
+    if type(opts.before) == "string" then
+      local d = opts.before:gsub("-", "")
+      if d:match("^%d%d%d%d%d%d%d%d$") then q.dateb = d end
+    end
+    return q
+  end
+
+  function SEC.fetchFilingLinks(cik, cb, opts)
+    SRC.call("sec-files", {path = "/cgi-bin/browse-edgar", query = SEC.feedQuery(cik, opts), decode = "rss", ttl = 300},
+      function(res)
+        if not res.ok then return cb(nil, res) end
+        local out = SEC.parseFilingFeed(res.data, res.linkIds)
+        if not out then return cb(nil, {ok = false, error = "decode", message = "bad filing feed"}) end
+        cb(out)
+      end)
   end
 
   ---------------------------------------------------------------- companyconcept -> Facts

@@ -133,20 +133,64 @@ do
   end
 
   ---------------------------------------------------------------- opening a filing
+  -- openLink needs an id core minted for that URL. Submissions rows carry none, so the filing index links come from
+  -- EDGAR's Atom feed (NET.sec.fetchFilingLinks), kept here by accession for the session. CF and DES prefetch the feed
+  -- for what they list; a click on an older filing fetches the feed from that filing's date and opens it when the
+  -- answer comes within core's click window (2 s), else the next click opens it.
+  local LINKS = {}
+  FUND.links = LINKS
+  local function noteLinks(map)
+    for acc, l in pairs(map or {}) do LINKS[acc] = l end
+  end
+  local function linkOf(f)
+    if not f then return nil end
+    if f.linkId then return f.linkId end
+    local l = f.accession and LINKS[f.accession]
+    return l and l.linkId or nil
+  end
+  FUND.linkOf = linkOf
+  local function filingTip(f)
+    if linkOf(f) then return "Open the filing index in your browser" end
+    return "Index: " .. tostring(f.url) .. (f.accession and "  (click to get its link from the SEC)" or "")
+  end
+
+  local function tryOpen(id)
+    local ok, r, why = pcall(wum.net.openLink, id)
+    if ok and r then
+      SKIN.sound("key", 0.3)
+      return true
+    end
+    return false, ok and why or r
+  end
+
   local function openFiling(f)
     if not f then return false end
-    if f.linkId then
-      local ok, r, why = pcall(wum.net.openLink, f.linkId)
-      if ok and r then
-        SKIN.sound("key", 0.3)
-        return true
-      end
-      SHELL.toast("Could not open the filing (" .. tostring(ok and why or r) .. ")", "info")
+    local id = linkOf(f)
+    if id then
+      local ok, why = tryOpen(id)
+      if ok then return true end
+      SHELL.toast("Could not open the filing (" .. tostring(why) .. ")", "info")
       return false
     end
-    SHELL.toast("Melange gave no link for this filing yet; its index is " .. tostring(f.url or "unknown"), "info")
+    local cik = f.accession and tonumber(tostring(f.url or ""):match("/edgar/data/(%d+)/"))
+    if not cik then
+      SHELL.toast("Melange gave no link for this filing; its index is " .. tostring(f.url or "unknown"), "info")
+      return false
+    end
+    SHELL.toast("Getting the link for this " .. tostring(f.form or "filing") .. " from the SEC", "info")
+    NET.sec.fetchFilingLinks(cik, function(map, err)
+      noteLinks(map)
+      local got = linkOf(f)
+      if not got then
+        SHELL.toast(map and ("The SEC feed did not list this filing; its index is " .. tostring(f.url))
+          or errText(err), "info")
+        return
+      end
+      if not tryOpen(got) then SHELL.toast("The link is ready: click the filing again to open it.", "info") end
+    end, {form = f.form, before = f.date, count = 10})
     return false
   end
+  FUND.noteLinks = noteLinks
   FUND.openFiling = openFiling
 
   ---------------------------------------------------------------- facts: quarterly periods and the FA model
@@ -537,7 +581,7 @@ do
       for i = #DATA.ant.filings, 1, -1 do
         local f = DATA.ant.filings[i]
         rows[#rows + 1] = {k = "filing", f = {form = f.form, date = f.date, title = "bundled, checked " .. f.checkedAt,
-          url = f.src}}
+          url = f.src, accession = f.accession}}
       end
     else
       rows[#rows + 1] = {k = "note", text = "no filings loaded", rgb = C.off}
@@ -573,7 +617,7 @@ do
         SKIN.text(rx0 + 160 * s, ry0, (f.title or "") .. (f.items and ("  items " .. f.items) or ""), 12 * s, C.white,
           {kind = "mono_s", vcenter = h, maxWidth = rx1 - rx0 - 164 * s})
         if W.inside(rx0, ry0, rx1, ry1) then
-          W.tooltip(rid, rx0, ry0, rx1, ry1, f.linkId and "Open the filing index in your browser" or ("Index: " .. tostring(f.url)))
+          W.tooltip(rid, rx0, ry0, rx1, ry1, filingTip(f))
         end
         if W.clicked(rid) then openFiling(f) end
       end
@@ -621,6 +665,12 @@ do
     if st.tab == "facts" or not isAnt(sec) then
       -- the SEC loads
       secSlot(panel, "subm", 3600, function(cik, done) NET.sec.fetchFilings(cik, done, {limit = 60}) end)
+      local sub = state(panel).subm
+      if sub and sub.ok then   -- the index links of the last filings (the feed is the only source of link ids)
+        secSlot(panel, "links", 300, function(cik, done)
+          NET.sec.fetchFilingLinks(cik, function(m, e) noteLinks(m) done(m, e) end, {count = 20})
+        end)
+      end
       if st.cik and st.cik.ok then
         secSlot(panel, "shares", 3600, function(cik, done)
           NET.sec.fetchConcept(cik, "dei", "EntityCommonStockSharesOutstanding", function(f, err)
@@ -846,11 +896,16 @@ do
     if sd then
       list = sd.filings
       secNote(panel, slot)
+      secSlot(panel, "links." .. (form or "ALL"), 300, function(cik, done)
+        local feedForm = form ~= "DEF14A" and form or nil   -- EDGAR's form is "DEF 14A", which its type field refuses
+        NET.sec.fetchFilingLinks(cik, function(m, e) noteLinks(m) done(m, e) end, {form = feedForm, count = 100})
+      end)
     elseif isAnt(sec) and DATA.ant then
       list = {}
       for i = #DATA.ant.filings, 1, -1 do
         local f = DATA.ant.filings[i]
-        list[#list + 1] = {form = f.form, date = f.date, title = "bundled (checked " .. f.checkedAt .. ")", url = f.src}
+        list[#list + 1] = {form = f.form, date = f.date, title = "bundled (checked " .. f.checkedAt .. ")", url = f.src,
+          accession = f.accession}
       end
       SKIN.text(x0 + 2 * s, y, errText(slot.err), 11 * s, C.amber, {kind = "mono_s", maxWidth = x1 - x0})
       y = y + 16 * s
@@ -861,7 +916,7 @@ do
     end
     local shown = {}
     for _, f in ipairs(list) do
-      if not form or f.form == form then shown[#shown + 1] = f end
+      if not form or (f.form or ""):gsub(" ", "") == form then shown[#shown + 1] = f end
     end
     st.shown = shown
     SKIN.text(x0 + 2 * s, y, "DATE", 12 * s, C.cyan, {kind = "mono_s"})
@@ -885,7 +940,7 @@ do
       SKIN.text(rx0 + 170 * s, ry0, (f.title or "") .. (f.items and ("   items " .. f.items) or ""), 13 * s, C.white,
         {kind = "mono_s", vcenter = h, maxWidth = rx1 - rx0 - 174 * s})
       if W.inside(rx0, ry0, rx1, ry1) then
-        W.tooltip(rid, rx0, ry0, rx1, ry1, f.linkId and "Open the filing index in your browser" or ("Index: " .. tostring(f.url)))
+        W.tooltip(rid, rx0, ry0, rx1, ry1, filingTip(f))
       end
       if W.clicked(rid) then openFiling(f) end
     end)

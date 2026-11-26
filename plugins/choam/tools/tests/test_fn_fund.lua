@@ -36,6 +36,7 @@ local function boot(o)
   mock.cursorPos = {5, 5}
   mock.frame()
   mock.net.loadFixtures("tools/tests/fixtures/macro")
+  mock.net.mintLinks = true
   return wum, mock, ns, env
 end
 -- every ticker the PEER sets need, so their CIKs resolve
@@ -293,37 +294,147 @@ do
   check(#errors(mock) == 0, "no errors: " .. table.concat(errors(mock), "; "))
 end
 
+---------------------------------------------------------------- the filing links: EDGAR's Atom feed
+-- The feed as core decodes it, made from the submissions fixture. Without dateb it lists only filings from Aug 2026 on
+-- (so the 10-K of Feb 2026 needs a fetch on click); with dateb, the filings of that day and older.
+local SUBM = {{"10-Q", "2026-11-20", "0001045810-26-000100"}, {"8-K", "2026-11-01", "0001045810-26-000080"},
+  {"10-Q", "2026-08-28", "0001045810-26-000050"}, {"10-K", "2026-02-26", "0001045810-26-000010"}}
+local function feedFixture(mock)
+  table.insert(mock.net.fixtures, 1, {source = "sec-files", pattern = "browse%-edgar", data = function(req)
+    local q = req.query or {}
+    local items = {}
+    for _, f in ipairs(SUBM) do
+      local d = f[2]:gsub("-", "")
+      local okDate
+      if q.dateb then okDate = d <= q.dateb else okDate = d >= "20260801" end
+      if okDate and (not q.type or f[1]:sub(1, #q.type) == q.type) then
+        local flat = f[3]:gsub("-", "")
+        items[#items + 1] = {title = f[1] .. "  - filing", published = 0,
+          link = ("https://www.sec.gov/Archives/edgar/data/1045810/%s/%s-index.htm"):format(flat, f[3])}
+      end
+    end
+    items[#items + 1] = {title = "not a filing", link = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany"}
+    return {title = "NVIDIA CORP (0001045810)", items = items}
+  end})
+end
+local function feedRequests(mock)
+  local out = {}
+  for _, r in ipairs(mock.net.requests) do
+    if r.source == "sec-files" and r.path == "/cgi-bin/browse-edgar" then out[#out + 1] = r end
+  end
+  return out
+end
+
+do
+  local wum, mock, ns = boot()
+  local SEC = ns.NET.sec
+  -- the parser: ids from the items, or from res.linkIds by URL; links that are no index page are skipped
+  local u1 = "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/0001045810-26-000100-index.htm"
+  local u2 = "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000080/0001045810-26-000080-index.html"
+  local u3 = "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000101/0001045810-26-000101-index.htm"
+  local m, n = SEC.parseFilingFeed({items = {{title = "10-Q  - Quarterly report", link = u1, linkId = 7},
+    {title = "8-K  - Current report", link = u2, linkId = 0}, {title = "x", link = "https://www.sec.gov/", linkId = 9},
+    {title = "no id", link = u3}}}, {[u2] = 12})
+  check(n == 2 and m["0001045810-26-000100"].linkId == 7 and m["0001045810-26-000100"].form == "10-Q",
+    "the item's own link id, and the form from the title")
+  check(m["0001045810-26-000080"] and m["0001045810-26-000080"].linkId == 12, "an id from res.linkIds by URL")
+  check(m["0001045810-26-000101"] == nil, "an entry without an id is left out")
+  check(SEC.parseFilingFeed(nil) == nil and SEC.parseFilingFeed({}) == nil, "a bad answer gives nil")
+  check(SEC.accessionOf(u1) == "0001045810-26-000100" and SEC.accessionOf("https://x/y.htm") == nil, "accessionOf")
+  -- the query stays inside the registry's patterns
+  local q = SEC.feedQuery(1045810, {form = "10-K", before = "2026-02-26", count = 30})
+  check(q.action == "getcompany" and q.CIK == "0001045810" and q.type == "10-K" and q.dateb == "20260226"
+    and q.count == "40" and q.output == "atom" and q.owner == "include", "the feed query")
+  check(SEC.feedQuery(1, {form = "DEF 14A", count = 500}).type == nil and SEC.feedQuery(1, {count = 500}).count == "100",
+    "a form with a space is left out (EDGAR's pattern), and count is capped at 100")
+  check(SEC.feedQuery(1, {before = "soon"}).dateb == nil, "a bad date is left out")
+end
+
 ---------------------------------------------------------------- CF: filings, filter, open
 do
   local wum, mock, ns = boot()
+  feedFixture(mock)
+  local opened = {}
+  wum.net.openLink = function(id) opened[#opened + 1] = id return true end
   open(mock)
   ns.SHELL.exec("NVDA US Equity CF", 1)
   settle(mock)
   local p = ns.SHELL.panel(1)
   check(has(mock, "DESCRIPTION") and has(mock, "10-K"), "the filings list")
+  local reqs = feedRequests(mock)
+  check(#reqs == 1 and reqs[1].query.count == "100" and reqs[1].query.type == nil and reqs[1].decode == "rss",
+    "CF prefetches the Atom feed for its list: " .. #reqs)
+  check(ns.FN.fund.links["0001045810-26-000100"] ~= nil, "the feed's link ids are kept by accession")
   check(clickId(mock, "cf.1.1"), "click the first filing")
+  local want = ns.FN.fund.links["0001045810-26-000100"].linkId
+  check(#opened == 1 and opened[1] == want and mock.net.links[want]:find("0001045810-26-000100-index.htm", 1, true),
+    "openLink got the minted id of that filing's index page: " .. tostring(opened[1]))
+  -- the 10-K (Feb 2026) is older than the prefetched feed: the click fetches the feed from its date, then opens it
+  check(ns.FN.fund.links["0001045810-26-000010"] == nil, "the old 10-K has no link yet")
+  check(clickId(mock, "cf.1.4"), "click the old 10-K")
+  settle(mock, 4)
+  reqs = feedRequests(mock)
+  local last = reqs[#reqs]
+  check(last.query.type == "10-K" and last.query.dateb == "20260226" and last.query.count == "10",
+    "the click asked for that filing's date and form")
+  check(#opened == 2 and mock.net.links[opened[2]]:find("0001045810-26-000010-index.htm", 1, true),
+    "and opened it when the answer came")
+  -- core refusing (the click window is over): the toast asks for another click
+  wum.net.openLink = function() return nil, "gesture" end
+  ns.FN.fund.links["0001045810-26-000010"] = nil
+  check(clickId(mock, "cf.1.4"), "click again")
+  mock.frames(3)
   local toasts = ns.SHELL.toasts()
-  check(#toasts >= 1 and tostring(toasts[#toasts].text):find("no link", 1, true), "no link id from core: the toast says so")
-  local opened
-  wum.net.openLink = function(id) opened = id return true end
-  local orig = ns.NET.sec.fetchFilings
-  ns.NET.sec.fetchFilings = function(cik, cb, o)
-    orig(cik, function(r, e)
-      if r then
-        for i, f in ipairs(r.filings) do f.linkId = 100 + i end
-      end
-      cb(r, e)
-    end, o)
-  end
+  check(#toasts >= 1 and tostring(toasts[#toasts].text):find("click the filing again", 1, true),
+    "the link came too late for the click: " .. tostring(toasts[#toasts] and toasts[#toasts].text))
+  wum.net.openLink = function(id) opened[#opened + 1] = id return true end
+  check(clickId(mock, "cf.1.4") and #opened == 3, "the next click opens it")
   ns.SHELL.exec("NVDA US Equity CF 10-K", 1)
   settle(mock, 6)
   check(p.opts.form == "10-K", "the form argument")
-  check(clickId(mock, "cf.1.1"), "click")
-  check(opened and opened >= 101, "openLink got the filing's link id: " .. tostring(opened))
+  reqs = feedRequests(mock)
+  check(reqs[#reqs].query.type == "10-K", "the 10-K list prefetches the 10-K feed")
   check(clickId(mock, "p1.cf.8-K"), "the 8-K chip")
   check(p.res.text == "NVDA US Equity CF 8-K", "the chip rewrites the command: " .. p.res.text)
-  ns.NET.sec.fetchFilings = orig
   check(#errors(mock) == 0, "no errors: " .. table.concat(errors(mock), "; "))
+end
+
+---------------------------------------------------------------- CF when the feed is refused: nothing opens, a toast
+do
+  local wum, mock, ns = boot()
+  table.insert(mock.net.fixtures, 1, {source = "sec-files", pattern = "browse%-edgar", data = function()
+    return nil, {ok = false, error = "blocked", status = 403}
+  end})
+  local opened
+  wum.net.openLink = function(id) opened = id return true end
+  open(mock)
+  ns.SHELL.exec("NVDA US Equity CF", 1)
+  settle(mock)
+  check(clickId(mock, "cf.1.1"), "click a filing")
+  mock.frames(3)
+  local toasts = ns.SHELL.toasts()
+  check(opened == nil and #toasts >= 1, "nothing opens without a link id")
+  check(#errors(mock) == 0, "no errors: " .. table.concat(errors(mock), "; "))
+end
+
+---------------------------------------------------------------- CF: DEF 14A rows match the DEF14A chip
+do
+  local wum, mock, ns = boot()
+  feedFixture(mock)
+  open(mock)
+  local orig = ns.NET.sec.fetchFilings
+  ns.NET.sec.fetchFilings = function(cik, cb, o)
+    orig(cik, function(r, e)
+      if r then r.filings[#r.filings + 1] = {form = "DEF 14A", date = "2026-05-01", title = "proxy", url = "x"} end
+      cb(r, e)
+    end, o)
+  end
+  ns.SHELL.exec("NVDA US Equity CF DEF14A", 1)
+  settle(mock)
+  check(has(mock, "DEF 14A") and has(mock, "proxy"), "the proxy is listed under DEF14A")
+  local reqs = feedRequests(mock)
+  check(#reqs >= 1 and reqs[#reqs].query.type == nil, "no type for EDGAR when the form has a space")
+  ns.NET.sec.fetchFilings = orig
 end
 
 ---------------------------------------------------------------- CF for ANT with no contact: the bundled filings

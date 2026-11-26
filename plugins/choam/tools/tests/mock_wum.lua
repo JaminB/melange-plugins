@@ -30,6 +30,7 @@
 --   net.setAvailable(true | false, reason)         what wum.net.available() answers (default true)
 --   net.sourceState[id] = "ok" | "needs-key" | ...  what wum.net.sources() reports (default "ok")
 --   net.flush()               delivers everything queued now
+--   net.mintLinks = true      mint link ids for the https items of an "rss" answer, as core does; net.links[id] = URL
 --
 -- Time is virtual. mock.frame(dt) advances it, then delivers queued events (as the game does, at the next frame),
 -- net results, runs due timers, and runs the draw callbacks of the "hud" and "screen" stages, in that order.
@@ -557,7 +558,7 @@ function M.new(opts)
   end
 
   ---------------------------------------------------------------- wum.net (a fake that replays fixtures)
-  local net = {fixtures = {}, queue = {}, requests = {}, nextId = 0, delay = 1, sourceState = {}, failures = {},
+  local net = {fixtures = {}, queue = {}, requests = {}, links = {}, nextId = 0, delay = 1, sourceState = {}, failures = {},
     available = true, reason = nil}
   mock.net = net
   local declaredSources, sourceList = {}, {}
@@ -606,6 +607,18 @@ function M.new(opts)
             res = {ok = true, status = 200, data = deepcopy(data), fetchedAt = mock.epoch + math.floor(mock.now),
               age = 0, cached = false, stale = false, bytes = 0, source = req.source}
             if req.decode == "text" then res.body, res.data = res.data, nil end
+            -- net.mintLinks: as core, every https item link of a decoded feed gets a session link id (item.linkId and
+            -- res.linkIds). Off by default, so fixtures keep the ids they carry.
+            if net.mintLinks and req.decode == "rss" and type(res.data) == "table" and type(res.data.items) == "table" then
+              res.linkIds = {}
+              for _, it in ipairs(res.data.items) do
+                if type(it) == "table" and type(it.link) == "string" and it.link:sub(1, 8) == "https://" then
+                  net.links[#net.links + 1] = it.link
+                  it.linkId = #net.links
+                  res.linkIds[it.link] = it.linkId
+                end
+              end
+            end
           else
             res = err or {ok = false, error = "status", status = 404, message = "fixture gave nothing"}
           end
