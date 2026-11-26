@@ -382,7 +382,7 @@ do
 
   local KEYS = {RETURN = "enter", ENTER = "enter", NUMPADENTER = "enter", BACK = "backspace", BACKSPACE = "backspace",
     DELETE = "delete", DEL = "delete", LEFT = "left", RIGHT = "right", HOME = "home", END = "end",
-    ESCAPE = "esc", ESC = "esc", A = "a", TAB = "tab"}
+    ESCAPE = "esc", ESC = "esc", A = "a", TAB = "tab", UP = "up", DOWN = "down"}
 
   -- Key names come as the core's keys.h names ("RETURN", "BACK", "LEFT"); labels such as "Enter" read the same.
   local function keyName(k)
@@ -408,6 +408,13 @@ do
     if #ins > room then
       ins = ins:sub(1, math.max(room, 0))
       while #ins > 0 and not utf8.len(ins) do ins = ins:sub(1, -2) end
+    end
+    if st.maxChars then
+      -- a character limit (the prompt box): what does not fit is dropped
+      local have = (utf8.len(st.text:sub(1, a)) or a) + (utf8.len(st.text:sub(b + 1)) or 0)
+      local left = math.max(st.maxChars - have, 0)
+      local n = utf8.len(ins) or #ins
+      if n > left then ins = ins:sub(1, (utf8.offset(ins, left + 1) or (#ins + 1)) - 1) end
     end
     st.text = st.text:sub(1, a) .. ins .. st.text:sub(b + 1)
     st.caret, st.anchor = a + #ins, nil
@@ -453,6 +460,7 @@ do
       if a and not e.shift then move(st, a, false) else move(st, prevChar(st.text, st.caret), e.shift) end
     elseif k == "right" then
       if a and not e.shift then move(st, b, false) else move(st, nextChar(st.text, st.caret), e.shift) end
+    elseif (k == "up" or k == "down") and st.vmove then st.vmove(k, e.shift)
     elseif k == "home" then move(st, 0, e.shift)
     elseif k == "end" then move(st, #st.text, e.shift)
     elseif k == "a" and e.ctrl then
@@ -524,6 +532,135 @@ do
       SKIN.text(tx, y0, st.text, size, C.cream, {vcenter = h})
       if st.focused and math.floor(U.now() / 530) % 2 == 0 then
         SKIN.rect(tx + cx, y0 + h * 0.22, tx + cx + math.max(2, 2 * SKIN.s), y1 - h * 0.22, C.title)
+      end
+    end
+    SKIN.clipEnd()
+    return result
+  end
+
+  ---------------------------------------------------------------- text area
+
+  -- The wrapped lines of a text: {{a, b}} with text:sub(a + 1, b), breaking after a space when one fits. Cached on
+  -- the state for the same text, size and width.
+  local function wrapLines(st, size, width)
+    local c = st.lay
+    if c and c.text == st.text and c.size == size and c.width == width then return c.lines end
+    local text, n = st.text, #st.text
+    local lines, pos = {}, 0
+    repeat
+      local e, brk, k = pos, nil, pos
+      while k < n do
+        local nk = nextChar(text, k)
+        if e > pos and SKIN.measure(text:sub(pos + 1, nk), size, "body") > width then break end
+        e = nk
+        if text:sub(nk, nk) == " " then brk = nk end
+        k = nk
+      end
+      if e < n and brk and brk > pos then e = brk end
+      lines[#lines + 1] = {pos, e}
+      pos = e
+    until pos >= n
+    st.lay = {text = st.text, size = size, width = width, lines = lines}
+    return lines
+  end
+
+  local function lineOf(lines, caret)
+    for i, L in ipairs(lines) do
+      if caret < L[2] or i == #lines then return i end
+    end
+    return #lines
+  end
+
+  -- The byte caret on a line nearest to a pixel offset from the line's left edge.
+  local function caretInLine(st, L, px, size)
+    local best, bestD, i = L[1], math.abs(px), L[1]
+    while i < L[2] do
+      i = nextChar(st.text, i)
+      local d = math.abs(SKIN.measure(st.text:sub(L[1] + 1, i), size, "body") - px)
+      if d < bestD then best, bestD = i, d end
+    end
+    return best
+  end
+
+  -- A multi-line text box (the AI prompt): the text wraps at the width, Up and Down move between lines, st.maxChars
+  -- limits the characters. Draws and runs like W.textbox. o: {placeholder, size, enabled}. Returns "changed" or nil
+  -- (Enter is not a submit here: it does nothing).
+  function W.textarea(st, x0, y0, x1, y1, o)
+    local id = st.id
+    local enabled = not (o and o.enabled == false)
+    local size = o and o.size or 18 * SKIN.s
+    local padX, padY = 12 * SKIN.s, 8 * SKIN.s
+    local lineH = size * 1.3
+    local inner, innerH = (x1 - x0) - padX * 2, (y1 - y0) - padY * 2
+    if enabled then W.region(id, x0, y0, x1, y1, "ibeam") end
+    SKIN.nine("well", x0, y0, x1, y1)
+    local lines = wrapLines(st, size, inner)
+    st.vmove = function(dir, shift)
+      local i = lineOf(lines, st.caret)
+      local L = lines[i]
+      local px = SKIN.measure(st.text:sub(L[1] + 1, st.caret), size, "body")
+      local j = dir == "up" and i - 1 or i + 1
+      if j < 1 then move(st, 0, shift)
+      elseif j > #lines then move(st, #st.text, shift)
+      else move(st, caretInLine(st, lines[j], px, size), shift) end
+    end
+    local result
+    local c = enabled and W.clicked(id)
+    if c then
+      if not st.focused then
+        local ok, got = pcall(wum.input.focus, true)
+        if ok and got then
+          if focusBox and focusBox ~= st then W.blur() end
+          focusBox, st.focused, keyq = st, true, {}
+        end
+      end
+      if c.x and c.y then
+        local j = U.clamp(math.floor((c.y - (y0 + padY) + st.scroll) / lineH) + 1, 1, #lines)
+        move(st, caretInLine(st, lines[j], c.x - (x0 + padX), size), false)
+      end
+    end
+    if not enabled and st.focused then W.blur() end
+    if st.focused then
+      st.drawn = true
+      local q = keyq
+      keyq = {}
+      for _, e in ipairs(q) do
+        local r = W.textKey(st, e)
+        if r == "changed" then result = "changed" end
+        if not st.focused then break end
+      end
+      lines = wrapLines(st, size, inner)
+    end
+    local ci = lineOf(lines, st.caret)
+    local total = #lines * lineH
+    local maxScroll = math.max(0, total - innerH)
+    local sc = st.scroll - (enabled and W.wheel(id) or 0) * lineH * 2
+    if st.focused then
+      local cy = (ci - 1) * lineH
+      if cy < sc then sc = cy end
+      if cy + lineH > sc + innerH then sc = cy + lineH - innerH end
+    end
+    st.scroll = U.clamp(sc, 0, maxScroll)
+    SKIN.clip(x0 + padX * 0.5, y0 + padY * 0.5, x1 - padX * 0.5, y1 - padY * 0.5)
+    if st.text == "" and not st.focused then
+      SKIN.text(x0 + padX, y0 + padY, o and o.placeholder or "", size, C.offText, {maxWidth = inner})
+    else
+      local a, b = selRange(st)
+      for i, L in ipairs(lines) do
+        local ly = y0 + padY + (i - 1) * lineH - st.scroll
+        if ly + lineH > y0 and ly < y1 then
+          if a and st.focused and a < L[2] and b > L[1] then
+            local sa, sb = math.max(a, L[1]), math.min(b, L[2])
+            local sx0 = x0 + padX + SKIN.measure(st.text:sub(L[1] + 1, sa), size, "body")
+            local sx1 = x0 + padX + SKIN.measure(st.text:sub(L[1] + 1, sb), size, "body")
+            SKIN.rect(sx0, ly, sx1, ly + lineH, C.btnHover, 0.9)
+          end
+          SKIN.text(x0 + padX, ly, st.text:sub(L[1] + 1, L[2]), size, C.cream)
+          if st.focused and i == ci and math.floor(U.now() / 530) % 2 == 0 then
+            local cx = x0 + padX + SKIN.measure(st.text:sub(L[1] + 1, st.caret), size, "body")
+            SKIN.rect(cx, ly + lineH * 0.1, cx + math.max(2, 2 * SKIN.s), ly + lineH * 0.9, C.title)
+          end
+        end
       end
     end
     SKIN.clipEnd()

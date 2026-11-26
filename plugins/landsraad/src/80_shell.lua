@@ -492,6 +492,8 @@ do
       text, rgb = st.text, st.kind == "error" and C.error or C.cream
     elseif lob.holding and lob.why then
       text, rgb = "Start held: " .. tostring(lob.why), C.warn
+    elseif ro and AI.ui and AI.ui.peerBanner() then
+      text, rgb = AI.ui.peerBanner(), C.title
     elseif ro then
       text, rgb = "Read-only: the host decides these rules.", C.gold
     else
