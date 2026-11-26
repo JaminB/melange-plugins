@@ -1,0 +1,1822 @@
+{
+ "_note": "Source for tools/gen_data.py. Tickers and names only: no prices, no counts. Yahoo symbols (y) are given where they cannot be derived from the ticker and key. region groups the WEI indices.",
+ "exchanges": [
+  {
+   "code": "US",
+   "suffix": "",
+   "name": "United States"
+  },
+  {
+   "code": "UN",
+   "suffix": "",
+   "name": "NYSE"
+  },
+  {
+   "code": "UQ",
+   "suffix": "",
+   "name": "Nasdaq"
+  },
+  {
+   "code": "UW",
+   "suffix": "",
+   "name": "Nasdaq Global Select"
+  },
+  {
+   "code": "UA",
+   "suffix": "",
+   "name": "NYSE American"
+  },
+  {
+   "code": "UP",
+   "suffix": "",
+   "name": "NYSE Arca"
+  },
+  {
+   "code": "LN",
+   "suffix": ".L",
+   "name": "London"
+  },
+  {
+   "code": "GR",
+   "suffix": ".DE",
+   "name": "Germany (Xetra)"
+  },
+  {
+   "code": "GY",
+   "suffix": ".DE",
+   "name": "Germany (Xetra)"
+  },
+  {
+   "code": "FP",
+   "suffix": ".PA",
+   "name": "Paris"
+  },
+  {
+   "code": "IM",
+   "suffix": ".MI",
+   "name": "Milan"
+  },
+  {
+   "code": "SM",
+   "suffix": ".MC",
+   "name": "Madrid"
+  },
+  {
+   "code": "NA",
+   "suffix": ".AS",
+   "name": "Amsterdam"
+  },
+  {
+   "code": "BB",
+   "suffix": ".BR",
+   "name": "Brussels"
+  },
+  {
+   "code": "SW",
+   "suffix": ".SW",
+   "name": "Switzerland"
+  },
+  {
+   "code": "SS",
+   "suffix": ".ST",
+   "name": "Stockholm"
+  },
+  {
+   "code": "DC",
+   "suffix": ".CO",
+   "name": "Copenhagen"
+  },
+  {
+   "code": "FH",
+   "suffix": ".HE",
+   "name": "Helsinki"
+  },
+  {
+   "code": "NO",
+   "suffix": ".OL",
+   "name": "Oslo"
+  },
+  {
+   "code": "AV",
+   "suffix": ".VI",
+   "name": "Vienna"
+  },
+  {
+   "code": "PL",
+   "suffix": ".LS",
+   "name": "Lisbon"
+  },
+  {
+   "code": "JP",
+   "suffix": ".T",
+   "name": "Tokyo"
+  },
+  {
+   "code": "HK",
+   "suffix": ".HK",
+   "name": "Hong Kong"
+  },
+  {
+   "code": "CH",
+   "suffix": ".SS",
+   "name": "Shanghai"
+  },
+  {
+   "code": "CS",
+   "suffix": ".SZ",
+   "name": "Shenzhen"
+  },
+  {
+   "code": "KS",
+   "suffix": ".KS",
+   "name": "Korea"
+  },
+  {
+   "code": "TT",
+   "suffix": ".TW",
+   "name": "Taiwan"
+  },
+  {
+   "code": "AU",
+   "suffix": ".AX",
+   "name": "Australia"
+  },
+  {
+   "code": "SP",
+   "suffix": ".SI",
+   "name": "Singapore"
+  },
+  {
+   "code": "IN",
+   "suffix": ".NS",
+   "name": "India (NSE)"
+  },
+  {
+   "code": "CT",
+   "suffix": ".TO",
+   "name": "Toronto"
+  },
+  {
+   "code": "BZ",
+   "suffix": ".SA",
+   "name": "Brazil"
+  },
+  {
+   "code": "MM",
+   "suffix": ".MX",
+   "name": "Mexico"
+  }
+ ],
+ "currencies": [
+  {
+   "code": "USD",
+   "name": "US Dollar"
+  },
+  {
+   "code": "EUR",
+   "name": "Euro"
+  },
+  {
+   "code": "JPY",
+   "name": "Japanese Yen"
+  },
+  {
+   "code": "GBP",
+   "name": "Pound Sterling"
+  },
+  {
+   "code": "CHF",
+   "name": "Swiss Franc"
+  },
+  {
+   "code": "CAD",
+   "name": "Canadian Dollar"
+  },
+  {
+   "code": "AUD",
+   "name": "Australian Dollar"
+  },
+  {
+   "code": "NZD",
+   "name": "New Zealand Dollar"
+  },
+  {
+   "code": "CNY",
+   "name": "Chinese Yuan"
+  },
+  {
+   "code": "HKD",
+   "name": "Hong Kong Dollar"
+  },
+  {
+   "code": "SGD",
+   "name": "Singapore Dollar"
+  },
+  {
+   "code": "SEK",
+   "name": "Swedish Krona"
+  },
+  {
+   "code": "NOK",
+   "name": "Norwegian Krone"
+  },
+  {
+   "code": "DKK",
+   "name": "Danish Krone"
+  },
+  {
+   "code": "MXN",
+   "name": "Mexican Peso"
+  },
+  {
+   "code": "BRL",
+   "name": "Brazilian Real"
+  },
+  {
+   "code": "INR",
+   "name": "Indian Rupee"
+  },
+  {
+   "code": "KRW",
+   "name": "South Korean Won"
+  },
+  {
+   "code": "ZAR",
+   "name": "South African Rand"
+  },
+  {
+   "code": "TRY",
+   "name": "Turkish Lira"
+  },
+  {
+   "code": "PLN",
+   "name": "Polish Zloty"
+  },
+  {
+   "code": "ILS",
+   "name": "Israeli Shekel"
+  },
+  {
+   "code": "THB",
+   "name": "Thai Baht"
+  },
+  {
+   "code": "TWD",
+   "name": "Taiwan Dollar"
+  }
+ ],
+ "universe": [
+  {
+   "t": "AAPL",
+   "n": "Apple Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "ABBV",
+   "n": "AbbVie Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "ABT",
+   "n": "Abbott Laboratories",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "ACN",
+   "n": "Accenture plc",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "ADBE",
+   "n": "Adobe Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "AIG",
+   "n": "American International Group",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "AMD",
+   "n": "Advanced Micro Devices",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "AMGN",
+   "n": "Amgen Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "AMT",
+   "n": "American Tower Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Real Estate"
+  },
+  {
+   "t": "AMZN",
+   "n": "Amazon.com Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "ANT",
+   "n": "Anthropic, PBC",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "ARM",
+   "n": "Arm Holdings plc",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "AVGO",
+   "n": "Broadcom Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "AXP",
+   "n": "American Express Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "BA",
+   "n": "Boeing Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "BAC",
+   "n": "Bank of America Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "BK",
+   "n": "Bank of New York Mellon",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "BKNG",
+   "n": "Booking Holdings Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "BLK",
+   "n": "BlackRock Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "BMY",
+   "n": "Bristol-Myers Squibb",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "BRK.B",
+   "n": "Berkshire Hathaway Inc. Class B",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "C",
+   "n": "Citigroup Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "CAT",
+   "n": "Caterpillar Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "CHTR",
+   "n": "Charter Communications",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "CL",
+   "n": "Colgate-Palmolive Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "CMCSA",
+   "n": "Comcast Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "COF",
+   "n": "Capital One Financial",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "COP",
+   "n": "ConocoPhillips",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Energy"
+  },
+  {
+   "t": "COST",
+   "n": "Costco Wholesale Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "CRM",
+   "n": "Salesforce Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "CSCO",
+   "n": "Cisco Systems Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "CVS",
+   "n": "CVS Health Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "CVX",
+   "n": "Chevron Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Energy"
+  },
+  {
+   "t": "DE",
+   "n": "Deere & Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "DHR",
+   "n": "Danaher Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "DIS",
+   "n": "Walt Disney Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "DUK",
+   "n": "Duke Energy Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Utilities"
+  },
+  {
+   "t": "EMR",
+   "n": "Emerson Electric Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "FDX",
+   "n": "FedEx Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "GD",
+   "n": "General Dynamics Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "GE",
+   "n": "GE Aerospace",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "GILD",
+   "n": "Gilead Sciences Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "GM",
+   "n": "General Motors Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "GOOG",
+   "n": "Alphabet Inc. Class C",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "GOOGL",
+   "n": "Alphabet Inc. Class A",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "GS",
+   "n": "Goldman Sachs Group",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "HD",
+   "n": "Home Depot Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "HON",
+   "n": "Honeywell International",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "IBM",
+   "n": "International Business Machines",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "INTC",
+   "n": "Intel Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "INTU",
+   "n": "Intuit Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "ISRG",
+   "n": "Intuitive Surgical Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "JNJ",
+   "n": "Johnson & Johnson",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "JPM",
+   "n": "JPMorgan Chase & Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "KO",
+   "n": "Coca-Cola Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "LIN",
+   "n": "Linde plc",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Materials"
+  },
+  {
+   "t": "LLY",
+   "n": "Eli Lilly and Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "LMT",
+   "n": "Lockheed Martin Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "LOW",
+   "n": "Lowe's Companies Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "MA",
+   "n": "Mastercard Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "MCD",
+   "n": "McDonald's Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "MDLZ",
+   "n": "Mondelez International",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "MDT",
+   "n": "Medtronic plc",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "MET",
+   "n": "MetLife Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "META",
+   "n": "Meta Platforms Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "MMM",
+   "n": "3M Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "MO",
+   "n": "Altria Group Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "MRK",
+   "n": "Merck & Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "MS",
+   "n": "Morgan Stanley",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "MSFT",
+   "n": "Microsoft Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "MU",
+   "n": "Micron Technology Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "NEE",
+   "n": "NextEra Energy Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Utilities"
+  },
+  {
+   "t": "NFLX",
+   "n": "Netflix Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "NKE",
+   "n": "Nike Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "NOW",
+   "n": "ServiceNow Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "NVDA",
+   "n": "NVIDIA Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "ORCL",
+   "n": "Oracle Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "PEP",
+   "n": "PepsiCo Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "PFE",
+   "n": "Pfizer Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "PG",
+   "n": "Procter & Gamble Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "PLTR",
+   "n": "Palantir Technologies Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "PM",
+   "n": "Philip Morris International",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "PYPL",
+   "n": "PayPal Holdings Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "QCOM",
+   "n": "Qualcomm Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "RTX",
+   "n": "RTX Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "SBUX",
+   "n": "Starbucks Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "SCHW",
+   "n": "Charles Schwab Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "SO",
+   "n": "Southern Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Utilities"
+  },
+  {
+   "t": "SPG",
+   "n": "Simon Property Group",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Real Estate"
+  },
+  {
+   "t": "T",
+   "n": "AT&T Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "TGT",
+   "n": "Target Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "TMO",
+   "n": "Thermo Fisher Scientific",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "TMUS",
+   "n": "T-Mobile US Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "TSLA",
+   "n": "Tesla Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "TSM",
+   "n": "Taiwan Semiconductor (ADR)",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "TXN",
+   "n": "Texas Instruments Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Information Technology"
+  },
+  {
+   "t": "UBER",
+   "n": "Uber Technologies Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "UNH",
+   "n": "UnitedHealth Group Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Health Care"
+  },
+  {
+   "t": "UNP",
+   "n": "Union Pacific Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "UPS",
+   "n": "United Parcel Service",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Industrials"
+  },
+  {
+   "t": "USB",
+   "n": "U.S. Bancorp",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "V",
+   "n": "Visa Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "VZ",
+   "n": "Verizon Communications",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Communication Services"
+  },
+  {
+   "t": "WFC",
+   "n": "Wells Fargo & Co.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Financials"
+  },
+  {
+   "t": "WMT",
+   "n": "Walmart Inc.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "XOM",
+   "n": "Exxon Mobil Corp.",
+   "k": "EQUITY",
+   "x": "US",
+   "s": "Energy"
+  },
+  {
+   "t": "XLK",
+   "n": "Technology Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Information Technology"
+  },
+  {
+   "t": "XLF",
+   "n": "Financial Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Financials"
+  },
+  {
+   "t": "XLV",
+   "n": "Health Care Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Health Care"
+  },
+  {
+   "t": "XLY",
+   "n": "Consumer Discretionary Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Consumer Discretionary"
+  },
+  {
+   "t": "XLP",
+   "n": "Consumer Staples Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Consumer Staples"
+  },
+  {
+   "t": "XLE",
+   "n": "Energy Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Energy"
+  },
+  {
+   "t": "XLI",
+   "n": "Industrial Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Industrials"
+  },
+  {
+   "t": "XLB",
+   "n": "Materials Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Materials"
+  },
+  {
+   "t": "XLU",
+   "n": "Utilities Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Utilities"
+  },
+  {
+   "t": "XLRE",
+   "n": "Real Estate Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Real Estate"
+  },
+  {
+   "t": "XLC",
+   "n": "Communication Services Select Sector SPDR",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true,
+   "s": "Communication Services"
+  },
+  {
+   "t": "SPY",
+   "n": "SPDR S&P 500 ETF Trust",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true
+  },
+  {
+   "t": "QQQ",
+   "n": "Invesco QQQ Trust",
+   "k": "EQUITY",
+   "x": "US",
+   "etf": true
+  },
+  {
+   "t": "SPX",
+   "n": "S&P 500",
+   "k": "INDEX",
+   "y": "^GSPC",
+   "region": "Americas"
+  },
+  {
+   "t": "NDX",
+   "n": "Nasdaq-100",
+   "k": "INDEX",
+   "y": "^NDX",
+   "region": "Americas"
+  },
+  {
+   "t": "INDU",
+   "n": "Dow Jones Industrial Average",
+   "k": "INDEX",
+   "y": "^DJI",
+   "region": "Americas"
+  },
+  {
+   "t": "CCMP",
+   "n": "Nasdaq Composite",
+   "k": "INDEX",
+   "y": "^IXIC",
+   "region": "Americas"
+  },
+  {
+   "t": "RTY",
+   "n": "Russell 2000",
+   "k": "INDEX",
+   "y": "^RUT",
+   "region": "Americas"
+  },
+  {
+   "t": "VIX",
+   "n": "Cboe Volatility Index",
+   "k": "INDEX",
+   "y": "^VIX",
+   "region": "Americas"
+  },
+  {
+   "t": "SPTSX",
+   "n": "S&P/TSX Composite",
+   "k": "INDEX",
+   "y": "^GSPTSE",
+   "region": "Americas"
+  },
+  {
+   "t": "IBOV",
+   "n": "Bovespa",
+   "k": "INDEX",
+   "y": "^BVSP",
+   "region": "Americas"
+  },
+  {
+   "t": "MEXBOL",
+   "n": "S&P/BMV IPC",
+   "k": "INDEX",
+   "y": "^MXX",
+   "region": "Americas"
+  },
+  {
+   "t": "UKX",
+   "n": "FTSE 100",
+   "k": "INDEX",
+   "y": "^FTSE",
+   "region": "EMEA"
+  },
+  {
+   "t": "DAX",
+   "n": "DAX",
+   "k": "INDEX",
+   "y": "^GDAXI",
+   "region": "EMEA"
+  },
+  {
+   "t": "CAC",
+   "n": "CAC 40",
+   "k": "INDEX",
+   "y": "^FCHI",
+   "region": "EMEA"
+  },
+  {
+   "t": "SX5E",
+   "n": "Euro Stoxx 50",
+   "k": "INDEX",
+   "y": "^STOXX50E",
+   "region": "EMEA"
+  },
+  {
+   "t": "IBEX",
+   "n": "IBEX 35",
+   "k": "INDEX",
+   "y": "^IBEX",
+   "region": "EMEA"
+  },
+  {
+   "t": "FTSEMIB",
+   "n": "FTSE MIB",
+   "k": "INDEX",
+   "y": "FTSEMIB.MI",
+   "region": "EMEA"
+  },
+  {
+   "t": "SMI",
+   "n": "Swiss Market Index",
+   "k": "INDEX",
+   "y": "^SSMI",
+   "region": "EMEA"
+  },
+  {
+   "t": "NKY",
+   "n": "Nikkei 225",
+   "k": "INDEX",
+   "y": "^N225",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "HSI",
+   "n": "Hang Seng",
+   "k": "INDEX",
+   "y": "^HSI",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "SHCOMP",
+   "n": "Shanghai Composite",
+   "k": "INDEX",
+   "y": "000001.SS",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "AS51",
+   "n": "S&P/ASX 200",
+   "k": "INDEX",
+   "y": "^AXJO",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "KOSPI",
+   "n": "KOSPI",
+   "k": "INDEX",
+   "y": "^KS11",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "SENSEX",
+   "n": "BSE Sensex",
+   "k": "INDEX",
+   "y": "^BSESN",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "TWSE",
+   "n": "TAIEX",
+   "k": "INDEX",
+   "y": "^TWII",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "STI",
+   "n": "Straits Times Index",
+   "k": "INDEX",
+   "y": "^STI",
+   "region": "Asia-Pacific"
+  },
+  {
+   "t": "EURUSD",
+   "n": "Euro / US Dollar",
+   "k": "CRNCY",
+   "y": "EURUSD=X"
+  },
+  {
+   "t": "GBPUSD",
+   "n": "Pound Sterling / US Dollar",
+   "k": "CRNCY",
+   "y": "GBPUSD=X"
+  },
+  {
+   "t": "AUDUSD",
+   "n": "Australian Dollar / US Dollar",
+   "k": "CRNCY",
+   "y": "AUDUSD=X"
+  },
+  {
+   "t": "NZDUSD",
+   "n": "New Zealand Dollar / US Dollar",
+   "k": "CRNCY",
+   "y": "NZDUSD=X"
+  },
+  {
+   "t": "USDJPY",
+   "n": "US Dollar / Japanese Yen",
+   "k": "CRNCY",
+   "y": "USDJPY=X"
+  },
+  {
+   "t": "USDCHF",
+   "n": "US Dollar / Swiss Franc",
+   "k": "CRNCY",
+   "y": "USDCHF=X"
+  },
+  {
+   "t": "USDCAD",
+   "n": "US Dollar / Canadian Dollar",
+   "k": "CRNCY",
+   "y": "USDCAD=X"
+  },
+  {
+   "t": "USDCNY",
+   "n": "US Dollar / Chinese Yuan",
+   "k": "CRNCY",
+   "y": "USDCNY=X"
+  },
+  {
+   "t": "USDHKD",
+   "n": "US Dollar / Hong Kong Dollar",
+   "k": "CRNCY",
+   "y": "USDHKD=X"
+  },
+  {
+   "t": "USDSGD",
+   "n": "US Dollar / Singapore Dollar",
+   "k": "CRNCY",
+   "y": "USDSGD=X"
+  },
+  {
+   "t": "USDMXN",
+   "n": "US Dollar / Mexican Peso",
+   "k": "CRNCY",
+   "y": "USDMXN=X"
+  },
+  {
+   "t": "USDBRL",
+   "n": "US Dollar / Brazilian Real",
+   "k": "CRNCY",
+   "y": "USDBRL=X"
+  },
+  {
+   "t": "USDINR",
+   "n": "US Dollar / Indian Rupee",
+   "k": "CRNCY",
+   "y": "USDINR=X"
+  },
+  {
+   "t": "USDKRW",
+   "n": "US Dollar / South Korean Won",
+   "k": "CRNCY",
+   "y": "USDKRW=X"
+  },
+  {
+   "t": "USDZAR",
+   "n": "US Dollar / South African Rand",
+   "k": "CRNCY",
+   "y": "USDZAR=X"
+  },
+  {
+   "t": "USDTRY",
+   "n": "US Dollar / Turkish Lira",
+   "k": "CRNCY",
+   "y": "USDTRY=X"
+  },
+  {
+   "t": "USDSEK",
+   "n": "US Dollar / Swedish Krona",
+   "k": "CRNCY",
+   "y": "USDSEK=X"
+  },
+  {
+   "t": "USDNOK",
+   "n": "US Dollar / Norwegian Krone",
+   "k": "CRNCY",
+   "y": "USDNOK=X"
+  },
+  {
+   "t": "EURJPY",
+   "n": "Euro / Japanese Yen",
+   "k": "CRNCY",
+   "y": "EURJPY=X"
+  },
+  {
+   "t": "EURGBP",
+   "n": "Euro / Pound Sterling",
+   "k": "CRNCY",
+   "y": "EURGBP=X"
+  },
+  {
+   "t": "EURCHF",
+   "n": "Euro / Swiss Franc",
+   "k": "CRNCY",
+   "y": "EURCHF=X"
+  },
+  {
+   "t": "EURCAD",
+   "n": "Euro / Canadian Dollar",
+   "k": "CRNCY",
+   "y": "EURCAD=X"
+  },
+  {
+   "t": "EURAUD",
+   "n": "Euro / Australian Dollar",
+   "k": "CRNCY",
+   "y": "EURAUD=X"
+  },
+  {
+   "t": "GBPJPY",
+   "n": "Pound Sterling / Japanese Yen",
+   "k": "CRNCY",
+   "y": "GBPJPY=X"
+  },
+  {
+   "t": "AUDJPY",
+   "n": "Australian Dollar / Japanese Yen",
+   "k": "CRNCY",
+   "y": "AUDJPY=X"
+  },
+  {
+   "t": "CADJPY",
+   "n": "Canadian Dollar / Japanese Yen",
+   "k": "CRNCY",
+   "y": "CADJPY=X"
+  },
+  {
+   "t": "CHFJPY",
+   "n": "Swiss Franc / Japanese Yen",
+   "k": "CRNCY",
+   "y": "CHFJPY=X"
+  },
+  {
+   "t": "AUDNZD",
+   "n": "Australian Dollar / New Zealand Dollar",
+   "k": "CRNCY",
+   "y": "AUDNZD=X"
+  },
+  {
+   "t": "CL1",
+   "n": "WTI Crude Oil (front month)",
+   "k": "CMDTY",
+   "y": "CL=F",
+   "group": "energy"
+  },
+  {
+   "t": "BZ1",
+   "n": "Brent Crude Oil (front month)",
+   "k": "CMDTY",
+   "y": "BZ=F",
+   "group": "energy"
+  },
+  {
+   "t": "NG1",
+   "n": "Natural Gas (front month)",
+   "k": "CMDTY",
+   "y": "NG=F",
+   "group": "energy"
+  },
+  {
+   "t": "RB1",
+   "n": "RBOB Gasoline (front month)",
+   "k": "CMDTY",
+   "y": "RB=F",
+   "group": "energy"
+  },
+  {
+   "t": "HO1",
+   "n": "Heating Oil (front month)",
+   "k": "CMDTY",
+   "y": "HO=F",
+   "group": "energy"
+  },
+  {
+   "t": "GC1",
+   "n": "Gold (front month)",
+   "k": "CMDTY",
+   "y": "GC=F",
+   "group": "metals"
+  },
+  {
+   "t": "SI1",
+   "n": "Silver (front month)",
+   "k": "CMDTY",
+   "y": "SI=F",
+   "group": "metals"
+  },
+  {
+   "t": "HG1",
+   "n": "Copper (front month)",
+   "k": "CMDTY",
+   "y": "HG=F",
+   "group": "metals"
+  },
+  {
+   "t": "PL1",
+   "n": "Platinum (front month)",
+   "k": "CMDTY",
+   "y": "PL=F",
+   "group": "metals"
+  },
+  {
+   "t": "PA1",
+   "n": "Palladium (front month)",
+   "k": "CMDTY",
+   "y": "PA=F",
+   "group": "metals"
+  },
+  {
+   "t": "ZC1",
+   "n": "Corn (front month)",
+   "k": "CMDTY",
+   "y": "ZC=F",
+   "group": "ags"
+  },
+  {
+   "t": "ZW1",
+   "n": "Wheat (front month)",
+   "k": "CMDTY",
+   "y": "ZW=F",
+   "group": "ags"
+  },
+  {
+   "t": "ZS1",
+   "n": "Soybeans (front month)",
+   "k": "CMDTY",
+   "y": "ZS=F",
+   "group": "ags"
+  },
+  {
+   "t": "KC1",
+   "n": "Coffee (front month)",
+   "k": "CMDTY",
+   "y": "KC=F",
+   "group": "ags"
+  },
+  {
+   "t": "SB1",
+   "n": "Sugar (front month)",
+   "k": "CMDTY",
+   "y": "SB=F",
+   "group": "ags"
+  },
+  {
+   "t": "CC1",
+   "n": "Cocoa (front month)",
+   "k": "CMDTY",
+   "y": "CC=F",
+   "group": "ags"
+  },
+  {
+   "t": "LE1",
+   "n": "Live Cattle (front month)",
+   "k": "CMDTY",
+   "y": "LE=F",
+   "group": "ags"
+  },
+  {
+   "t": "CT1",
+   "n": "Cotton (front month)",
+   "k": "CMDTY",
+   "y": "CT=F",
+   "group": "ags"
+  },
+  {
+   "t": "BTC",
+   "n": "Bitcoin",
+   "k": "CRYPTO",
+   "y": "BTC-USD",
+   "cb": "BTC-USD"
+  },
+  {
+   "t": "ETH",
+   "n": "Ethereum",
+   "k": "CRYPTO",
+   "y": "ETH-USD",
+   "cb": "ETH-USD"
+  },
+  {
+   "t": "SOL",
+   "n": "Solana",
+   "k": "CRYPTO",
+   "y": "SOL-USD",
+   "cb": "SOL-USD"
+  },
+  {
+   "t": "XRP",
+   "n": "XRP",
+   "k": "CRYPTO",
+   "y": "XRP-USD",
+   "cb": "XRP-USD"
+  },
+  {
+   "t": "ADA",
+   "n": "Cardano",
+   "k": "CRYPTO",
+   "y": "ADA-USD",
+   "cb": "ADA-USD"
+  },
+  {
+   "t": "DOGE",
+   "n": "Dogecoin",
+   "k": "CRYPTO",
+   "y": "DOGE-USD",
+   "cb": "DOGE-USD"
+  },
+  {
+   "t": "AVAX",
+   "n": "Avalanche",
+   "k": "CRYPTO",
+   "y": "AVAX-USD",
+   "cb": "AVAX-USD"
+  },
+  {
+   "t": "LINK",
+   "n": "Chainlink",
+   "k": "CRYPTO",
+   "y": "LINK-USD",
+   "cb": "LINK-USD"
+  },
+  {
+   "t": "DOT",
+   "n": "Polkadot",
+   "k": "CRYPTO",
+   "y": "DOT-USD",
+   "cb": "DOT-USD"
+  },
+  {
+   "t": "LTC",
+   "n": "Litecoin",
+   "k": "CRYPTO",
+   "y": "LTC-USD",
+   "cb": "LTC-USD"
+  },
+  {
+   "t": "BCH",
+   "n": "Bitcoin Cash",
+   "k": "CRYPTO",
+   "y": "BCH-USD",
+   "cb": "BCH-USD"
+  },
+  {
+   "t": "XLM",
+   "n": "Stellar",
+   "k": "CRYPTO",
+   "y": "XLM-USD",
+   "cb": "XLM-USD"
+  },
+  {
+   "t": "UNI",
+   "n": "Uniswap",
+   "k": "CRYPTO",
+   "y": "UNI-USD",
+   "cb": "UNI-USD"
+  },
+  {
+   "t": "ATOM",
+   "n": "Cosmos",
+   "k": "CRYPTO",
+   "y": "ATOM-USD",
+   "cb": "ATOM-USD"
+  },
+  {
+   "t": "AAVE",
+   "n": "Aave",
+   "k": "CRYPTO",
+   "y": "AAVE-USD",
+   "cb": "AAVE-USD"
+  },
+  {
+   "t": "NEAR",
+   "n": "NEAR Protocol",
+   "k": "CRYPTO",
+   "y": "NEAR-USD",
+   "cb": "NEAR-USD"
+  },
+  {
+   "t": "SHIB",
+   "n": "Shiba Inu",
+   "k": "CRYPTO",
+   "y": "SHIB-USD",
+   "cb": "SHIB-USD"
+  },
+  {
+   "t": "HBAR",
+   "n": "Hedera",
+   "k": "CRYPTO",
+   "y": "HBAR-USD",
+   "cb": "HBAR-USD"
+  },
+  {
+   "t": "ETC",
+   "n": "Ethereum Classic",
+   "k": "CRYPTO",
+   "y": "ETC-USD",
+   "cb": "ETC-USD"
+  },
+  {
+   "t": "FIL",
+   "n": "Filecoin",
+   "k": "CRYPTO",
+   "y": "FIL-USD",
+   "cb": "FIL-USD"
+  },
+  {
+   "t": "US1M",
+   "n": "US Treasury 1-Month par yield",
+   "k": "GOVT",
+   "tenor": "1M",
+   "col": "1 Mo"
+  },
+  {
+   "t": "US2M",
+   "n": "US Treasury 2-Month par yield",
+   "k": "GOVT",
+   "tenor": "2M",
+   "col": "2 Mo"
+  },
+  {
+   "t": "US3M",
+   "n": "US Treasury 3-Month par yield",
+   "k": "GOVT",
+   "tenor": "3M",
+   "col": "3 Mo"
+  },
+  {
+   "t": "US4M",
+   "n": "US Treasury 4-Month par yield",
+   "k": "GOVT",
+   "tenor": "4M",
+   "col": "4 Mo"
+  },
+  {
+   "t": "US6M",
+   "n": "US Treasury 6-Month par yield",
+   "k": "GOVT",
+   "tenor": "6M",
+   "col": "6 Mo"
+  },
+  {
+   "t": "US1Y",
+   "n": "US Treasury 1-Year par yield",
+   "k": "GOVT",
+   "tenor": "1Y",
+   "col": "1 Yr"
+  },
+  {
+   "t": "US2Y",
+   "n": "US Treasury 2-Year par yield",
+   "k": "GOVT",
+   "tenor": "2Y",
+   "col": "2 Yr"
+  },
+  {
+   "t": "US3Y",
+   "n": "US Treasury 3-Year par yield",
+   "k": "GOVT",
+   "tenor": "3Y",
+   "col": "3 Yr"
+  },
+  {
+   "t": "US5Y",
+   "n": "US Treasury 5-Year par yield",
+   "k": "GOVT",
+   "tenor": "5Y",
+   "col": "5 Yr"
+  },
+  {
+   "t": "US7Y",
+   "n": "US Treasury 7-Year par yield",
+   "k": "GOVT",
+   "tenor": "7Y",
+   "col": "7 Yr"
+  },
+  {
+   "t": "US10Y",
+   "n": "US Treasury 10-Year par yield",
+   "k": "GOVT",
+   "tenor": "10Y",
+   "col": "10 Yr"
+  },
+  {
+   "t": "US20Y",
+   "n": "US Treasury 20-Year par yield",
+   "k": "GOVT",
+   "tenor": "20Y",
+   "col": "20 Yr"
+  },
+  {
+   "t": "US30Y",
+   "n": "US Treasury 30-Year par yield",
+   "k": "GOVT",
+   "tenor": "30Y",
+   "col": "30 Yr"
+  },
+  {
+   "t": "SOFR",
+   "n": "Secured Overnight Financing Rate",
+   "k": "MMKT"
+  },
+  {
+   "t": "EFFR",
+   "n": "Effective Federal Funds Rate",
+   "k": "MMKT"
+  },
+  {
+   "t": "OBFR",
+   "n": "Overnight Bank Funding Rate",
+   "k": "MMKT"
+  }
+ ]
+}

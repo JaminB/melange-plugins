@@ -1,0 +1,60 @@
+{
+  "spiceVersion": 1,
+  "id": "choam",
+  "version": "1.0.0",
+  "name": "CHOAM",
+  "authors": [
+    "Melange"
+  ],
+  "description": "A market-data terminal in the menus, lobbies and other players' turns: quotes, charts, news, filings, rates, currencies and crypto from public sources, with a command line (NVDA US Equity GP). Delayed data for information only. Needs Melange 0.18.",
+  "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/choam",
+  "kind": "client-only",
+  "melange": {
+    "range": ">=0.18.0"
+  },
+  "permissions": {
+    "unsafe": false,
+    "filesystem": "none"
+  },
+  "network": {
+    "sources": [
+      "yahoo-chart",
+      "twelvedata",
+      "sec-data",
+      "sec-files",
+      "treasury-rates",
+      "treasury-fiscal",
+      "frankfurter",
+      "ecb-data",
+      "nyfed-rates",
+      "fred-graph",
+      "fred-api",
+      "coinbase",
+      "coingecko",
+      "gdelt-doc",
+      "hn-algolia",
+      "wikipedia-summary",
+      "rss-fed",
+      "rss-sec",
+      "rss-cnbc",
+      "rss-marketwatch"
+    ]
+  },
+  "dependencies": [],
+  "conflicts": [],
+  "entry": {
+    "client": "client/init.lua"
+  },
+  "settings": [
+    {"key": "keyOpen", "type": "enum", "default": "Ctrl+Shift+T", "options": ["Ctrl+Shift+T", "Alt+T", "Ctrl+Shift+Y"], "label": "Open CHOAM"},
+    {"key": "uiScale", "type": "int", "default": 100, "min": 80, "max": 130, "label": "Terminal size (%)"},
+    {"key": "showChip", "type": "bool", "default": true, "label": "Show the CHOAM chip in menus and lobbies"},
+    {"key": "tape", "type": "enum", "default": "others", "options": ["off", "others", "always"], "label": "Ticker tape in a match"},
+    {"key": "equitySource", "type": "enum", "default": "yahoo", "options": ["yahoo", "twelvedata", "none"], "label": "Equity price source"},
+    {"key": "refresh", "type": "enum", "default": "60", "options": ["30", "60", "120"], "label": "Refresh every (seconds)"},
+    {"key": "sounds", "type": "bool", "default": true, "label": "Key and alert sounds"},
+    {"key": "flash", "type": "bool", "default": true, "label": "Flash values when they change"},
+    {"key": "panelsDefault", "type": "enum", "default": "4", "options": ["1", "2", "4"], "label": "Panels when the terminal opens"},
+    {"key": "debug", "type": "bool", "default": false, "label": "Debug hooks"}
+  ]
+}

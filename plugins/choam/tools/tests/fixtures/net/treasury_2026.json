@@ -1,0 +1,5 @@
+{
+  "_note": "Synthetic test data in the shape of the decoded Treasury CSV: not real yields.",
+  "header": ["Date", "1 Mo", "10 Yr"],
+  "rows": [["11/25/2026", 4.0, 4.5], ["11/24/2026", 4.0, 4.4]]
+}
