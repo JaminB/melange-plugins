@@ -359,6 +359,16 @@ do
   check(mock.pointerActive(), "the demo has no frontend cursor: pointer mode")
   typeLine(mock, "da")
   check(SHELL.panel().line.text == "nvda", "typing works again after the mute")
+  -- later in the demo the game sends its control letters again, all in one frame: a burst no person types
+  mock.type("adwsqerfzx[]oiqevb")
+  mock.frame()
+  check(SHELL.panel().line.text == "nvda", "a burst of the demo's letters is dropped (" .. SHELL.panel().line.text .. ")")
+  typeLine(mock, " g")
+  check(SHELL.panel().line.text == "nvda g", "a person's typing still lands")
+  mock.key("BACKSPACE")
+  mock.frame()
+  mock.key("BACKSPACE")
+  mock.frame()
   -- leaving the demo
   mock.setUI({attract = false})
   mock.setScene("menu")

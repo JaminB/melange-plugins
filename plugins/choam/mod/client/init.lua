@@ -8750,6 +8750,7 @@ do
   function W.dropKeys() keyq = {} end
   -- A synthetic keyboard event (the debug hooks), queued after the real ones.
   function W.inject(e)
+    e.injected = true
     if #keyq < MAX_KEYQ then keyq[#keyq + 1] = e end
     U.touch()
   end
@@ -9443,9 +9444,26 @@ do
 
   -- Applies the queued keyboard events to the active panel. Esc arrives after core already ended focus (and the
   -- pointer): a line with text is cleared and the input taken back; an empty line closes the terminal.
+  -- More typed characters in one frame than a person types: the game's own key messages (the attract demo sends its
+  -- control letters, "adwsqerfzx[]oiqevb" and a Tab, as it starts and plays; gt-ch-1 saw them pile into the line).
+  SHELL.BURST = 12
+  local function gameBurst(q)
+    if not LAYOUT.inMatch() then return false end
+    local n = 0
+    for _, e in ipairs(q) do
+      if (e.kind == "char" or e.kind == "key") and not e.injected then n = n + 1 end
+    end
+    return n > SHELL.BURST
+  end
+  SHELL.gameBurst = gameBurst
+
   function SHELL.handleKeys()
     local q = W.takeKeys()
     if view ~= "open" or paused then return end
+    if gameBurst(q) then
+      U.dlog("dropped a burst of", #q, "key events from the game")
+      return
+    end
     local p = panels[active]
     for _, e in ipairs(q) do
       if view ~= "open" then break end

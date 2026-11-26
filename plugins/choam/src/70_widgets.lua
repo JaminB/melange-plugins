@@ -81,6 +81,7 @@ do
   function W.dropKeys() keyq = {} end
   -- A synthetic keyboard event (the debug hooks), queued after the real ones.
   function W.inject(e)
+    e.injected = true
     if #keyq < MAX_KEYQ then keyq[#keyq + 1] = e end
     U.touch()
   end
