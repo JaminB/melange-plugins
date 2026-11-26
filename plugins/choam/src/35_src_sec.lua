@@ -266,6 +266,11 @@ do
     end
     local out = {cik = cik, name = str(data.name), tickers = {}, exchanges = {}, sic = str(data.sic),
       sicDescription = str(data.sicDescription), fiscalYearEnd = str(data.fiscalYearEnd), filings = {}}
+    local biz = type(data.addresses) == "table" and data.addresses.business
+    if type(biz) == "table" then
+      local city, region = str(biz.city), str(biz.stateOrCountryDescription) or str(biz.stateOrCountry)
+      if city and region then out.hq = city .. ", " .. region elseif city or region then out.hq = city or region end
+    end
     for _, t in ipairs(type(data.tickers) == "table" and data.tickers or {}) do
       if str(t) then out.tickers[#out.tickers + 1] = t end
     end
@@ -437,7 +442,21 @@ do
   -- whatever arrived (errors per key), err is the stopping error or nil.
   function SEC.fetchFacts(cik, cb, opts)
     opts = opts or {}
-    local hit = SEC.factsCache[cik]
+    -- opts.keys: only these concept keys (PEER needs four of the eleven); cached apart from the full set
+    local only, ck = nil, cik
+    if opts.keys then
+      only = {}
+      for _, k in ipairs(opts.keys) do only[k] = true end
+      ck = tostring(cik) .. ":" .. table.concat(opts.keys, ",")
+    end
+    local list = SEC.CONCEPTS
+    if only then
+      list = {}
+      for _, c in ipairs(SEC.CONCEPTS) do
+        if only[c.key] then list[#list + 1] = c end
+      end
+    end
+    local hit = SEC.factsCache[ck]
     if hit and not opts.force and os.time() - hit.at < SEC.FACTS_TTL then return cb(hit.F) end
     local F = {cik = cik, at = os.time(), by = {}, errors = {}}
     local nextJob, running, stopped, finished = 0, 0, nil, false
@@ -446,7 +465,7 @@ do
     local function finish()
       if finished then return end
       finished = true
-      if next(F.by) ~= nil then SEC.factsCache[cik] = {at = F.at, F = F} end
+      if next(F.by) ~= nil then SEC.factsCache[ck] = {at = F.at, F = F} end
       if stopped and next(F.by) == nil then return cb(nil, stopped) end
       cb(F, stopped)
     end
@@ -479,12 +498,12 @@ do
     end
 
     launch = function()
-      while running < 4 and not stopped and nextJob < #SEC.CONCEPTS do
+      while running < 4 and not stopped and nextJob < #list do
         nextJob = nextJob + 1
         running = running + 1
-        runConcept(SEC.CONCEPTS[nextJob], 1, nil, function()
+        runConcept(list[nextJob], 1, nil, function()
           running = running - 1
-          if (stopped or nextJob >= #SEC.CONCEPTS) and running == 0 then finish() else launch() end
+          if (stopped or nextJob >= #list) and running == 0 then finish() else launch() end
         end)
       end
       if running == 0 then finish() end
