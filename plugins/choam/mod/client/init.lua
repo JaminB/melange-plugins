@@ -3333,9 +3333,9 @@ do
     local gs = max(3, floor(fs * 0.32))
     glyph(gl, x0 - 8 - gs, y + h / 2, gs, -1, col(P.down, 1, am))
     glyph(gl, x0 + w + 8 + gs, y + h / 2, gs, 1, col(P.up, 1, am))
-    ops[#ops + 1] = {text, x0 - 2 * gs - 14, y - 2, "-" .. fmt("%g", m) .. (unit or ""), P.off, fs, "right", am}
-    ops[#ops + 1] = {text, xm, y + h + 2, "0", P.off, fs, "center", am}
-    ops[#ops + 1] = {text, x0 + w + 2 * gs + 14, y - 2, "+" .. fmt("%g", m) .. (unit or ""), P.off, fs, "left", am}
+    ops[#ops + 1] = {text, x0 - 2 * gs - 14, y - 2, "-" .. fmt("%g", m) .. (unit or ""), P.white, fs, "right", am}
+    ops[#ops + 1] = {text, xm, y + h + 2, "0", P.white, fs, "center", am}
+    ops[#ops + 1] = {text, x0 + w + 2 * gs + 14, y - 2, "+" .. fmt("%g", m) .. (unit or ""), P.white, fs, "left", am}
   end
 
   ---------------------------------------------------------------- heatmap
@@ -3521,10 +3521,9 @@ do
       local cx, cy = (r[1] + r[3]) / 2, (r[2] + r[4]) / 2
       local lab = it.label or ""
       local size = min(18, floor(min(w / max(1, #lab * 0.62), h * 0.42)))
-      if size < 8 or w < 14 then return end
-      size = max(8, size)
+      if size < 9 or w < 16 then return end
       local tw = measure(lab, size)
-      while tw > w - 3 and size > 8 do
+      while tw > w - 3 and size > 9 do
         size = size - 1
         tw = measure(lab, size)
       end
@@ -3533,7 +3532,7 @@ do
       local two = s and h >= size * 2.3 + 4
       top[#top + 1] = {text, cx, two and (cy - size * 1.1) or (cy - size / 2), lab, P.white, size, "center", am}
       if two then
-        local ps = max(8, size - 2)
+        local ps = max(9, size - 2)
         if measure(s, ps) + 2 * max(3, floor(ps * 0.32)) + 6 <= w then
           signedText(top, gl, cx, cy + size * 0.05, s, chg, ps, am, P.white, "center")
         else
@@ -3735,7 +3734,7 @@ do
       local dd = ci == 1 and DASH[1] or HIST_DASH[ci - 1]
       local rgb = ci == 1 and P.amber or HIST_RGB[ci - 1]
       local ly = y0 + legendH / 2 - 1
-      ops[#ops + 1] = {D.segments, dashed({lx, ly, lx + 26, ly}, dd[1], dd[2], {}), col(rgb, 1, am), ci == 1 and 2 or 1.5}
+      top[#top + 1] = {D.segments, dashed({lx, ly, lx + 26, ly}, dd[1], dd[2], {}), col(rgb, 1, am), ci == 1 and 2 or 1.5}
       top[#top + 1] = {text, lx + 31, y0 + 1, c.label or "", ci == 1 and P.amber or P.white, fs, "left", am}
       lx = lx + 31 + measure(c.label or "", fs) + 16
     end
@@ -3872,7 +3871,7 @@ do
       if ns > 1 then
         local lx = x0 + 4
         for k = 1, si - 1 do lx = lx + 14 + measure(b.series[k].name or "", fs) + 14 end
-        ops[#ops + 1] = {D.rects, {lx, y0 + 3, lx + 10, y0 + 3 + fs - 2}, s.style == "outline" and col(rgb, 0.22, am) or col(rgb, 1, am),
+        top[#top + 1] = {D.rects, {lx, y0 + 3, lx + 10, y0 + 3 + fs - 2}, s.style == "outline" and col(rgb, 0.22, am) or col(rgb, 1, am),
           {outline = col(rgb, 1, am), outlineWidth = 1.5}}
         top[#top + 1] = {text, lx + 14, y0 + 1, s.name or "", P.white, fs, "left", am}
       end
@@ -4130,7 +4129,7 @@ do
     local gx = px1 + lw + 14
     for _, e in ipairs(ends) do
       local rgb, dd = LINE_RGB[e.i], DASH[e.i]
-      ops[#ops + 1] = {D.segments, dashed({gx, e.ly, gx + 18, e.ly}, dd[1], dd[2], {}), col(rgb, 1, am), 2}
+      top[#top + 1] = {D.segments, dashed({gx, e.ly, gx + 18, e.ly}, dd[1], dd[2], {}), col(rgb, 1, am), 2}
       top[#top + 1] = {text, gx + 22, e.ly - fs / 2 - 1, c.series[e.i].label or "", rgb, fs, "left", am}
       local lx = gx + 22 + measure(c.series[e.i].label or "", fs) + 6
       signedText(top, gl, lx, e.ly - fs / 2 - 1, U.fmtChg(e.pct, 1) .. "%", e.pct, fs, am, e.pct < 0 and P.down or P.up, "left")
@@ -4270,7 +4269,7 @@ do
       if p.x and p.y and p.x == p.x and p.y == p.y then
         local cx, cy = X(p.x), Y(p.y)
         local grp = p.group or 1
-        local r = p.subject and 6 or 4
+        local r = p.subject and ceil(fs * 0.55) or ceil(fs * 0.36)
         if p.subject then shape(tris, cx, cy, r + 2, ((grp - 1) % 5) + 1, col(P.black, 1, am)) end
         shape(tris, cx, cy, r, ((grp - 1) % 5) + 1, col(p.subject and P.amber or GROUP_RGB[((grp - 1) % 5) + 1], 1, am))
         g.dots[#g.dots + 1] = {i = i, x = cx, y = cy, r = r + 3}
@@ -4468,7 +4467,7 @@ do
     local W, H = 1920, 1080
     if wum.render and wum.render.windowSize then W, H = wum.render.windowSize() end
     local r = dbg2.rect or {W * 0.04, H * 0.06, W * 0.96, H * 0.94}
-    wum.draw.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 0.97), true)
+    wum.draw.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
     wum.draw.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
     local x0, y0, x1, y1 = floor(r[1] + 8), floor(r[2] + 28), floor(r[3] - 8), floor(r[4] - 8)
     local opts = {region = "choam.dbg2", cursor = dbg2.cursor}
