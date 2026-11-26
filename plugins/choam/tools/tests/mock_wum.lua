@@ -355,6 +355,14 @@ function M.new(opts)
     table.insert(drawOn[stage], {h = nextHandle, fn = fn})
     return nextHandle
   end
+  function wum.draw.off(handle)
+    for _, list in pairs(drawOn) do
+      for i, d in ipairs(list) do
+        if d.h == handle then table.remove(list, i); return true end
+      end
+    end
+    return false
+  end
   function mock.drawCalls() return lastCalls end
   -- Helpers to look at the calls: mock.drawOf("hudText") -> list.
   function mock.drawOf(name)
