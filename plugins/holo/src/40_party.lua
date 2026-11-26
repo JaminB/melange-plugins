@@ -37,6 +37,7 @@ do
 
   local role, phase, setupOpen = "none", "idle", false
   local player, pstate, openedId, openedUrl, loaded = nil, nil, nil, nil, false
+  local yielded = false              -- an ended item's player was handed to the music (MEDIA, Phase A)
   local hs = nil                     -- the host's state {e, i, s, p, r, a}; on a peer the last valid "st"
   local epoch = 0
   local pendingPlayAt, autoplay, ended, errorAt = nil, false, false, nil
@@ -51,7 +52,7 @@ do
   local pendingAdds, nextAddN, lastAddAt = {}, 1, -1e9
   -- host side: what each member told us
   local info = {}                    -- id -> {hiAt, needAt, holo, buf, err, loaded}
-  local resume, musicOn = nil, false
+  local resume, musicOn, musicLevelOn = nil, false, nil
   local musicFailAt, musicWarned = nil, false
   local scrubAt = nil                -- host: the last keyframes seek; the scrub position stays local (design 2.5)
   local applied = {}                 -- the volume and mute last sent to the player
@@ -176,19 +177,36 @@ do
 
   ---------------------------------------------------------------- music, audio prefs
 
+  -- The game music's level while Holo plays: nil (untouched), 0 (silent) or the duck level. A video party silences it
+  -- (setting musicOff); the music lane, while audible here, follows gameMusic: mute, duck (Melange 0.18 ramps the
+  -- music down to 25 %; an older Melange ignores the level and silences it) or keep. musicOff off keeps it always.
+  local DUCK_LEVEL = 0.25
+  local function musicLevel()
+    if CFG.get("musicOff") ~= true then return nil end
+    local level = nil
+    if role ~= "none" then level = 0 end
+    if MUSIC ~= nil and MUSIC.audible ~= nil and MUSIC.audible() == true then
+      local gm = CFG.get("gameMusic")
+      local l = gm == "duck" and DUCK_LEVEL or gm == "mute" and 0 or nil
+      if l and (level == nil or l < level) then level = l end
+    end
+    return level
+  end
+
   local function applyMusic()
     local music = wum.audio and wum.audio.music
     if not music then return end
-    -- Game music stays silent for a party and while the music lane (MUSIC, Part B) is audible. Always a boolean.
-    local want = (role ~= "none" or (MUSIC ~= nil and MUSIC.audible ~= nil and MUSIC.audible() == true))
-      and CFG.get("musicOff") == true
-    if want == musicOn then return end
+    local level = musicLevel()
+    local want = level ~= nil
+    if want == musicOn and (not want or level == musicLevelOn) then return end
     -- A refused request ("unavailable" before the audio hook is in, "disabled") is retried from the tick.
     local now = U.now()
     if musicFailAt and now - musicFailAt < MUSIC_RETRY then return end
-    local ok, res, why = pcall(music.suppress, want, {fade = 0.4})
+    local opts = {fade = 0.4}
+    if want and level > 0 then opts.level = level end
+    local ok, res, why = pcall(music.suppress, want, opts)
     if ok and res then
-      musicOn, musicFailAt = want, nil
+      musicOn, musicLevelOn, musicFailAt = want, level, nil
       return
     end
     musicFailAt = now
@@ -267,6 +285,7 @@ do
   ---------------------------------------------------------------- the player
 
   -- Closes the player. openedId/openedUrl stay: they name the item this machine is on, playing or not.
+  local computePhase
   local function closePlayer()
     if player then pcall(player.close, player) end
     player, pstate, loaded = nil, nil, false
@@ -277,6 +296,8 @@ do
   -- list is still coming).
   local function openItem(it, start, paused)
     closePlayer()
+    yielded = false
+    if MEDIA.claim then MEDIA.claim("video") end   -- Phase A: the music hands over the mod's single player
     local o = {start = start or 0, paused = paused ~= false, volume = volume(), mute = effectiveMute(),
       quality = quality(), speed = hs and hs.r or 1, audioLang = lang("audioLang"), subLang = lang("subLang")}
     if it.kind == "bt" then
@@ -298,6 +319,19 @@ do
       if w then p:size(w, h) end
     end
     return p
+  end
+
+  -- Phase A (MEDIA.claim): an ended item's player goes to the music; the party stays on its ended item.
+  function PARTY.yieldPlayer()
+    if player and computePhase() == "ended-item" then
+      closePlayer()
+      yielded = true
+    end
+  end
+
+  -- True while the party's video plays audibly on this machine (the music ducks under it).
+  function PARTY.videoAudible()
+    return player ~= nil and computePhase() == "playing" and not effectiveMute() and volume() > 0
   end
 
   local function curPos()
@@ -347,12 +381,12 @@ do
   -- What the host tells member `id` it accepts: video adds (a running party with whoAdds "anyone"), the music lane,
   -- music adds (whoAdds "anyone", with or without a video party); for Holo 1.3 members also pv, the remove policy of
   -- each queue (whoRemoves), pre (adds and removes before Start go into the staging queue), mmd (non-Spotify music
-  -- items: not yet) and lock. A locked member is told add = madd = false too, so a Holo 1.2 member stops offering.
+  -- items: YouTube, SoundCloud, Bandcamp, archive.org, Jamendo and radio, design 5) and lock. A locked member is told add = madd = false too, so a Holo 1.2 member stops offering.
   local function capMsg(id)
     local open = CFG.get("whoAdds") == "anyone" and not locks[id]
     local pol = CFG.get("whoRemoves")
     return {t = "cap", add = role == "host" and open, music = true, madd = open, pv = PV, rm = pol, mrm = pol,
-      pre = true, mmd = false, lock = locks[id] == true}
+      pre = true, mmd = true, lock = locks[id] == true}
   end
 
   local function broadcastCaps()
@@ -1229,6 +1263,11 @@ do
 
   wum.events.on("melange.media", U.guard("party.media", function(ev)
     if role == "none" or not player then return end
+    -- Melange 0.18: the music's own player (TAPE) sends events too; they carry its p:id()
+    if ev.player ~= nil and player.id then
+      local ok, id = pcall(player.id, player)
+      if ok and id ~= ev.player then return end
+    end
     local ty = ev.type
     if ty == "loaded" then
       loaded = true
@@ -1289,7 +1328,8 @@ do
         elseif m.pack and m.pack ~= "ready" then state = "nopack"
         elseif mi.err then state = "error"
         elseif mi.buf then state = "buffering" end
-        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt}
+        -- holo: the member's Holo version from its "hi" (the host hears every member's)
+        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt, holo = mi.holo}
       end
     end
     return out
@@ -1321,10 +1361,10 @@ do
 
   local lastPackPoll = -1e9
 
-  local function computePhase()
+  function computePhase()
     if role == "none" then return setupOpen and "setup" or "idle" end
     if needsPack then return "needs-pack" end
-    if ended then return "ended-item" end
+    if ended or yielded then return "ended-item" end
     if not player or not pstate then return "loading" end
     if pstate.eof then return "ended-item" end
     if not loaded and not (U.num(pstate.duration) and pstate.duration > 0) then return "loading" end

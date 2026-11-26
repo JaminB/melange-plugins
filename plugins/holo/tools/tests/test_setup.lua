@@ -109,7 +109,7 @@ end
 local function iconDrawn(m, name)
   local ic = m.ns.SKIN.atlas.icons.rects[name][1]
   for _, c in ipairs(m.mock.drawOf("hudImageUV")) do
-    if near(c.args[6], ic.x / 888, 0.0005) and near(c.args[7], ic.y / 962, 0.0005) then return true end
+    if near(c.args[6], ic.x / 962, 0.0005) and near(c.args[7], ic.y / 962, 0.0005) then return true end
   end
   return false
 end
@@ -303,6 +303,11 @@ do
   step(ms, 2)
   check(hasText(B, "hasn't started yet: your adds wait in the queue"), "before the party: the staging banner")
   check(regions(B)["setup.link"], "before the party: the link box takes staging adds")
+  -- the host's players list: B's Holo version as a chip (this tree is Holo 1.2.x: amber, with the note), and the name
+  -- first (the round-trip time goes on a narrow column)
+  check(hasText(A, "1.2") and hasText(A, "can't see radio"), "the host sees B's version chip and the 1.2 note")
+  check(exactText(A, "NB"), "B's name is not shortened")
+  check(not hasText(B, "The host hasn't started yet"), "the staging banner is not repeated under the link box")
   A.ns.QUEUE.add(VID1)
   check(A.ns.PARTY.start() == true, "party started")
   A.ns.PARTY.setSetup(true)
@@ -467,7 +472,7 @@ do
   step({A}, 2)
   check(A.ns.SETUP.tab() == "music", "Music tab")
   check(regions(A)["setup.link"] == nil and regions(A)["setup.list"] == nil, "no link box or video queue")
-  check(hasText(A, "Music queue (0)") and hasText(A, "Nothing playing"), "the Music tab draws")
+  check(hasText(A, "Up next (0)") and hasText(A, "Nothing playing"), "the Music tab draws")
   check(regions(A)["music.browse"] ~= nil and regions(A)["music.play"] ~= nil, "browse and the host's buttons")
   check(regions(A)["setup.close"] ~= nil, "the footer is still there")
   -- the library modal

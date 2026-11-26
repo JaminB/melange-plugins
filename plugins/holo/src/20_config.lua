@@ -13,6 +13,8 @@ do
     whoAdds = {"enum", "anyone", {"anyone", "host"}},
     whoRemoves = {"enum", "anyone", {"anyone", "own", "host"}},
     musicDuringVideo = {"enum", "pause", {"pause", "play"}},
+    musicVolume = {"int", 60, 0, 100},
+    gameMusic = {"enum", "mute", {"mute", "duck", "keep"}},
     musicFollow = {"bool", true},
     musicChip = {"bool", true},
     uiScale = {"int", 100, 80, 130},

@@ -509,6 +509,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end
@@ -534,6 +535,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end
@@ -1037,6 +1039,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end

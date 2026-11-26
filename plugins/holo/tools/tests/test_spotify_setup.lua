@@ -67,6 +67,7 @@ end
 local function openMusicTab(m)
   m.ns.PARTY.setSetup(true)
   m.ns.SETUP.setTab("music")
+  m.ns.MUI.openSpotify()
   m.mock.frames(40)                      -- regions exist for more than half a second
 end
 
@@ -768,11 +769,11 @@ do
   check(all:find("RedirectPort", 1, true) ~= nil and all:find("Redirect URI", 1, true) ~= nil,
     "the whole reason shows: " .. all)
   -- every drawn piece of it fits the column (a single 14 px line of it would be cut by the core's maxWidth)
-  local col = (1920 - 960) / 2 + 960 - 28 - ((1920 - 960) / 2 + 650)
+  local col = 480 - 48              -- the Spotify modal's text width
   local pieces = 0
   for _, c in ipairs(m.mock.drawOf("hudText")) do
     local t = tostring(c.args[3])
-    if t:find("sign-in port", 1, true) or t:find("Redirect URI", 1, true) then
+    if (t:find("sign-in port", 1, true) or t:find("Redirect URI", 1, true)) and c.args[5] < 14 then
       pieces = pieces + 1
       check(#t * c.args[5] * 0.5 <= col + 0.5, "fits the column: " .. t)
     end

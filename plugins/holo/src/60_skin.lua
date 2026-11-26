@@ -288,11 +288,13 @@ do
 
   -- A small capsule label (Premium, Free) `size` text pixels at x, y, in a bright tint with ink text. Returns its
   -- width. Drawn with the seek bar's fill: the teal pill would turn a bright tint too dark for ink text.
+  -- A small pill with dark text: the outline-free "tag" face (the body face's black outline smears dark text).
+  function SKIN.badgeW(text, size) return SKIN.measure(text, size, "tag") + size * 1.4 end
   function SKIN.badge(x, y, text, size, tint)
-    local w = SKIN.measure(text, size, "body") + size * 1.4
+    local w = SKIN.badgeW(text, size)
     local h = size * 1.6
     SKIN.nine("bar_fill", x, y, x + w, y + h, {tint = tint})
-    SKIN.text(x + w / 2, y, text, size, C.ink, {align = "center", vcenter = h})
+    SKIN.text(x + w / 2, y, text, size, C.ink, {align = "center", vcenter = h, kind = "tag"})
     return w
   end
 

@@ -73,7 +73,7 @@ do
   end
   local uv = mock.drawOf("hudImageUV")[1]
   local ic = ns.SKIN.atlas.icons.rects.play[2]
-  check(uv and near(uv.args[6], ic.x / 888) and near(uv.args[7], ic.y / 962), "icon hover state uv")
+  check(uv and near(uv.args[6], ic.x / 962) and near(uv.args[7], ic.y / 962), "icon hover state uv")
   -- a small button rect shrinks the slice scale so the corners fit
   ns.PUI.draw = function() ns.SKIN.s = 1; ns.SKIN.nine("btn", 0, 0, 200, 24) end
   mock.frame()

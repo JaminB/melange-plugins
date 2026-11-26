@@ -304,10 +304,11 @@ do
     for _, p in ipairs(PARTY.peers()) do
       local m = ms[p.id] or {}
       rows[#rows + 1] = {id = p.id, name = p.name, host = p.host, state = p.state, rtt = p.rtt,
-        progress = m.pack == "downloading" and m.progress}
+        progress = m.pack == "downloading" and m.progress, holo = type(p.holo) == "string" and p.holo or nil}
     end
     -- the host locks a member's adds and removes for this lobby (shared control, design 4.1)
     local lockable = NET.isHost() and NET.inSession()
+    local old = false
     local maxRows = 7
     for i = 1, math.min(#rows, maxRows) do
       local r = rows[i]
@@ -318,26 +319,59 @@ do
       SKIN.icon(icon, x, y + (rowH - 22 * s) / 2, 22 * s, r.state == "noholo" and "off" or "normal")
       x = x + 28 * s
       local info = r.progress and ("downloading " .. r.progress .. "%") or PEER_TEXT[r.state] or ""
-      if r.rtt then info = info .. ", " .. r.rtt .. " ms" end
       local ix1 = x1
+      local locked = false
       if lockable and r.id and r.state ~= "noholo" then
-        local locked = PARTY.locked(r.id)
+        locked = PARTY.locked(r.id)
         local label = locked and "Unlock" or "Lock"
         local lw, lh = SKIN.measure(label, 13 * s, "body")
         if W.link("setup.lock." .. r.id, x1, y + (rowH - lh) / 2, label, 13 * s, {align = "right"}) then
           PARTY.setLock(r.id, not locked)
         end
         ix1 = x1 - lw - 10 * s
-        if locked then info = info ~= "" and (info .. ", locked") or "locked" end
       end
-      SKIN.text(ix1, y, info, 13 * s, r.state == "ready" and C.cream or C.offText, {align = "right", vcenter = rowH})
-      local iw = SKIN.measure(info, 13 * s, "body")
-      SKIN.text(x, y, r.name, 16 * s, C.cream, {vcenter = rowH, maxWidth = ix1 - x - iw - 10 * s})
+      -- the member's Holo version: a chip, amber before 1.3 (it cannot see radio and the other non-Spotify songs)
+      local maj, min = tostring(r.holo or ""):match("^(%d+)%.(%d+)")
+      local chip, isOld = nil, false
+      if maj and r.state ~= "noholo" then
+        isOld = tonumber(maj) < 1 or (tonumber(maj) == 1 and tonumber(min) < 3)
+        old = old or isOld
+        chip = "Holo " .. maj .. "." .. min
+      end
+      -- the name comes first: on a narrow column the round-trip time goes, then the chip's "Holo"
+      local function infoText(rtt)
+        local t = info
+        if rtt and r.rtt then t = t .. ", " .. r.rtt .. " ms" end
+        if locked then t = t ~= "" and (t .. ", locked") or "locked" end
+        return t
+      end
+      local want = math.min(SKIN.measure(r.name, 16 * s, "body"), 110 * s)
+      local function room(t, c)
+        return ix1 - x - SKIN.measure(t, 13 * s, "body") - 10 * s - (c and (SKIN.badgeW(c, 11 * s) + 6 * s) or 0)
+      end
+      local text = infoText(true)
+      if room(text, chip) < want then text = infoText(false) end
+      if chip and room(text, chip) < want then chip = maj .. "." .. min end
+      SKIN.text(ix1, y, text, 13 * s, r.state == "ready" and C.cream or C.offText, {align = "right", vcenter = rowH})
+      local iw = SKIN.measure(text, 13 * s, "body")
+      local nameMax = ix1 - x - iw - 10 * s
+      if chip then
+        local cx = ix1 - iw - 10 * s - SKIN.badgeW(chip, 11 * s)
+        SKIN.badge(cx, y + (rowH - 11 * 1.6 * s) / 2, chip, 11 * s, isOld and C.warn or C.ok)
+        nameMax = cx - x - 6 * s
+      end
+      SKIN.text(x, y, r.name, 16 * s, C.cream, {vcenter = rowH, maxWidth = nameMax})
       y = y + rowH
     end
     if #rows > maxRows then
       SKIN.text(x0, y, "and " .. (#rows - maxRows) .. " more", 13 * s, C.offText)
       y = y + 20 * s
+    end
+    if old then
+      for _, ln in ipairs(SKIN.wrap("Holo 1.2 can't see radio and other non-Spotify songs", 12 * s, "body", x1 - x0, 2)) do
+        SKIN.text(x0, y, ln, 12 * s, C.warn)
+        y = y + 16 * s
+      end
     end
     return y
   end
