@@ -20,6 +20,7 @@ Needs numpy and Pillow.
 
     python make_hud.py                 write the textures and tools/hud_layout.json
     python make_hud.py --preview PATH  also write a preview sheet of the states to PATH
+    python make_hud.py --only-pills    just the team pill art (Sandtide 1.1), leaving the rest as it is
 """
 import argparse
 import json
@@ -33,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _art import (SS, BONE, BRASS, ENAMEL, IRON, Layer, alpha_sprite, blur, cov, fbm, grid, ramp, save,  # noqa: E402
-                  sd_circle, sd_ellipse, sd_rbox, sd_vcapsule, shade, normals, smin, smoothstep, to_image, down)
+                  sd_circle, sd_ellipse, sd_rbox, sd_segment, sd_vcapsule, shade, normals, smin, smoothstep, to_image, down)
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "mod" / "textures" / "hud"
@@ -961,11 +962,95 @@ def render_plate():
     return lay, glow_img
 
 
+# ---------------------------------------------------------------- team pills (Sandtide 1.1)
+PILL_W, PILL_H = 128, 44      # canvas px: 64 x 22 HUD px at size 1
+GLYPH = 32                    # canvas px: 16 x 16 HUD px
+
+
+def render_pill_set():
+    """The per-team clock pill: a tintable body, a brass frame, a glow mask and four 32 px glyphs (white shapes the
+    client tints). Returns {file name: (image, rect, note)}."""
+    out = {}
+    X, Y = grid(PILL_W, PILL_H)
+    cx, cy = PILL_W / 2, PILL_H / 2
+    rng = np.random.default_rng(77)
+    outer = sd_rbox(X, Y, cx, cy, PILL_W / 2 - 2.0, PILL_H / 2 - 2.0, 14.0)
+    inner = sd_rbox(X, Y, cx, cy, PILL_W / 2 - 7.0, PILL_H / 2 - 7.0, 10.0)
+    # body: a soft vertical gradient in light bone, tinted by the client with the team colour
+    body = Layer(X.shape)
+    t = np.clip((Y - 4.0) / (PILL_H - 8.0), 0, 1)
+    base = ramp(t, [(0.0, (255, 255, 255)), (0.55, (214, 208, 196)), (1.0, (150, 142, 128))])
+    body.paint(base, cov(inner))
+    body.paint((0, 0, 0), cov(inner) * np.exp(np.minimum(inner, 0) / 3.0) * 0.28)
+    out["pill_bg.png"] = (to_image(body), (0, 0, PILL_W, PILL_H), "tintable pill body; tint with the team colour")
+    # frame: a brass ring with a bevel
+    wear = fbm(X.shape, 12, rng, 3)
+    ring = np.maximum(outer, -inner)
+    h = 4.0 * smoothstep(0.0, 3.0, -outer) * smoothstep(0.0, 3.0, inner)
+    frame = Layer(X.shape)
+    sh = blur(cov(outer), 2.0 * SS)
+    frame.paint((0, 0, 0), np.roll(sh, int(1.5 * SS), 0) * 0.35)
+    frame.paint(brass_colour(h, wear, cavity_of(h, 1.0)), cov(ring))
+    out["pill_frame.png"] = (to_image(frame), (0, 0, PILL_W, PILL_H), "brass frame of the pill; over the body")
+    # glow: a white mask for the active pill's halo
+    ga = np.clip(np.exp(np.minimum(outer, 0) / 6.0) * 0.55 + cov(outer) * 0.35, 0, 1) * cov(outer)
+    out["pill_glow.png"] = (alpha_sprite(ga), (0, 0, PILL_W, PILL_H), "white glow mask; tint with the team colour")
+    # glyphs
+    G2X, G2Y = grid(GLYPH, GLYPH)
+    c = GLYPH / 2
+
+    def glass_a():
+        parts = [sd_segment(G2X, G2Y, c - 8, 5, c + 8, 5, 1.6), sd_segment(G2X, G2Y, c - 8, 27, c + 8, 27, 1.6),
+                 sd_segment(G2X, G2Y, c - 7, 6, c, 16, 1.5), sd_segment(G2X, G2Y, c + 7, 6, c, 16, 1.5),
+                 sd_segment(G2X, G2Y, c, 16, c - 7, 26, 1.5), sd_segment(G2X, G2Y, c, 16, c + 7, 26, 1.5)]
+        a = cov(np.minimum.reduce(parts))
+        sand = cov(np.maximum(sd_segment(G2X, G2Y, c, 21, c, 26, 5.0), 20.0 - G2Y))
+        return np.clip(a + sand * 0.8, 0, 1)
+
+    grect = (0, 0, GLYPH, GLYPH)
+    out["pill_glyph_glass.png"] = (alpha_sprite(glass_a()), grect, "a small hourglass: a running clock")
+    zig = np.minimum.reduce([
+        sd_segment(G2X, G2Y, c - 4, 2, c + 2, 10, 1.1), sd_segment(G2X, G2Y, c + 2, 10, c - 3, 17, 1.1),
+        sd_segment(G2X, G2Y, c - 3, 17, c + 3, 24, 1.1), sd_segment(G2X, G2Y, c + 3, 24, c - 1, 30, 1.1)])
+    a = np.clip(glass_a() * (1 - cov(zig - 1.6)) + cov(zig) * 0.9, 0, 1)
+    out["pill_glyph_crack.png"] = (alpha_sprite(a), grect, "a cracked hourglass: an empty clock")
+    face = np.minimum(sd_circle(G2X, G2Y, c, c - 3, 10.0), sd_rbox(G2X, G2Y, c, c + 8, 6.0, 5.0, 2.0))
+    eyes = np.minimum(sd_circle(G2X, G2Y, c - 4, c - 3, 3.0), sd_circle(G2X, G2Y, c + 4, c - 3, 3.0))
+    nose = sd_segment(G2X, G2Y, c, c + 1, c, c + 3, 1.0)
+    teeth = np.minimum.reduce([sd_segment(G2X, G2Y, c + k, c + 6, c + k, c + 12, 0.45) for k in (-3, 0, 3)])
+    a = cov(face) * (1 - cov(eyes)) * (1 - cov(nose)) * (1 - 0.8 * cov(teeth))
+    out["pill_glyph_skull.png"] = (alpha_sprite(a), grect, "a sand skull: a cursed team")
+    maw = sd_circle(G2X, G2Y, c, c, 11.0)
+    mouth = sd_ellipse(G2X, G2Y, c, c + 1, 6.5, 4.5)
+    fangs = np.minimum.reduce([sd_segment(G2X, G2Y, c + k, c - 3, c + k * 0.8, c + 0, 0.9) for k in (-4, -1.5, 1.5, 4)])
+    fangs2 = np.minimum.reduce([sd_segment(G2X, G2Y, c + k, c + 5, c + k * 0.8, c + 2, 0.9) for k in (-3, 0, 3)])
+    a = cov(maw) * (1 - cov(mouth) * 0.9) + cov(np.minimum(fangs, fangs2)) * cov(mouth)
+    out["pill_glyph_hungry.png"] = (alpha_sprite(np.clip(a, 0, 1)), grect, "a maw: hungry sands")
+    return out
+
+
+def write_layout(lay):
+    text = json.dumps(lay, indent=1)
+    text = re.sub(r"\[\s*(-?\d+),\s*(-?\d+)(?:,\s*(-?\d+),\s*(-?\d+))?\s*\]",
+                  lambda m: "[" + ", ".join(g for g in m.groups() if g is not None) + "]", text)
+    LAYOUT.write_text(text + "\n", encoding="utf-8")
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--preview", help="also write a preview sheet PNG here")
+    ap.add_argument("--only-pills", action="store_true", help="write just the team pill art (and add it to the layout)")
     args = ap.parse_args()
+
+    if args.only_pills:
+        lay = json.loads(LAYOUT.read_text(encoding="utf-8"))
+        for name, (img, rect, note) in render_pill_set().items():
+            save(img, OUT / name)
+            lay["files"][name] = {"rect": list(rect), "note": note}
+        write_layout(lay)
+        print("wrote the pill art")
+        return
 
     X, Y = grid(W, H)
     G = glass_sdf(X, Y)
@@ -1045,6 +1130,9 @@ def main():
     prect = (16, 384, 16 + PLATE_W, 384 + PLATE_H)
     plate_img = put("hg_plate.png", to_image(plate), prect, "mm:ss readout plate; text centre at canvas (128, 420)")
     put("hg_plate_glow.png", plate_glow, prect, "white screen-glow mask for the plate; tint orange (last 15 s) or blue (water)")
+
+    for name, (img, rect, note) in render_pill_set().items():
+        put(name, img, rect, note)
 
     layout = {
         "canvas": [W, H],

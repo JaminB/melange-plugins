@@ -4,7 +4,7 @@ Generators (run from this folder; the art ones need numpy and Pillow, the sound 
 
 | Script | Writes |
 | --- | --- |
-| `make_hud.py [--preview PATH]` | `mod/textures/hud/*.png` and `hud_layout.json` (about 2 minutes) |
+| `make_hud.py [--preview PATH]` | `mod/textures/hud/*.png` and `hud_layout.json` (about 2 minutes); `--only-pills` writes just the team pill art |
 | `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png`, `sand_drag.png` |
 | `make_textures.py --src DIR` | `mod/textures/sand_albedo.png`, `sand_normal.png`, `cracks.png` from the CC0 ambientCG maps (see the README's Credits) |
 | `make_sounds.py [--check]` | `mod/sounds/*.wav` (about 20 seconds); `--check` compares with the files on disk |
@@ -35,6 +35,10 @@ the screen rectangle of the hourglass: `sx = left + x * scale / 2`, `sy = top + 
 | `hg_drop_00..08.png` | 80,128,176,256 | the water countdown shown in the empty frame after the strike: 00 empty glass drop, 08 full; fill = elapsed since the strike / 120 s |
 | `hg_plate.png` | 16,384,240,456 | the mm:ss readout plate under the hourglass; text centred at canvas (128, 420), about 15 px high at scale 1 |
 | `hg_plate_glow.png` | 16,384,240,456 | white screen-glow mask for the plate: tint orange in the last 15 s, blue in the water countdown |
+| `pill_bg.png` | 0,0,128,44 | team clock pill body (Sandtide 1.1), light so the client can tint it with the team colour; drawn at 64 x 22 HUD px |
+| `pill_frame.png` | 0,0,128,44 | the pill's brass frame, over the body |
+| `pill_glow.png` | 0,0,128,44 | white glow mask behind the shown team's pill; tint with the team colour, pulse its alpha |
+| `pill_glyph_{glass,crack,skull,hungry}.png` | 0,0,32,32 | white 16 x 16 HUD px glyphs, tinted by the client: a running clock, an empty one, a cursed team, hungry sands |
 
 Draw order before the strike: shadow, shadow_glass, glow, glass_back, sand_top, stream, sand_bot, glow_inner,
 glass_front, crack, frame, plate (+ plate_glow), text. After it: shadow, frame, drop, shatter frame or sand_spill, plate.
