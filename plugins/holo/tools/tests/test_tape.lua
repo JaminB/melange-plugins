@@ -329,6 +329,31 @@ do
   check(select(2, A17.ns.MUSIC.addLink("https://example.com/x")) == "unsupported-url", "other links are unsupported")
 end
 
+-- The log names the lane once the pack is ready: the Phase A fallback, Phase B, and again after a pack update
+do
+  local function laneLines(m)
+    local out = {}
+    for _, l in ipairs(m.mock.logsOf("info")) do
+      if l:find("music lane:", 1, true) then out[#out + 1] = l end
+    end
+    return out
+  end
+  local A = machine("A", "A")
+  A.mock.frames(130)
+  local la = laneLines(A)
+  check(#la == 1 and la[1]:find("Phase A fallback", 1, true) ~= nil, "Phase A logs its fallback once: " .. #la)
+  A.mock.pack.features = {audio = true, sources = true, search = true, radio = false}
+  A.mock.pack.version = "2"
+  A.mock.frames(130)
+  la = laneLines(A)
+  check(#la == 2 and la[2]:find("Phase B", 1, true) ~= nil and la[2]:find("radio off", 1, true) ~= nil,
+    "a pack update logs Phase B once")
+  local N = machine("N", "B")
+  N.mock.pack.state = "missing"
+  N.mock.frames(130)
+  check(#laneLines(N) == 0, "no lane is logged before the pack is ready")
+end
+
 ---------------------------------------------------------------- 2. the mixed queue between machines; Holo 1.2.0
 
 do

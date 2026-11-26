@@ -5292,10 +5292,34 @@ do
     if np then probe = {i = it.id, p = np, pid = playerId(np), at = now} end
   end
 
+  ---------------------------------------------------------------- the lane in the log
+
+  -- Logs which music lane this machine runs once the pack is ready, and again when it changes (a pack update):
+  -- the Phase A fallback (Melange before 0.18 or media pack v1) or Phase B. Checked once a second.
+  local laneMode, laneAt = nil, -1e9
+  local function logLane(now)
+    if now - laneAt < 1000 then return end
+    laneAt = now
+    local pk = pack()
+    if not pk or pk.state ~= "ready" then return end
+    local f = type(pk.features) == "table" and pk.features or {}
+    local m = f.audio == true and "B" or "A"
+    if m == laneMode then return end
+    laneMode = m
+    if m == "A" then
+      U.log("info", "music lane: Phase A fallback (Melange before 0.18 or media pack " .. tostring(pk.version) ..
+        "): YouTube songs only, through the shared player at 360p; a party video takes the player first")
+    else
+      U.log("info", "music lane: Phase B (media pack " .. tostring(pk.version) .. "): audio-only player; sources " ..
+        (f.sources == true and "on" or "off") .. ", radio " .. (f.radio == true and "on" or "off"))
+    end
+  end
+
   ---------------------------------------------------------------- tick
 
   function TAPE.tick()
     local now = U.now()
+    logLane(now)
     local st = MUSIC.state()
     local it, w = wanted(st)
     if not it then
