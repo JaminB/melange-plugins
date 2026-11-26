@@ -1785,13 +1785,25 @@ do
 
   ---------------------------------------------------------------- scene
 
-  -- "match" (a match runs, the attract demo included), "lobby" (an online session outside the match) or "menu" (the
-  -- frontend: the main menu and the local game screens). The placement is remembered per scene key.
-  function LAYOUT.scene()
+  -- A match runs (the attract demo included): no frontend cursor, so the window needs pointer mode to be clicked.
+  function LAYOUT.inMatch()
     local okM, inMatch = pcall(wum.game.inMatch)
-    if okM and inMatch then return "match" end
+    if okM and inMatch then return true end
     local okS, sc = pcall(wum.game.scene)
-    if okS and sc == "match" then return "match" end
+    return okS and sc == "match"
+  end
+
+  -- The attract demo the idle main menu starts by itself.
+  function LAYOUT.attract()
+    local ok, u = pcall(wum.game.ui)
+    return ok and type(u) == "table" and u.attract == true
+  end
+
+  -- "match" (a real match), "lobby" (an online session outside the match) or "menu" (the frontend: the main menu and
+  -- the local game screens, and the attract demo the idle menu starts behind an open terminal). The placement is
+  -- remembered per scene key.
+  function LAYOUT.scene()
+    if LAYOUT.inMatch() then return LAYOUT.attract() and "menu" or "match" end
     local okO, online = pcall(wum.game.online)
     if okO and online then return "lobby" end
     return "menu"
@@ -2484,9 +2496,17 @@ do
     if r and d then wheel[r] = (wheel[r] or 0) + d end
   end))
 
+  -- Keys are queued only while the shell says the open window takes them (W.acceptKeys), and never during a short
+  -- mute after a scene change: a closed terminal must not replay stale keys when it opens again.
+  W.acceptKeys = false
+  local muteUntil = -1
+  function W.muteKeys(ms)
+    muteUntil = U.now() + (ms or 500)
+    keyq = {}
+  end
   for _, name in ipairs{"key", "char", "paste"} do
     wum.events.on("melange.input." .. name, U.guard("w." .. name, function(p)
-      if #keyq < MAX_KEYQ then
+      if W.acceptKeys and U.now() >= muteUntil and #keyq < MAX_KEYQ then
         p.kind = name
         keyq[#keyq + 1] = p
       end
@@ -2548,6 +2568,11 @@ do
   end
 
   function W.claimed(id) return claimed[id] == true end
+  -- The rect a region was last claimed with (x0, y0, x1, y1), or nil (the harness clicks controls by id).
+  function W.rectOf(id)
+    local r = rects[id]
+    if r then return r[1], r[2], r[3], r[4] end
+  end
 
   -- Consumes a click on a region: the click table {x, y, double} or nil.
   function W.clicked(id)
@@ -3045,7 +3070,7 @@ do
     if paused or view ~= "open" then return false end
     local ok, got = pcall(wum.input.focus, true)
     hasFocus = ok and got == true
-    if scene == "match" and not pointerActive() then
+    if LAYOUT.inMatch() and not pointerActive() then
       local pok, why = pointerOn()
       if not pok and why ~= "unavailable" then U.dlog("pointer refused", why) end
     end
@@ -3064,6 +3089,8 @@ do
     if v == view then return end
     local was = view
     view = v
+    W.dropKeys()
+    W.acceptKeys = v == "open" and not paused
     if v == "open" then
       SHELL.takeInput()
     else
@@ -3119,6 +3146,7 @@ do
     on = on == true
     if on == paused then return end
     paused = on
+    W.acceptKeys = view == "open" and not on
     if on then
       SHELL.releaseInput()
     elseif view == "open" then
@@ -3132,13 +3160,19 @@ do
     newScene = newScene or LAYOUT.scene()
     local was = scene
     scene = newScene
+    -- a match starting or ending (the attract demo too) can send the game's own key messages: drop them
+    local im = LAYOUT.inMatch()
+    if im ~= SHELL._wasInMatch then
+      SHELL._wasInMatch = im
+      if view == "open" then W.muteKeys(600) end
+    end
     if (was == "match") ~= (newScene == "match") and view ~= "closed" then SHELL.close() end
   end
 
   -- Every half second: keep the open window's input (core ends focus on Alt+Tab, the overlay or Esc).
   function SHELL.maintain()
     local sc = LAYOUT.scene()
-    if sc ~= scene then SHELL.sceneChanged(sc) end
+    if sc ~= scene or LAYOUT.inMatch() ~= SHELL._wasInMatch then SHELL.sceneChanged(sc) end
     if view ~= "open" or paused then return end
     if scene == "match" and myTurn() then
       setView("collapsed")
@@ -3146,7 +3180,7 @@ do
     end
     local ok, got = pcall(wum.input.focus, true)
     hasFocus = ok and got == true
-    if scene == "match" and not pointerActive() then pointerOn() end
+    if LAYOUT.inMatch() and not pointerActive() then pointerOn() end
   end
 
   ---------------------------------------------------------------- keyboard
@@ -3685,12 +3719,40 @@ do
   -- One frame of every surface for the current view.
   function SHELL.draw()
     tapeShown = false
+    -- A match starting or ending (the idle menu's attract demo too) makes the game send key messages of its own
+    -- (measured: "adwsqerfzx[]oiqevb" and a Tab as the demo began): they arrive with this frame's events, before
+    -- the scene event, so a change seen here drops the queue at once.
+    -- Those keys can land a frame or two before the match shows, so each line keeps its last texts and goes back to
+    -- the one it had a moment before the change.
+    local im = LAYOUT.inMatch()
+    if im ~= SHELL._frameInMatch then
+      if SHELL._frameInMatch ~= nil and view == "open" then
+        W.muteKeys(800)
+        local cut = U.now() - 700
+        for _, p in ipairs(panels) do
+          local keep = nil
+          for _, h in ipairs(p.lineLog or {}) do
+            if h.at <= cut then keep = h.text end
+          end
+          if keep and keep ~= p.line.text then W.lineSet(p.line, keep) end
+          p.lineLog = nil
+        end
+      end
+      SHELL._frameInMatch = im
+    end
+
     local u = nil
     local okU, ui = pcall(wum.game.ui)
     if okU and type(ui) == "table" then u = ui end
     local pauseNow = u ~= nil and u.pause == true
     if pauseNow ~= paused then SHELL.setPaused(pauseNow) end
     if view == "open" then
+      -- Test aid (Debug hooks on): keep the keyboard every frame. Core ends focus on every frame a test instance is
+      -- not the foreground window, and the harness's window messages must still find it held.
+      if CFG.get("debug") and not paused and not (LAYOUT.inMatch() and myTurn()) then
+        local ok, got = pcall(wum.input.focus, true)
+        hasFocus = ok and got == true
+      end
       SHELL.handleKeys()
       if paused then
         SKIN.alpha, W.active = 0.3, false
@@ -3709,6 +3771,19 @@ do
     end
     SHELL.drawToasts()
     W.drawTooltip()
+    -- each line's recent texts, for the revert above (logged after this frame's keys were applied)
+    for _, p in ipairs(panels) do
+      local log = p.lineLog
+      if not log then
+        log = {{at = U.now() - 1e6, text = p.line.text}}
+        p.lineLog = log
+      end
+      if log[#log].text ~= p.line.text then
+        log[#log + 1] = {at = U.now(), text = p.line.text}
+        if #log > 12 then table.remove(log, 1) end
+      end
+    end
+
     if NET.setVisible and tapeShown ~= SHELL._tapeWasShown then
       SHELL._tapeWasShown = tapeShown
       pcall(NET.setVisible, "tape", tapeShown)
@@ -3730,6 +3805,7 @@ do
   function SHELL.init()
     restorePanels()
     scene = LAYOUT.scene()
+    SHELL._wasInMatch = LAYOUT.inMatch()
     if NET.subscribe then pcall(NET.subscribe, "tape", {kind = "quote", secs = tapeList(), tape = true, visible = false}) end
   end
 end
@@ -4139,6 +4215,12 @@ do
   -- characters as if typed into the active line: the harness's documented fallback where key injection cannot reach
   -- a mod) and CHOAM.key(name[, {ctrl, shift}]) (one key press, e.g. "RETURN", "ESCAPE", "F8").
   function CHOAM.state() return SHELL.state() end
+  -- "x0,y0,x1,y1" of a control's region as last drawn (read-only; the harness clicks controls by id).
+  function CHOAM.rect(id)
+    local x0, y0, x1, y1 = W.rectOf(id)
+    if not x0 then return nil end
+    return string.format("%.0f,%.0f,%.0f,%.0f", x0, y0, x1, y1)
+  end
 
   local function debugOn()
     if CFG.get("debug") then return true end
@@ -4164,6 +4246,15 @@ do
     local ok, why = debugOn()
     if not ok then return nil, why end
     return SHELL.close()
+  end
+
+  -- Stores a window rect for the current scene, as the end of a drag does (the harness cannot hold a mouse button
+  -- while it moves the mouse).
+  function CHOAM.place(x0, y0, x1, y1)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    local a, b, c, d = LAYOUT.setWindowRect(SHELL.scene(), x0, y0, x1, y1)
+    return string.format("%.0f,%.0f,%.0f,%.0f", a, b, c, d)
   end
 
   function CHOAM.split(n)

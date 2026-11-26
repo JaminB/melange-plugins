@@ -49,9 +49,17 @@ do
     if r and d then wheel[r] = (wheel[r] or 0) + d end
   end))
 
+  -- Keys are queued only while the shell says the open window takes them (W.acceptKeys), and never during a short
+  -- mute after a scene change: a closed terminal must not replay stale keys when it opens again.
+  W.acceptKeys = false
+  local muteUntil = -1
+  function W.muteKeys(ms)
+    muteUntil = U.now() + (ms or 500)
+    keyq = {}
+  end
   for _, name in ipairs{"key", "char", "paste"} do
     wum.events.on("melange.input." .. name, U.guard("w." .. name, function(p)
-      if #keyq < MAX_KEYQ then
+      if W.acceptKeys and U.now() >= muteUntil and #keyq < MAX_KEYQ then
         p.kind = name
         keyq[#keyq + 1] = p
       end
@@ -113,6 +121,11 @@ do
   end
 
   function W.claimed(id) return claimed[id] == true end
+  -- The rect a region was last claimed with (x0, y0, x1, y1), or nil (the harness clicks controls by id).
+  function W.rectOf(id)
+    local r = rects[id]
+    if r then return r[1], r[2], r[3], r[4] end
+  end
 
   -- Consumes a click on a region: the click table {x, y, double} or nil.
   function W.clicked(id)

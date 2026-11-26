@@ -244,7 +244,7 @@ do
     if paused or view ~= "open" then return false end
     local ok, got = pcall(wum.input.focus, true)
     hasFocus = ok and got == true
-    if scene == "match" and not pointerActive() then
+    if LAYOUT.inMatch() and not pointerActive() then
       local pok, why = pointerOn()
       if not pok and why ~= "unavailable" then U.dlog("pointer refused", why) end
     end
@@ -263,6 +263,8 @@ do
     if v == view then return end
     local was = view
     view = v
+    W.dropKeys()
+    W.acceptKeys = v == "open" and not paused
     if v == "open" then
       SHELL.takeInput()
     else
@@ -318,6 +320,7 @@ do
     on = on == true
     if on == paused then return end
     paused = on
+    W.acceptKeys = view == "open" and not on
     if on then
       SHELL.releaseInput()
     elseif view == "open" then
@@ -331,13 +334,19 @@ do
     newScene = newScene or LAYOUT.scene()
     local was = scene
     scene = newScene
+    -- a match starting or ending (the attract demo too) can send the game's own key messages: drop them
+    local im = LAYOUT.inMatch()
+    if im ~= SHELL._wasInMatch then
+      SHELL._wasInMatch = im
+      if view == "open" then W.muteKeys(600) end
+    end
     if (was == "match") ~= (newScene == "match") and view ~= "closed" then SHELL.close() end
   end
 
   -- Every half second: keep the open window's input (core ends focus on Alt+Tab, the overlay or Esc).
   function SHELL.maintain()
     local sc = LAYOUT.scene()
-    if sc ~= scene then SHELL.sceneChanged(sc) end
+    if sc ~= scene or LAYOUT.inMatch() ~= SHELL._wasInMatch then SHELL.sceneChanged(sc) end
     if view ~= "open" or paused then return end
     if scene == "match" and myTurn() then
       setView("collapsed")
@@ -345,7 +354,7 @@ do
     end
     local ok, got = pcall(wum.input.focus, true)
     hasFocus = ok and got == true
-    if scene == "match" and not pointerActive() then pointerOn() end
+    if LAYOUT.inMatch() and not pointerActive() then pointerOn() end
   end
 
   ---------------------------------------------------------------- keyboard
@@ -884,12 +893,40 @@ do
   -- One frame of every surface for the current view.
   function SHELL.draw()
     tapeShown = false
+    -- A match starting or ending (the idle menu's attract demo too) makes the game send key messages of its own
+    -- (measured: "adwsqerfzx[]oiqevb" and a Tab as the demo began): they arrive with this frame's events, before
+    -- the scene event, so a change seen here drops the queue at once.
+    -- Those keys can land a frame or two before the match shows, so each line keeps its last texts and goes back to
+    -- the one it had a moment before the change.
+    local im = LAYOUT.inMatch()
+    if im ~= SHELL._frameInMatch then
+      if SHELL._frameInMatch ~= nil and view == "open" then
+        W.muteKeys(800)
+        local cut = U.now() - 700
+        for _, p in ipairs(panels) do
+          local keep = nil
+          for _, h in ipairs(p.lineLog or {}) do
+            if h.at <= cut then keep = h.text end
+          end
+          if keep and keep ~= p.line.text then W.lineSet(p.line, keep) end
+          p.lineLog = nil
+        end
+      end
+      SHELL._frameInMatch = im
+    end
+
     local u = nil
     local okU, ui = pcall(wum.game.ui)
     if okU and type(ui) == "table" then u = ui end
     local pauseNow = u ~= nil and u.pause == true
     if pauseNow ~= paused then SHELL.setPaused(pauseNow) end
     if view == "open" then
+      -- Test aid (Debug hooks on): keep the keyboard every frame. Core ends focus on every frame a test instance is
+      -- not the foreground window, and the harness's window messages must still find it held.
+      if CFG.get("debug") and not paused and not (LAYOUT.inMatch() and myTurn()) then
+        local ok, got = pcall(wum.input.focus, true)
+        hasFocus = ok and got == true
+      end
       SHELL.handleKeys()
       if paused then
         SKIN.alpha, W.active = 0.3, false
@@ -908,6 +945,19 @@ do
     end
     SHELL.drawToasts()
     W.drawTooltip()
+    -- each line's recent texts, for the revert above (logged after this frame's keys were applied)
+    for _, p in ipairs(panels) do
+      local log = p.lineLog
+      if not log then
+        log = {{at = U.now() - 1e6, text = p.line.text}}
+        p.lineLog = log
+      end
+      if log[#log].text ~= p.line.text then
+        log[#log + 1] = {at = U.now(), text = p.line.text}
+        if #log > 12 then table.remove(log, 1) end
+      end
+    end
+
     if NET.setVisible and tapeShown ~= SHELL._tapeWasShown then
       SHELL._tapeWasShown = tapeShown
       pcall(NET.setVisible, "tape", tapeShown)
@@ -929,6 +979,7 @@ do
   function SHELL.init()
     restorePanels()
     scene = LAYOUT.scene()
+    SHELL._wasInMatch = LAYOUT.inMatch()
     if NET.subscribe then pcall(NET.subscribe, "tape", {kind = "quote", secs = tapeList(), tape = true, visible = false}) end
   end
 end

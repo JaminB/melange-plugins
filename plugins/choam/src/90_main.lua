@@ -43,6 +43,12 @@ do
   -- characters as if typed into the active line: the harness's documented fallback where key injection cannot reach
   -- a mod) and CHOAM.key(name[, {ctrl, shift}]) (one key press, e.g. "RETURN", "ESCAPE", "F8").
   function CHOAM.state() return SHELL.state() end
+  -- "x0,y0,x1,y1" of a control's region as last drawn (read-only; the harness clicks controls by id).
+  function CHOAM.rect(id)
+    local x0, y0, x1, y1 = W.rectOf(id)
+    if not x0 then return nil end
+    return string.format("%.0f,%.0f,%.0f,%.0f", x0, y0, x1, y1)
+  end
 
   local function debugOn()
     if CFG.get("debug") then return true end
@@ -68,6 +74,15 @@ do
     local ok, why = debugOn()
     if not ok then return nil, why end
     return SHELL.close()
+  end
+
+  -- Stores a window rect for the current scene, as the end of a drag does (the harness cannot hold a mouse button
+  -- while it moves the mouse).
+  function CHOAM.place(x0, y0, x1, y1)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    local a, b, c, d = LAYOUT.setWindowRect(SHELL.scene(), x0, y0, x1, y1)
+    return string.format("%.0f,%.0f,%.0f,%.0f", a, b, c, d)
   end
 
   function CHOAM.split(n)

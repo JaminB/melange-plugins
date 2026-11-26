@@ -334,6 +334,53 @@ do
   check(not texts(mock):find("NVDA", 1, true), "tape off: no tape")
 end
 
+---------------------------------------------------------------- the attract demo behind an open terminal; stale keys
+do
+  local wum, mock, ns = boot()
+  local SHELL = ns.SHELL
+  mock.hotkey(HOTKEY)
+  mock.frame()
+  typeLine(mock, "nv")
+  mock.frame(1)
+  -- the idle menu starts the CPU demo: the terminal stays open, takes the pointer, and drops the demo's own keys,
+  -- even those that came a frame before the match showed
+  mock.type("adwsqe")
+  mock.frame()
+  check(SHELL.panel().line.text == "nvadwsqe", "the demo's keys first land in the line")
+  mock.setUI({attract = true})
+  mock.setScene("match")
+  mock.frame()
+  check(SHELL.view() == "open" and SHELL.state().scene == "menu", "the attract demo keeps the terminal open (menu place)")
+  mock.type("zx")
+  mock.frame()
+  check(SHELL.panel().line.text == "nv", "keys right after the demo starts are dropped (" .. SHELL.panel().line.text .. ")")
+  mock.frame(0.9)
+  mock.frame()
+  check(mock.pointerActive(), "the demo has no frontend cursor: pointer mode")
+  typeLine(mock, "da")
+  check(SHELL.panel().line.text == "nvda", "typing works again after the mute")
+  -- leaving the demo
+  mock.setUI({attract = false})
+  mock.setScene("menu")
+  mock.frame(0.6)
+  mock.frame()
+  check(SHELL.view() == "open" and mock.focused(), "back in the menu, still open")
+  mock.frame(0.9)
+  -- keys that arrive while closed are never replayed on the next open
+  mock.key("ESCAPE")
+  mock.frame()
+  mock.key("ESCAPE")
+  mock.frame()
+  check(SHELL.view() == "closed", "closed")
+  wum.input.focus(true)          -- another path gave focus (or a late event): nothing may queue while closed
+  mock.type("junk")
+  wum.input.focus(false)
+  mock.hotkey(HOTKEY)
+  mock.frame()
+  mock.frame()
+  check(SHELL.panel().line.text == "", "no stale keys after reopening (" .. SHELL.panel().line.text .. ")")
+end
+
 ---------------------------------------------------------------- my turn at the moment of opening
 do
   local wum, mock, ns = boot()

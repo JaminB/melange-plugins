@@ -37,13 +37,25 @@ do
 
   ---------------------------------------------------------------- scene
 
-  -- "match" (a match runs, the attract demo included), "lobby" (an online session outside the match) or "menu" (the
-  -- frontend: the main menu and the local game screens). The placement is remembered per scene key.
-  function LAYOUT.scene()
+  -- A match runs (the attract demo included): no frontend cursor, so the window needs pointer mode to be clicked.
+  function LAYOUT.inMatch()
     local okM, inMatch = pcall(wum.game.inMatch)
-    if okM and inMatch then return "match" end
+    if okM and inMatch then return true end
     local okS, sc = pcall(wum.game.scene)
-    if okS and sc == "match" then return "match" end
+    return okS and sc == "match"
+  end
+
+  -- The attract demo the idle main menu starts by itself.
+  function LAYOUT.attract()
+    local ok, u = pcall(wum.game.ui)
+    return ok and type(u) == "table" and u.attract == true
+  end
+
+  -- "match" (a real match), "lobby" (an online session outside the match) or "menu" (the frontend: the main menu and
+  -- the local game screens, and the attract demo the idle menu starts behind an open terminal). The placement is
+  -- remembered per scene key.
+  function LAYOUT.scene()
+    if LAYOUT.inMatch() then return LAYOUT.attract() and "menu" or "match" end
     local okO, online = pcall(wum.game.online)
     if okO and online then return "lobby" end
     return "menu"
