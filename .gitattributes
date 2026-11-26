@@ -33,3 +33,14 @@ plugins/foldspace/mod/spice.json text eol=lf
 plugins/foldspace/tools/*.json text eol=lf
 plugins/foldspace/tools/*.py text eol=lf
 plugins/foldspace/tools/tests/*.py text eol=lf
+
+# CHOAM's generated client script and data fragment are compared byte for byte with a fresh build
+# (plugins/choam/tools/build_lua.py --check, tools/gen_data.py --check); everything in it is LF text for the same reason.
+plugins/choam/mod/client/init.lua text eol=lf
+plugins/choam/mod/spice.json text eol=lf
+plugins/choam/src/*.lua text eol=lf
+plugins/choam/tools/*.py text eol=lf
+plugins/choam/tools/data/*.json text eol=lf
+plugins/choam/tools/tests/*.lua text eol=lf
+plugins/choam/tools/tests/*.py text eol=lf
+plugins/choam/tools/tests/fixtures/net/*.json text eol=lf
