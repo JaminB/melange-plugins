@@ -1202,8 +1202,9 @@ do
       y = y + 18 * s
     end
     if #pts < 3 then
-      FN.message(x0, y, x1, y1, st.peerDone and "Not enough peers with SEC data for a scatter" or "loading peer filings from the SEC",
-        st.peerDone and C.off or C.off, "Needs at least 3 companies with a P/S and a revenue growth.")
+      local msg = st.peerDone and "Not enough peers with SEC data for a scatter"
+        or st.peerErr and "No scatter until the SEC answers" or "loading peer filings from the SEC"
+      FN.message(x0, y, x1, y1, msg, C.off, "Needs at least 3 companies with a P/S and a revenue growth.")
       FN.footer(x0, y1, x1)
       return
     end
@@ -1303,6 +1304,16 @@ do
         end
       end
       return n
+    end
+
+    -- CHOAM.debugLink(accession, linkId): files a link id under a filing's accession, as the EDGAR feed would, so the
+    -- click-to-browser path can be checked in game while the SEC sources need a contact. Core opens only ids it minted
+    -- this session (any decoded feed item), so a made-up id answers "unknown".
+    function CHOAM.debugLink(acc, id)
+      if not CFG.get("debug") then return nil, "turn on the Debug hooks setting first" end
+      if type(acc) ~= "string" or type(id) ~= "number" then return nil, "accession and link id" end
+      LINKS[acc] = {linkId = math.floor(id), url = "debug"}
+      return true
     end
 
     function CHOAM.debugFund(i)

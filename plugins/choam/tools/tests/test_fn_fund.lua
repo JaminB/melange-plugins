@@ -494,6 +494,10 @@ do
   ns.SHELL.exec("NVDA US Equity PEER", 1)
   settle(mock, 6)
   check(has(mock, "needs your contact"), "PEER explains the missing contact")
+  ns.SHELL.exec("NVDA US Equity RV", 1)
+  settle(mock, 6)
+  check(has(mock, "No scatter until the SEC answers") and not has(mock, "loading peer filings"),
+    "RV says why there is no scatter, not that it is loading")
   ns.SHELL.exec("AAPL US Equity PEER", 1)
   settle(mock, 4)
   check(has(mock, "No peer set bundled"), "no peer set for AAPL")
