@@ -150,6 +150,17 @@ do
     if ok and type(w) == "number" then return w, h or size end
     return #s * size * 0.6, size
   end
+  -- For the other chart kinds (66_chart_more.lua): the same text path, and a share of the per-frame build allowance
+  -- (weight 1 = one big chart; a cheap object passes a fraction). False when this frame's allowance is spent.
+  CHART.text, CHART.measure = text, measure
+  function CHART.takeBuild(weight)
+    if buildsLeft <= 0 then
+      stats.deferred = stats.deferred + 1
+      return false
+    end
+    buildsLeft = buildsLeft - (weight or 1)
+    return true
+  end
 
   ---------------------------------------------------------------- scales
   -- The smallest 1, 2 or 5 times a power of ten that is >= raw.
