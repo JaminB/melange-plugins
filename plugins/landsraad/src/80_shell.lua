@@ -88,11 +88,38 @@ do
     return out
   end
 
+  -- A tooltip drawn last, above everything: text near x, y (a tab uses it for a cell's help).
+  function SHELL.setTip(text, x, y)
+    if type(text) == "string" and text ~= "" then tip = {text = text, x = x, y = y} end
+  end
+
+  -- Offers a key to the current tab (def.key(name, event) -> true when it used it). The panel calls it for every key
+  -- press while no modal is open.
+  function SHELL.tabKey(key, e)
+    local t = tabs[SHELL.tab]
+    if not (open and t and t.key) or modal then return false end
+    return t.key(key, e) == true
+  end
+
   function SHELL.selectTab(id)
     if tabs[id] then
       SHELL.tab = id
       U.emit("shell.tab", id)
     end
+  end
+
+  -- The next (dir 1) or previous (dir -1) shown tab, wrapping: Ctrl+Tab and Ctrl+Shift+Tab reach every tab without
+  -- the mouse.
+  function SHELL.cycleTab(dir)
+    local list = SHELL.tabList()
+    if #list == 0 then return nil end
+    local at = 1
+    for i, t in ipairs(list) do
+      if t.id == SHELL.tab then at = i end
+    end
+    local t = list[(at - 1 + (dir < 0 and -1 or 1)) % #list + 1]
+    SHELL.selectTab(t.id)
+    return t.id
   end
 
   function SHELL.query()
@@ -626,7 +653,7 @@ do
     end)
     for i = 1, math.min(8, #delayed) do
       local wr = ST.weapon(delayed[i][1])
-      lines[#lines + 1] = (wr and wr.name or delayed[i][1]) .. ": Turn " .. delayed[i][2]
+      lines[#lines + 1] = (wr and wr.name or delayed[i][1]) .. ": " .. ST.delayText(delayed[i][2])
     end
     if #delayed > 8 then lines[#lines + 1] = "+" .. (#delayed - 8) .. " more delayed" end
     if off > 0 then lines[#lines + 1] = off .. " weapon" .. (off == 1 and "" or "s") .. " off" end

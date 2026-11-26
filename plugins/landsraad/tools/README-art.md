@@ -10,6 +10,7 @@ plugin folder (they need numpy and Pillow; `make_font.py` also downloads the fon
 | `python tools/make_panels.py [--check] [--emit-lua]` | `mod/textures/ui/panels.png` |
 | `python tools/make_icons.py [--check] [--emit-lua]` | `mod/textures/ui/icons.png`, `cursor.png` |
 | `python tools/make_font.py [--check] [--emit-lua]` | `mod/fonts/{display,display_s,body,body_s}.png/.json`, `OFL.txt` |
+| `python tools/make_infinity.py [--check]` | `mod/textures/ui/infinity.png` (Landsraad only: the Ammo stepper's infinity sign) |
 | `python tools/make_preview.py [--bg SCREENSHOT] [--out PNG]` | a mock layout (not shipped, `tools/preview/` is ignored) |
 | `python tools/tests/test_art.py` | limits, metrics sanity, determinism |
 

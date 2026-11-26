@@ -23,7 +23,7 @@ OUT = PLUGIN / "mod" / "client" / "init.lua"
 FRAGMENT_RE = re.compile(r"^\d\d_[a-z0-9_]+\.lua$")
 MAX_TOP_LOCALS = 190
 # These must all exist (a stub is fine): the fragment list of the design.
-REQUIRED = ["00_header", "10_util", "20_config", "30_state", "55_atlas", "60_skin", "70_widgets", "80_shell", "88_lobby", "90_main"]
+REQUIRED = ["00_header", "10_util", "20_config", "30_state", "55_atlas", "60_skin", "70_widgets", "80_shell", "82_weapons", "88_lobby", "90_main"]
 
 
 def find_lua() -> Path | None:

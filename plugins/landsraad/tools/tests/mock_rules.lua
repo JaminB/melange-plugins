@@ -62,6 +62,32 @@ local FIELD_ORDER = {"AssistedShotLevel", "Wins", "WormHealth", "RoundTime", "Tu
 local BASE = {Objects = 3, MineFactoryOn = false, AssistedShotLevel = "AssistedShot.Intermediate", HealthInCrates = 25,
   RandomCrateChancePerTurn = 30, MineFuse = 3, Special = 0, LandTime = 3000, RopeTime = 5000, HotSeat = 5000}
 
+M.WEAPONS = {
+  {key = "Bazooka", id = 1, kind = "weapon", cell = 0, name = "Ripper", vanillaName = "Bazooka", tags = {"explosive", "ballistic"},
+    help = "Fires a rocket.", base = {ammo = 5, crate = 8, delay = 0},
+    clones = {{name = "kWeaponAcidSpitter", title = "Acid Spitter", cell = 4}}},
+  {key = "Grenade", id = 2, kind = "weapon", cell = 1, name = "Grenade", vanillaName = "Grenade", tags = {"explosive", "thrown"},
+    help = "Throw it.", base = {ammo = -1, crate = 8, delay = 0}},
+  {key = "HolyHandGrenade", id = 3, kind = "weapon", cell = 2, name = "Holy Hand Grenade", vanillaName = "Holy Hand Grenade",
+    tags = {"explosive", "thrown"}, help = "Hallelujah.", base = {ammo = 1, crate = 2, delay = 1}},
+  {key = "Sheep", id = 4, kind = "weapon", cell = 3, name = "Sheep", vanillaName = "Sheep", tags = {"explosive", "animal"},
+    help = "A sheep.", base = {ammo = 1, crate = 3, delay = 0}},
+  {key = "Airstrike", id = 5, kind = "weapon", cell = 6, name = "Air Strike", vanillaName = "Air Strike", tags = {"airstrike", "explosive"},
+    help = "Call in bombers.", base = {ammo = 1, crate = 5, delay = 2}},
+  {key = "BaseballBat", id = 6, kind = "weapon", cell = 7, name = "Baseball Bat", vanillaName = "Baseball Bat", tags = {"melee"},
+    help = "Home run.", base = {ammo = -1, crate = 6, delay = 0}},
+  {key = "Girder", id = 7, kind = "utility", cell = 12, name = "Girder", vanillaName = "Girder", tags = {"utility"},
+    help = "Build a bridge.", base = {ammo = 3, crate = 4, delay = 0}},
+  {key = "Teleport", id = 8, kind = "utility", cell = 41, name = "Teleport", vanillaName = "Teleport", tags = {"utility", "movement"},
+    help = "Go.", base = {ammo = 1, crate = 4, delay = 0}, takenBy = "Grave Spade"},
+  {key = "DoubleDamage", id = 9, kind = "utility", name = "Double Damage", vanillaName = "Double Damage", tags = {"utility"},
+    help = "Crate only.", base = {ammo = 0, crate = 5, delay = 0}},
+  {key = "HealthMystery", id = 10, kind = "mystery", name = "Health", vanillaName = "Health", tags = {"utility"},
+    help = "A health crate.", base = {ammo = 0, crate = 40, delay = 0}},
+  {key = "WeaponMystery", id = 11, kind = "mystery", name = "Weapon", vanillaName = "Weapon", tags = {"utility"},
+    help = "A weapon crate.", base = {ammo = 0, crate = 30, delay = 0}},
+}
+
 function M.dump(v)
   if type(v) ~= "table" then return tostring(v) end
   local keys = {}
@@ -178,6 +204,16 @@ function M.install(mock, wum)
         problems[#problems + 1] = {path = "scheme." .. k, code = "range", message = "out of range"}
       end
     end
+    local LIM = {ammo = {-1, 99}, delay = {0, 20}, crate = {0, 100}}
+    for k, t in pairs(doc.weapons or {}) do
+      for f, v in pairs(t) do
+        local l = LIM[f]
+        if not l then problems[#problems + 1] = {path = "weapons." .. k .. "." .. f, code = "unknown_field", message = "unknown"}
+        elseif type(v) ~= "number" or v < l[1] or v > l[2] then
+          problems[#problems + 1] = {path = "weapons." .. k .. "." .. f, code = "range", message = "out of range"}
+        end
+      end
+    end
     for mod, t in pairs(doc.mods or {}) do
       if mod ~= "sandtide" and mod ~= "kanly" then
         for k in pairs(t) do
@@ -226,7 +262,23 @@ function M.install(mock, wum)
     if not r.matchDoc then return nil end
     return copy(r.matchDoc), "0123456789abcdef", "draft"
   end
-  function api.weapons() return {} end
+  -- A small panel: Bazooka at cell 0, a clone-only cell, the HHG, Sheep, a renamed weapon, utilities, crate-only items
+  -- and mysteries. mock.rules.weaponRows replaces it; weapons(modeId) answers with the mode's base values.
+  local function baseFor(modeId, row)
+    local b = copy(row.base)
+    if modeId == "kanly/kanly" and row.key == "Sheep" then b.ammo = 0 end
+    return b
+  end
+  function api.weapons(modeId)
+    if modeId ~= nil and not DEFAULTS[modeId] and not modeOf(modeId) then error("unknown mode") end
+    local out = {}
+    for _, r in ipairs(r.weaponRows or M.WEAPONS) do
+      local w = copy(r)
+      w.base = baseFor(modeId, r)
+      out[#out + 1] = w
+    end
+    return out
+  end
   -- a texture id for a mode with a card (what the core hands the calling mod); nil, reason otherwise
   r.cardTextures = {}
   function api.cardTexture(id)
