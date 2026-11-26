@@ -528,5 +528,417 @@ class ImporterRecipe(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+# --------------------------------------------------------------------------
+# Melange 0.18 manifest keys: network, modes / matchSettings, mcp, permissions.rules / modSettings
+
+
+def png_bytes(width: int, height: int) -> bytes:
+    """A minimal PNG (valid signature and IHDR; the Store only reads the header)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x00" * width for _ in range(height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+class Manifest018(unittest.TestCase):
+    PLUGIN = "sample-plugin"
+
+    def errors_for(self, mutate, files=None, mutate_policy=None) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_repo(Path(tmp), self.PLUGIN)
+            plugin_dir = root / "plugins" / self.PLUGIN
+            spice_path = plugin_dir / "mod" / "spice.json"
+            spice = json.loads(spice_path.read_text(encoding="utf-8"))
+            spice["melange"]["range"] = ">=0.18.0"
+            mutate(spice)
+            spice_path.write_text(json.dumps(spice), encoding="utf-8")
+            for rel, data in (files or {}).items():
+                target = plugin_dir / "mod" / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+            if mutate_policy:
+                pp = root / "policy" / "network-sources.json"
+                pol = json.loads(pp.read_text(encoding="utf-8"))
+                mutate_policy(pol)
+                pp.write_text(json.dumps(pol), encoding="utf-8")
+            return store.Validator(root).validate_plugin(self.PLUGIN)
+
+    def assertFails(self, errors, want):
+        self.assertTrue(any(want in e for e in errors), (want, errors))
+
+    # ---- policy file
+
+    def test_policy_file_is_well_formed_and_has_no_internal_sources(self):
+        policy = store.spice018.load_network_policy(REPO_ROOT)
+        self.assertEqual(store.spice018.check_network_policy(policy), [])
+        self.assertIn("treasury-rates", policy)
+        for internal in ("radio-browser", "archive-search", "jamendo-api"):
+            self.assertNotIn(internal, policy)
+        self.assertNotIn("rss-googlenews", policy)
+        for entry in policy.values():
+            self.assertEqual(entry["approved"], "")
+
+    def test_policy_mirrors_core_registry_when_available(self):
+        core = REPO_ROOT.parent / "melange-wt-018-netfeeds" / "src" / "netfeed" / "sources.json"
+        if not core.exists():
+            self.skipTest("core registry not checked out next to this repo")
+        reg = json.loads(core.read_text(encoding="utf-8"))["sources"]
+        want = {s["id"] for s in reg if not s.get("internal")}
+        policy = store.spice018.load_network_policy(REPO_ROOT)
+        self.assertEqual(set(policy), want)
+        for s in reg:
+            if not s.get("internal"):
+                for k in ("host", "since", "risk", "tos"):
+                    self.assertEqual(policy[s["id"]][k], s[k], (s["id"], k))
+
+    def test_bad_policy_entry_is_reported(self):
+        errs = store.spice018.check_network_policy({"x-y": {"host": "a.b", "since": "0.18.0", "risk": "extreme",
+                                                           "tos": "https://a.b", "approved": "", "note": ""}})
+        self.assertTrue(any("risk" in e for e in errs), errs)
+
+    # ---- network
+
+    def test_network_accepted(self):
+        def m(s):
+            s["network"] = {"sources": ["treasury-rates", "frankfurter", "rss-fed"]}
+        self.assertEqual(self.errors_for(m), [])
+
+    def test_network_unknown_id(self):
+        errs = self.errors_for(lambda s: s.__setitem__("network", {"sources": ["no-such-source"]}))
+        self.assertFails(errs, "'no-such-source' is not in policy/network-sources.json")
+
+    def test_network_internal_id(self):
+        for sid in ("radio-browser", "archive-search", "jamendo-api"):
+            errs = self.errors_for(lambda s, sid=sid: s.__setitem__("network", {"sources": [sid]}))
+            self.assertFails(errs, f"{sid!r} is not in policy")
+
+    def test_network_content_kind(self):
+        def m(s):
+            s["kind"] = "content"
+            s["network"] = {"sources": ["frankfurter"]}
+        self.assertFails(self.errors_for(m), "needs kind 'client-only'")
+
+    def test_network_range_below_since(self):
+        def m(s):
+            s["melange"]["range"] = ">=0.17.0"
+            s["network"] = {"sources": ["frankfurter"]}
+        self.assertFails(self.errors_for(m), "melange.range must be at least '>=0.18.0'")
+
+    def test_network_range_uses_the_newest_since(self):
+        def m(s):
+            s["melange"]["range"] = ">=0.18.0"
+            s["network"] = {"sources": ["frankfurter", "bls"]}
+
+        def pol(p):
+            p["sources"]["bls"]["since"] = "0.19.0"
+        self.assertFails(self.errors_for(m, mutate_policy=pol), "'>=0.19.0'")
+
+    def test_network_permission_true(self):
+        def m(s):
+            s["network"] = {"sources": ["frankfurter"]}
+            s["permissions"]["network"] = True
+        self.assertFails(self.errors_for(m), "permissions.network must be absent or false")
+
+    def test_network_permission_false_is_fine(self):
+        def m(s):
+            s["network"] = {"sources": ["frankfurter"]}
+            s["permissions"]["network"] = False
+        self.assertEqual(self.errors_for(m), [])
+
+    def test_network_shape_rules(self):
+        cases = [
+            ({"sources": []}, "1-32"),
+            ({"sources": ["frankfurter", "frankfurter"]}, "twice"),
+            ({"sources": ["frankfurter"], "extra": 1}, "exactly one key 'sources'"),
+            ({"sources": "frankfurter"}, "1-32"),
+            ({"sources": ["Bad_Id"]}, "is not a source id"),
+            ({"sources": [f"src-{i:02d}" for i in range(33)]}, "1-32"),
+        ]
+        for net, want in cases:
+            self.assertFails(self.errors_for(lambda s, net=net: s.__setitem__("network", net)), want)
+
+    def test_unknown_id_is_an_error_even_with_known_ones(self):
+        errs = self.errors_for(lambda s: s.__setitem__("network", {"sources": ["frankfurter", "future-source"]}))
+        self.assertFails(errs, "'future-source'")
+
+    def test_pack_writes_network_into_facts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            root = make_repo(tmp, self.PLUGIN)
+            spice_path = root / "plugins" / self.PLUGIN / "mod" / "spice.json"
+            spice = json.loads(spice_path.read_text(encoding="utf-8"))
+            spice["network"] = {"sources": ["frankfurter", "rss-fed"]}
+            spice_path.write_text(json.dumps(spice), encoding="utf-8")
+            facts = store.pack_plugin(root, self.PLUGIN, tmp / "out")
+            self.assertEqual(facts["network"], ["frankfurter", "rss-fed"])
+
+    def test_pack_without_network_has_no_network_fact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            root = make_repo(tmp, self.PLUGIN)
+            facts = store.pack_plugin(root, self.PLUGIN, tmp / "out")
+            self.assertNotIn("network", facts)
+
+    def _released_root(self, tmp: Path, network):
+        root = make_repo(tmp, self.PLUGIN)
+        sp = root / "plugins" / self.PLUGIN / "store.json"
+        st = json.loads(sp.read_text(encoding="utf-8"))
+        entry = {
+            "version": "1.0.0", "released": "2026-10-20", "melange": ">=0.18.0", "kind": "client-only",
+            "permissions": {"unsafe": False, "filesystem": "none"}, "dependencies": [], "conflicts": [],
+            "url": "https://github.com/JaminB/melange-plugins/releases/download/sample-plugin-v1.0.0/sample-plugin-1.0.0.zip",
+            "sha256": "a" * 64, "size": 100, "unpackedSize": 200, "files": 2, "changelog": "First release.",
+        }
+        if network is not None:
+            entry["network"] = network
+        st["versions"] = [entry]
+        sp.write_text(json.dumps(st), encoding="utf-8")
+        return root
+
+    def test_index_copies_versions_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._released_root(Path(tmp), ["frankfurter", "rss-fed"])
+            index = store.build_index(root)
+            self.assertEqual(index["plugins"][0]["versions"][0]["network"], ["frankfurter", "rss-fed"])
+            self.assertEqual(store.Validator(root).validate_plugin(self.PLUGIN), [])
+
+    def test_index_without_network_has_no_network_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._released_root(Path(tmp), None)
+            self.assertNotIn("network", store.build_index(root)["plugins"][0]["versions"][0])
+
+    def test_versions_network_must_be_known_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._released_root(Path(tmp), ["frankfurter", "radio-browser"])
+            errs = store.Validator(root).validate_plugin(self.PLUGIN)
+            self.assertFails(errs, "network source 'radio-browser'")
+
+    def test_store_schema_accepts_versions_network(self):
+        schema = json.loads((REPO_ROOT / "schema" / "store-1.schema.json").read_text(encoding="utf-8"))
+        props = schema["properties"]["versions"]["items"]["properties"]
+        self.assertEqual(props["network"]["type"], "array")
+        self.assertFalse(schema["properties"]["versions"]["items"]["additionalProperties"])
+
+    # ---- modes and matchSettings
+
+    GOOD_SETTING = {"key": "teamClockMs", "type": "int", "default": 180000, "min": 30000, "max": 600000,
+                    "step": 15000, "unit": "ms", "label": "Sand clock per team", "group": "Sand"}
+
+    def good_modes(self):
+        return [{
+            "id": "sandworms", "title": "Sandworms", "scheme": "FETXT.Scheme.Sandworms",
+            "blurb": "Each team has 3:00 of sand.", "card": "landsraad/sandworms-card.png",
+            "featured": [{"field": "RoundTime", "label": "Water rises at"}, {"field": "TurnTime"}],
+            "lock": {"SuddenDeath": 1}, "requires": [],
+            "settings": [dict(self.GOOD_SETTING),
+                         {"key": "technique", "type": "enum", "options": ["player", "random", "rend"],
+                          "default": "player", "label": "Technique", "when": {"hungry": True}}],
+            "presets": [{"id": "quick", "label": "Quick sands", "values": {"teamClockMs": 90000}}],
+        }]
+
+    def apply_modes(self, spice, modes=None, match=None):
+        spice["modes"] = modes if modes is not None else self.good_modes()
+        spice["matchSettings"] = match if match is not None else [
+            {"key": "hungry", "type": "bool", "default": True, "label": "Hungry sands"},
+            {"key": "slowWalk", "type": "int", "default": 350, "min": 100, "max": 1000, "unit": "permille",
+             "label": "Slow walk"},
+        ]
+
+    def test_good_modes_block_passes(self):
+        errs = self.errors_for(self.apply_modes, files={"landsraad/sandworms-card.png": png_bytes(256, 128)})
+        self.assertEqual(errs, [])
+
+    def test_card_at_the_size_limit_passes(self):
+        errs = self.errors_for(self.apply_modes, files={"landsraad/sandworms-card.png": png_bytes(512, 256)})
+        self.assertEqual(errs, [])
+
+    def test_card_too_big_fails(self):
+        errs = self.errors_for(self.apply_modes, files={"landsraad/sandworms-card.png": png_bytes(513, 256)})
+        self.assertFails(errs, "at most 512x256")
+
+    def test_card_missing_fails(self):
+        self.assertFails(self.errors_for(self.apply_modes), "does not exist")
+
+    def test_card_not_a_png_fails(self):
+        errs = self.errors_for(self.apply_modes, files={"landsraad/sandworms-card.png": b"not a png at all, really"})
+        self.assertFails(errs, "is not a PNG file")
+
+    def test_card_path_rules(self):
+        for bad in ("../x.png", "a\\b.png", "/abs.png", "card.jpg", "C:/x.png"):
+            def m(s, bad=bad):
+                modes = self.good_modes()
+                modes[0]["card"] = bad
+                self.apply_modes(s, modes)
+            self.assertFails(self.errors_for(m), "relative path to a .png")
+
+    def _bad_mode_cases(self):
+        def setting(**kw):
+            d = dict(self.GOOD_SETTING)
+            d.update(kw)
+            return d
+        return [
+            (lambda m: m[0]["settings"].__setitem__(0, setting(type="float")), "must be int, bool or enum"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(default=2 ** 24 + 1, max=2 ** 24 + 5)), "within +-2^24"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(max=2 ** 24 + 1)), "within +-2^24"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(default=31000)), "on a step from min"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(min=700000)), "must not be above max"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(unit="seconds")), "ms, permille or count"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(key="1bad")), "must be 1-48 letters"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(label="")), "label"),
+            (lambda m: m[0]["settings"].__setitem__(0, setting(extra=1)), "unknown key"),
+            (lambda m: m[0]["settings"].append(dict(self.GOOD_SETTING)), "duplicate key 'teamClockMs'"),
+            (lambda m: m[0]["settings"][1].__setitem__("default", "nope"), "must be one of the options"),
+            (lambda m: m[0]["settings"][1].__setitem__("options", ["only"]), "2-32 strings"),
+            (lambda m: m[0]["settings"][1].__setitem__("options", ["a", "a"]), "listed twice"),
+            (lambda m: m[0]["settings"][1].__setitem__("labels", ["A"]), "as long as options"),
+            (lambda m: m[0]["settings"][1].__setitem__("when", {"nokey": True}), "not a match setting of this mod"),
+            (lambda m: m[0]["settings"][1].__setitem__("when", {"hungry": 3}), "must be true or false"),
+            (lambda m: m[0].__setitem__("id", "Bad Id"), "modes[0].id"),
+            (lambda m: m.append(dict(m[0])), "duplicate mode id"),
+            (lambda m: m[0].__setitem__("title", ""), "title"),
+            (lambda m: m[0].__setitem__("extra", 1), "unknown key"),
+            (lambda m: m[0].__setitem__("lock", {"SuddenDeath": 1.5}), "lock.SuddenDeath"),
+            (lambda m: m[0].__setitem__("featured", [{"field": "A", "other": 1}]), "featured"),
+            (lambda m: m[0].__setitem__("presets", [{"id": "x", "label": "X"}]), "presets[0]"),
+            (lambda m: m[0].__setitem__("requires", ["Bad Id"]), "requires"),
+            (lambda m: m.__setitem__(slice(None), []), "1-8 modes"),
+        ]
+
+    def test_bad_modes_blocks_fail(self):
+        for mutate, want in self._bad_mode_cases():
+            def m(s, mutate=mutate):
+                modes = self.good_modes()
+                mutate(modes)
+                self.apply_modes(s, modes)
+            self.assertFails(self.errors_for(m, files={"landsraad/sandworms-card.png": png_bytes(8, 8)}), want)
+
+    def test_match_setting_key_clash_between_modes_and_match_settings_fails(self):
+        def m(s):
+            self.apply_modes(s, match=[{"key": "teamClockMs", "type": "bool", "default": True, "label": "Dup"},
+                                       {"key": "hungry", "type": "bool", "default": True, "label": "H"}])
+        errs = self.errors_for(m, files={"landsraad/sandworms-card.png": png_bytes(8, 8)})
+        self.assertFails(errs, "duplicate key 'teamClockMs'")
+
+    def test_match_settings_alone_pass(self):
+        def m(s):
+            s["matchSettings"] = [{"key": "executions", "type": "enum", "options": ["perTeam", "perMatch", "off"],
+                                   "default": "perMatch", "label": "Executions"}]
+        self.assertEqual(self.errors_for(m), [])
+
+    def test_too_many_settings_fail(self):
+        def m(s):
+            s["matchSettings"] = [{"key": f"k{i}", "type": "bool", "default": False, "label": "L"} for i in range(33)]
+        self.assertFails(self.errors_for(m), "at most 32 settings")
+
+    # ---- rules permissions
+
+    def test_rules_permissions_accepted(self):
+        def m(s):
+            s["permissions"]["rules"] = "edit"
+            s["permissions"]["modSettings"] = True
+        self.assertEqual(self.errors_for(m), [])
+
+    def test_rules_permissions_bad_values_fail(self):
+        def m1(s):
+            s["permissions"]["rules"] = "write"
+
+        def m2(s):
+            s["permissions"]["modSettings"] = "yes"
+        self.assertFails(self.errors_for(m1), "permissions.rules")
+        self.assertFails(self.errors_for(m2), "permissions.modSettings")
+
+    # ---- mcp
+
+    GOOD_TOOLS = {
+        "format": "melange-mcp-tools-1",
+        "tools": [{
+            "name": "get_config", "title": "Read the lobby rules",
+            "description": "Returns the rules the lobby is using, or the host's draft.",
+            "inputSchema": {"type": "object", "additionalProperties": False,
+                            "properties": {"which": {"enum": ["applied", "draft"]},
+                                           "n": {"type": "integer", "minimum": 0, "maximum": 9}}},
+            "mutating": False, "phases": ["menu", "lobby", "match"],
+        }],
+    }
+
+    def mcp_errors(self, instructions=None, mutate=None, raw=None):
+        doc = json.loads(json.dumps(self.GOOD_TOOLS))
+        if mutate:
+            mutate(doc)
+        files = {"mcp/tools.json": raw if raw is not None else json.dumps(doc)}
+        if instructions is not None:
+            files["mcp/instructions.md"] = instructions
+
+        def m(s):
+            s["mcp"] = {"tools": "mcp/tools.json"}
+            if instructions is not None:
+                s["mcp"]["instructions"] = "mcp/instructions.md"
+        return self.errors_for(m, files=files)
+
+    def test_good_mcp_manifest_passes(self):
+        self.assertEqual(self.mcp_errors(instructions="# Hello\nUse get_config first.\n"), [])
+
+    def test_bad_mcp_manifests_fail(self):
+        cases = [
+            (lambda d: d.__setitem__("format", "melange-mcp-tools-2"), "format must be"),
+            (lambda d: d["tools"][0].__setitem__("name", "Get-Config"), "name: must match"),
+            (lambda d: d["tools"][0].__setitem__("name", "a" * 42), "name: must match"),
+            (lambda d: d["tools"].append(dict(d["tools"][0])), "used twice"),
+            (lambda d: d["tools"][0].pop("description"), "description: required"),
+            (lambda d: d["tools"][0].__setitem__("description", "x" * 2049), "longer than 2048"),
+            (lambda d: d["tools"][0].pop("inputSchema"), "inputSchema: required"),
+            (lambda d: d["tools"][0]["inputSchema"]["properties"]["which"].__setitem__("pattern", "^a$"),
+             "keyword 'pattern' is not supported"),
+            (lambda d: d["tools"][0]["inputSchema"].__setitem__("anyOf", []), "keyword 'anyOf'"),
+            (lambda d: d["tools"][0].__setitem__("extra", 1), "unknown key 'extra'"),
+            (lambda d: d["tools"][0].__setitem__("phases", ["lobby", "sky"]), "phases"),
+            (lambda d: d["tools"][0].__setitem__("destructive", True), "needs mutating"),
+            (lambda d: d["tools"][0].__setitem__("title", "t" * 81), "title"),
+            (lambda d: d.__setitem__("tools", [dict(d["tools"][0], name=f"t{i}") for i in range(65)]), "at most 64"),
+            (lambda d: d.__setitem__("extra", 1), "unknown key 'extra'"),
+        ]
+        for mutate, want in cases:
+            self.assertFails(self.mcp_errors(mutate=mutate), want)
+
+    def test_mcp_invalid_json_fails(self):
+        self.assertFails(self.mcp_errors(raw="{ nope"), "invalid JSON")
+
+    def test_mcp_missing_tools_file_fails(self):
+        errs = self.errors_for(lambda s: s.__setitem__("mcp", {"tools": "mcp/tools.json"}))
+        self.assertFails(errs, "does not exist")
+
+    def test_mcp_instructions_missing_or_too_long_fails(self):
+        self.assertFails(self.errors_for(
+            lambda s: s.__setitem__("mcp", {"tools": "mcp/tools.json", "instructions": "mcp/i.md"}),
+            files={"mcp/tools.json": json.dumps(self.GOOD_TOOLS)}), "instructions")
+        self.assertFails(self.mcp_errors(instructions="x" * 4097), "longer than 4096")
+
+    def test_mcp_paths_stay_inside_the_mod(self):
+        self.assertFails(self.errors_for(lambda s: s.__setitem__("mcp", {"tools": "../tools.json"})),
+                         "mcp.tools must be a relative path")
+
+    def test_mcp_needs_client_only(self):
+        def m(s):
+            s["kind"] = "content"
+            s["mcp"] = {"tools": "mcp/tools.json"}
+        errs = self.errors_for(m, files={"mcp/tools.json": json.dumps(self.GOOD_TOOLS)})
+        self.assertFails(errs, "mcp needs kind 'client-only'")
+
+    def test_existing_plugins_are_untouched_by_the_new_checks(self):
+        """A plugin that declares no 0.18 key gets no new error from any of the new checks."""
+        v = store.Validator(REPO_ROOT)
+        for plugin_id in store.all_ids(REPO_ROOT):
+            spice = json.loads((REPO_ROOT / "plugins" / plugin_id / "mod" / "spice.json").read_text(encoding="utf-8"))
+            if not any(k in spice for k in ("network", "modes", "matchSettings", "mcp")):
+                self.assertEqual(store.spice018.check_network(spice, v.network_policy), [], plugin_id)
+                self.assertEqual(store.spice018.check_modes(spice, None), [], plugin_id)
+                self.assertEqual(store.spice018.check_mcp(spice, None, plugin_id), [], plugin_id)
+
+
 if __name__ == "__main__":
     unittest.main()
