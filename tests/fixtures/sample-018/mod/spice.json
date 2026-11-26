@@ -1,0 +1,42 @@
+{
+  "spiceVersion": 1,
+  "id": "sample-018",
+  "version": "1.0.0",
+  "name": "Sample 018",
+  "authors": ["Someone"],
+  "description": "A store test fixture that declares every Melange 0.18 manifest key.",
+  "website": "https://github.com/someone/sample-018",
+  "kind": "client-only",
+  "melange": { "range": ">=0.18.0" },
+  "permissions": { "unsafe": false, "filesystem": "none", "rules": "edit", "modSettings": true },
+  "dependencies": [],
+  "conflicts": [],
+  "entry": { "client": "client/init.lua" },
+  "settings": [],
+  "network": { "sources": ["treasury-rates", "frankfurter"] },
+  "mcp": { "tools": "mcp/tools.json", "instructions": "mcp/instructions.md" },
+  "modes": [
+    {
+      "id": "sample-mode",
+      "title": "Sample mode",
+      "scheme": "FETXT.Scheme.Sample",
+      "blurb": "A mode with every optional key.",
+      "card": "cards/sample-card.png",
+      "featured": [{ "field": "RoundTime", "label": "Round time" }, { "field": "TurnTime" }],
+      "lock": { "SuddenDeath": 1 },
+      "requires": [],
+      "settings": [
+        { "key": "clockMs", "type": "int", "default": 180000, "min": 30000, "max": 600000, "step": 15000, "unit": "ms",
+          "label": "Clock", "group": "Time" },
+        { "key": "style", "type": "enum", "default": "calm", "options": ["calm", "wild"], "labels": ["Calm", "Wild"],
+          "label": "Style", "when": { "enabled": true } }
+      ],
+      "presets": [{ "id": "quick", "label": "Quick", "values": { "clockMs": 90000, "TurnTime": 30 } }]
+    }
+  ],
+  "matchSettings": [
+    { "key": "enabled", "type": "bool", "default": true, "label": "Enabled" },
+    { "key": "share", "type": "int", "default": 250, "min": 0, "max": 1000, "step": 25, "unit": "permille", "label": "Share",
+      "when": { "enabled": true } }
+  ]
+}

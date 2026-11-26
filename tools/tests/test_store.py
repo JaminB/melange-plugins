@@ -798,6 +798,9 @@ class Manifest018(unittest.TestCase):
             (lambda m: m[0]["settings"][1].__setitem__("labels", ["A"]), "as long as options"),
             (lambda m: m[0]["settings"][1].__setitem__("when", {"nokey": True}), "not a match setting of this mod"),
             (lambda m: m[0]["settings"][1].__setitem__("when", {"hungry": 3}), "must be true or false"),
+            (lambda m: m[0]["settings"][1].__setitem__("when", {"teamClockMs": 31000}), "on a step"),
+            (lambda m: m[0]["presets"][0]["values"].__setitem__("teamClockMs", 1000), "not a value the setting takes"),
+            (lambda m: m[0]["presets"][0]["values"].__setitem__("technique", "nope"), "not a value the setting takes"),
             (lambda m: m[0].__setitem__("id", "Bad Id"), "modes[0].id"),
             (lambda m: m.append(dict(m[0])), "duplicate mode id"),
             (lambda m: m[0].__setitem__("title", ""), "title"),
@@ -922,12 +925,43 @@ class Manifest018(unittest.TestCase):
         self.assertFails(self.errors_for(lambda s: s.__setitem__("mcp", {"tools": "../tools.json"})),
                          "mcp.tools must be a relative path")
 
-    def test_mcp_needs_client_only(self):
-        def m(s):
-            s["kind"] = "content"
-            s["mcp"] = {"tools": "mcp/tools.json"}
-        errs = self.errors_for(m, files={"mcp/tools.json": json.dumps(self.GOOD_TOOLS)})
-        self.assertFails(errs, "mcp needs kind 'client-only'")
+    def test_mcp_instructions_must_be_markdown(self):
+        errs = self.errors_for(
+            lambda s: s.__setitem__("mcp", {"tools": "mcp/tools.json", "instructions": "mcp/instructions.txt"}),
+            files={"mcp/tools.json": json.dumps(self.GOOD_TOOLS), "mcp/instructions.txt": "hi"})
+        self.assertFails(errs, "to a .md file")
+
+    def test_mcp_path_longer_than_96_fails(self):
+        long_rel = "mcp/" + "t" * 88 + ".json"
+        errs = self.errors_for(lambda s: s.__setitem__("mcp", {"tools": long_rel}),
+                               files={long_rel: json.dumps(self.GOOD_TOOLS)})
+        self.assertFails(errs, "at most 96 characters")
+
+    def test_mcp_schema_bound_types(self):
+        def bad_min(d):
+            d["tools"][0]["inputSchema"]["properties"]["n"]["minimum"] = "0"
+
+        def bad_len(d):
+            d["tools"][0]["inputSchema"]["properties"]["which"]["maxLength"] = -1
+        self.assertFails(self.mcp_errors(mutate=bad_min), "minimum: must be a number")
+        self.assertFails(self.mcp_errors(mutate=bad_len), "maxLength: must be a whole number")
+
+    def test_sample_018_fixture_passes(self):
+        """tests/fixtures/sample-018 declares every 0.18 key (network, modes with a card, matchSettings, mcp,
+        permissions.rules and modSettings) and validates clean."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_repo(Path(tmp), "sample-018")
+            self.assertEqual(store.Validator(root).validate_plugin("sample-018"), [])
+            facts = store.pack_plugin(root, "sample-018", Path(tmp) / "out")
+            self.assertEqual(facts["network"], ["treasury-rates", "frankfurter"])
+
+    def test_core_sandtide_rules_fixture_passes_when_available(self):
+        """Melange's own modes fixture (rules worktree, ld-03) passes the Store's modes check, card aside."""
+        core = REPO_ROOT.parent / "melange-wt-018-rules" / "tests" / "fixtures" / "rules" / "mods" / "sandtide" / "spice.json"
+        if not core.exists():
+            self.skipTest("rules worktree not checked out next to this repo")
+        spice = json.loads(core.read_text(encoding="utf-8"))
+        self.assertEqual(store.spice018.check_modes(spice, None), [])
 
     def test_existing_plugins_are_untouched_by_the_new_checks(self):
         """A plugin that declares no 0.18 key gets no new error from any of the new checks."""

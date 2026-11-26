@@ -84,7 +84,7 @@ The store also checks these `spice.json` keys, with the same rules as Melange's 
   `min`, `max` and a default on a `step`), a setting key unique across the plugin's modes and `matchSettings`, presets,
   `lock` and `featured`. A mode `card` must be a PNG of at most 512x256 inside `mod/`.
 - `mcp`: `tools` (a `melange-mcp-tools-1` file: tool names `[a-z][a-z0-9_]{0,40}`, at most 64 tools, the supported
-  JSON Schema subset) and an optional `instructions` file of at most 4 KB. Client mods only.
+  JSON Schema subset) and an optional `instructions` Markdown file of at most 4 KB; both paths at most 96 characters.
 - `permissions.rules` (`none` or `edit`) and `permissions.modSettings` (boolean).
 
 ## 3. Validate locally

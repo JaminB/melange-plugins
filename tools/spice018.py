@@ -413,6 +413,19 @@ def check_modes(spice: dict, plugin_dir: Path | None) -> list[str]:
     if "matchSettings" in spice:
         errors += _check_setting_list(spice["matchSettings"], "matchSettings", MAX_MATCH_SETTINGS, keys, all_settings)
 
+    # A preset's value for one of its mode's own settings is one that setting takes (its other keys are scheme
+    # fields, which Melange checks against its field catalog).
+    for i, m in enumerate(modes if isinstance(modes, list) else []):
+        if not isinstance(m, dict) or not isinstance(m.get("presets"), list) or not isinstance(m.get("settings"), list):
+            continue
+        own = {s.get("key"): s for s in m["settings"] if isinstance(s, dict) and any(s is t for t in all_settings)}
+        for e in m["presets"]:
+            if not isinstance(e, dict) or not isinstance(e.get("values"), dict):
+                continue
+            for k, v in e["values"].items():
+                if k in own and not _fits(own[k], v):
+                    errors.append(f"mod/spice.json modes[{i}].presets.{e.get('id')}.values.{k}: not a value the setting takes")
+
     # A "when" names another match setting of this mod with a value that setting can take.
     by_key = {s["key"]: s for s in all_settings}
     for s in all_settings:
@@ -424,11 +437,20 @@ def check_modes(spice: dict, plugin_dir: Path | None) -> list[str]:
                 errors.append(f"mod/spice.json setting {s['key']!r}: when cannot name itself")
             elif tgt["type"] == "bool" and not isinstance(wv, bool):
                 errors.append(f"mod/spice.json setting {s['key']!r}: when.{wk} must be true or false")
-            elif tgt["type"] == "int" and (not _is_int(wv) or not tgt["min"] <= wv <= tgt["max"]):
-                errors.append(f"mod/spice.json setting {s['key']!r}: when.{wk} must be an integer within {wk}'s min..max")
+            elif tgt["type"] == "int" and not _fits(tgt, wv):
+                errors.append(f"mod/spice.json setting {s['key']!r}: when.{wk} must be an integer within {wk}'s min..max, on a step")
             elif tgt["type"] == "enum" and wv not in tgt["options"]:
                 errors.append(f"mod/spice.json setting {s['key']!r}: when.{wk} must be one of {wk}'s options")
     return errors
+
+
+def _fits(s: dict, v) -> bool:
+    """A value a checked setting takes (core CheckRulesRefs): on a step within min..max, a bool, or an option."""
+    if s["type"] == "int":
+        return _is_int(v) and s["min"] <= v <= s["max"] and (v - s["min"]) % s.get("step", 1) == 0
+    if s["type"] == "bool":
+        return isinstance(v, bool)
+    return isinstance(v, str) and v in s["options"]
 
 
 def _check_card(card, where: str, plugin_dir: Path | None) -> list[str]:
@@ -507,6 +529,16 @@ def _check_schema(schema, path: str, errors: list[str], depth: int = 0) -> None:
         elif k == "enum":
             if not isinstance(v, list) or not v:
                 errors.append(f"inputSchema{path}.enum: must be a non-empty array")
+        elif k in ("minimum", "maximum"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                errors.append(f"inputSchema{path}.{k}: must be a number")
+        elif k in ("minLength", "maxLength", "minItems", "maxItems"):
+            if not _is_int(v) or v < 0:
+                errors.append(f"inputSchema{path}.{k}: must be a whole number >= 0")
+
+
+def _mcp_path(p, ext: str) -> bool:
+    return safe_rel_path(p) and len(p) <= 96 and p.lower().endswith(ext)
 
 
 def check_mcp(spice: dict, plugin_dir: Path | None, plugin_id: str) -> list[str]:
@@ -516,16 +548,14 @@ def check_mcp(spice: dict, plugin_dir: Path | None, plugin_id: str) -> list[str]
     if not isinstance(mcp, dict) or not set(mcp) <= {"tools", "instructions"} or "tools" not in mcp:
         return ["mod/spice.json mcp must be an object {tools, instructions?}"]
     errors: list[str] = []
-    if spice.get("kind") != "client-only":
-        errors.append("mod/spice.json mcp needs kind 'client-only' (tools run in the client Lua sandbox)")
 
     tools_rel = mcp["tools"]
-    if not safe_rel_path(tools_rel) or not str(tools_rel).lower().endswith(".json"):
-        return errors + ["mod/spice.json mcp.tools must be a relative path to a .json file inside the mod folder"]
+    if not _mcp_path(tools_rel, ".json"):
+        return errors + ["mod/spice.json mcp.tools must be a relative path (at most 96 characters) to a .json file inside the mod folder"]
     instr = mcp.get("instructions")
     if "instructions" in mcp:
-        if not safe_rel_path(instr):
-            errors.append("mod/spice.json mcp.instructions must be a relative path inside the mod folder")
+        if not _mcp_path(instr, ".md"):
+            errors.append("mod/spice.json mcp.instructions must be a relative path (at most 96 characters) to a .md file inside the mod folder")
         elif plugin_dir is not None:
             ip = plugin_dir / "mod" / instr
             if not ip.is_file():
