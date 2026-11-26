@@ -19,6 +19,7 @@ PLUGIN = TESTS.parent.parent
 sys.path.insert(0, str(PLUGIN / "tools"))
 import build_lua  # noqa: E402
 import gen_data  # noqa: E402
+import gen_macro_data  # noqa: E402
 
 
 def main(argv) -> int:
@@ -28,6 +29,8 @@ def main(argv) -> int:
               "cmake --build --preset x86-release --target lua54_cli (in the core worktree)", file=sys.stderr)
         return 2
     if gen_data.main(["--check"]) != 0:
+        return 1
+    if gen_macro_data.main(["--check"]) != 0:
         return 1
     if build_lua.main(["--check"]) != 0:
         return 1

@@ -554,14 +554,20 @@ do
             o.prev, o.prevDate = obs[2].v, isoDate(obs[2].t)
             o.chg = o.value - o.prev
           end
-          -- the observation closest to a year earlier (within 45 days) for a year-on-year change
-          local want, best = obs[1].t - 365 * 86400, nil
-          for _, ob in ipairs(obs) do
-            if math.abs(ob.t - want) <= 45 * 86400 and (not best or math.abs(ob.t - want) < math.abs(best.t - want)) then
-              best = ob
+          -- the observation closest to a year earlier (within 45 days) for a year-on-year change; prevYoy is the same
+          -- for the observation before the latest one, prev2 the value two observations back (ECO's "previous")
+          local function yoyAt(i)
+            local want, best = obs[i].t - 365 * 86400, nil
+            for _, ob in ipairs(obs) do
+              if math.abs(ob.t - want) <= 45 * 86400 and (not best or math.abs(ob.t - want) < math.abs(best.t - want)) then
+                best = ob
+              end
             end
+            if best and best.v ~= 0 then return (obs[i].v / best.v - 1) * 100 end
           end
-          if best and best.v ~= 0 then o.yoy = (obs[1].v / best.v - 1) * 100 end
+          o.yoy = yoyAt(1)
+          if obs[2] then o.prevYoy = yoyAt(2) end
+          if obs[3] then o.prev2 = obs[3].v end
           out[id] = o
           any = true
         end

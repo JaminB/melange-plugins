@@ -10,6 +10,8 @@ local function boot(config)
   config = config or {}; if config.showChip == nil then config.showChip = false end
   local wum, mock, ns, env = T.boot({config = config})
   mock.net.loadFixtures(DIR)
+  -- the shell's default panels (WEI among them) subscribe on their own; these tests drive NET directly
+  for i = 1, 4 do ns.FN.detach(ns.SHELL.panel(i)) end
   return wum, mock, ns, env
 end
 
