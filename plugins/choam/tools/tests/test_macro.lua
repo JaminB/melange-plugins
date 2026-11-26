@@ -29,6 +29,44 @@ do
   check(SRC.status("treasury-rates") == "ok", "SRC.status reads wum.net.sources")
 end
 
+---------------------------------------------------------------- "busy" (16 in flight per mod) waits and retries in order
+do
+  local oldDelay = mock.net.delay
+  mock.net.delay = 3                      -- answers take three frames, so 20 requests overrun the 16 slots
+  local got = {}
+  local before = #mock.net.requests
+  for i = 1, 20 do
+    SRC.call("frankfurter", {path = "/v1/latest", query = {n = tostring(i)}}, function(r) got[i] = r end)
+  end
+  check(#mock.net.requests - before == 16 and SRC.waiting() == 4, "16 go out, 4 wait (not failed)")
+  check(next(got) == nil, "no callback ran with busy")
+  SRC.call("frankfurter", {path = "/v1/latest", query = {n = "21"}}, function(r) got[21] = r end)
+  check(SRC.waiting() == 5, "a later request queues behind the waiting ones")
+  settle(20)
+  local all, okAll = 0, true
+  for i = 1, 21 do
+    if got[i] then all = all + 1 end
+    okAll = okAll and got[i] ~= nil and got[i].error ~= "busy"
+  end
+  check(all == 21 and okAll and SRC.waiting() == 0, "all 21 answered and none with busy")
+  local sent = {}
+  for i = before + 1, #mock.net.requests do sent[#sent + 1] = tonumber(mock.net.requests[i].query.n) end
+  local inOrder = #sent == 21
+  for i = 1, #sent do inOrder = inOrder and sent[i] == i end
+  check(inOrder, "the waiting requests went out in their order")
+  -- a request still refused after SRC.BUSY_WAIT seconds fails with busy
+  mock.net.delay = 100000
+  for i = 1, 16 do SRC.call("frankfurter", {path = "/v1/latest", query = {hold = tostring(i)}}, function() end) end
+  local late
+  SRC.call("frankfurter", {path = "/v1/latest", query = {late = "1"}}, function(r) late = r end)
+  check(late == nil and SRC.waiting() == 1, "the 17th waits")
+  mock.frames(SRC.BUSY_WAIT + 2, 1)
+  check(late ~= nil and late.ok == false and late.error == "busy" and not late.setup, "it gives up with busy after BUSY_WAIT")
+  check(SRC.waiting() == 0, "and leaves the queue")
+  for _, item in ipairs(mock.net.queue) do item.cancelled = true end
+  mock.net.delay = oldDelay
+end
+
 ---------------------------------------------------------------- Treasury curve: 13 tenors and three snapshots
 do
   local curve, err

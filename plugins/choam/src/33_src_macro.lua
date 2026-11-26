@@ -6,6 +6,7 @@
 --   NET.src.call(source, req, cb)       wum.net.fetch with one result shape: cb(res) always runs, res.ok false carries
 --                                       res.error ("needs-contact", "consent", "network", "status", ...), res.setup
 --                                       true when the player must do something (key, contact, consent)
+--                                       ("busy" from the core's 16-per-mod limit waits and retries: SRC.BUSY_WAIT)
 --   NET.src.status(source)              -> "ok" | "needs-key" | "needs-contact" | "not-allowed" | "cooldown" | nil
 --   NET.macro.fetchCurve(cb)            US Treasury par curve: cb(curve | nil, err)
 --   NET.macro.fetchEcbCurve(cb)         euro-area AAA curve (ECB YC)
@@ -40,6 +41,30 @@ do
   local SETUP = {consent = true, ["not-allowed"] = true, disabled = true, offline = true, undeclared = true,
     ["needs-key"] = true, ["needs-contact"] = true, unavailable = true}
 
+  -- The core lets one mod have 16 requests in flight and answers "busy" beyond that (the first ECO + TOP + curve fetch
+  -- together is more). A busy request waits here, in order, and is sent again every half second for up to
+  -- SRC.BUSY_WAIT seconds before its callback gets the busy error.
+  SRC.BUSY_WAIT = 30
+  local waiting, pumpTimer = {}, nil
+
+  local function refuse(w, why)
+    w.run({ok = false, error = why or "refused", setup = SETUP[why] == true, source = w.source})
+  end
+
+  local function pump()
+    pumpTimer = nil
+    while waiting[1] do
+      local w = waiting[1]
+      local id, why = wum.net.fetch(w.source, w.req, w.fn)
+      if not id and why == "busy" and os.time() - w.since < SRC.BUSY_WAIT then break end
+      table.remove(waiting, 1)
+      if not id then refuse(w, why) end
+    end
+    if waiting[1] then pumpTimer = wum.timers.after(0.5, U.guard("src.busy", pump)) end
+  end
+
+  function SRC.waiting() return #waiting end
+
   function SRC.call(source, req, cb)
     local run = U.guard("src." .. source, cb)
     if not wum.net then
@@ -47,12 +72,23 @@ do
       return nil
     end
     req.decode = req.decode or "json"
-    local id, why = wum.net.fetch(source, req, function(res)
+    local w = {source = source, req = req, run = run, since = os.time()}
+    w.fn = function(res)
       if res.ok == false and res.error == "blocked" then res.setup = false end
       run(res)
-    end)
+    end
+    if waiting[1] then   -- keep the order: nothing jumps the requests already waiting
+      waiting[#waiting + 1] = w
+      return nil, "waiting"
+    end
+    local id, why = wum.net.fetch(source, req, w.fn)
+    if not id and why == "busy" then
+      waiting[#waiting + 1] = w
+      if not pumpTimer then pumpTimer = wum.timers.after(0.5, U.guard("src.busy", pump)) end
+      return nil, "waiting"
+    end
     if not id then
-      run({ok = false, error = why or "refused", setup = SETUP[why] == true, source = source})
+      refuse(w, why)
       return nil, why
     end
     return id
