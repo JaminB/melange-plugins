@@ -2410,6 +2410,11 @@ end
 --   back, the tail swung overhead and thrown at tear+80.
 -- Heave (tear 300, end 540): leans away from the tail, hands planted on the ground ahead; heaves at 140 and 230; at the
 --   tear the body springs out of the mound and the stone tail stands up behind it.
+-- Gnaw (tear 360, end 590): turns to its tail like Rend, curls down (body pitch and a nod at the neck) and the head is
+--   carried so the mouth is on the stone tail; chews, twists, the tail parts at the tear and it spits the mouthful.
+-- Shard (tear 380, end 610): a glass shard of the hourglass streaks into its hand, it turns side-on to its tail and saws
+--   at the cut with the shard; the tail drops at the tear and the shard is flung away.
+-- Beat points for the FX (st-12): b.mouth (Gnaw) and b.junction (every technique) are world points, set every frame.
 BRK.K = {
     WIN = 60,             -- an "s" line more than this many ticks old is late: no show, the final state
     HIDE = 17,            -- the engine's HUD hidden from this tick (0.35 s)
@@ -2422,13 +2427,25 @@ BRK.K = {
     RAD = { 4.3, 3.7, 2.9, 1.9, 0.7 },
     STONE = { 0.93, 0.84, 0.68 }, FLESH = { 0.78, 0.36, 0.33 }, FLESH_DRY = { 0.80, 0.66, 0.52 },
     GRAV = 130,           -- the thrown tail's gravity (world units / s^2)
+    -- the mouth (the lip bones' centre) and the head group's pivot (the neck) of an upright worm, in its frame (right,
+    -- up, forward) from the feet; read from the bones at the capture when they can be
+    MOUTH = { 0, 9.5, 5.0 }, NECK = { 0, 3.6, 0.3 },
+    -- the worm's own skin under the stone crust (the torn tail must read as a piece of worm)
+    SKIN = { 0.96, 0.70, 0.64 },
+    GLASS = { 0.72, 0.90, 1.0 },
 }
 -- Per technique: tear and fin come from the "s" line; these are the beats (ticks from t0).
 BRK.TECH = {
     rend  = { name = "REND", sub = "the two-handed yank", heaves = { 120, 200, 280 }, swap = 20, throw = 410 },
     heave = { name = "HEAVE", sub = "brace and heave", heaves = { 140, 230 } },
-    gnaw  = { name = "GNAW", sub = "bite and twist", heaves = { 150, 230, 300 } },
-    shard = { name = "SHARD", sub = "saw with the hourglass glass", heaves = { 150, 240, 320 } },
+    -- Gnaw: turn (swap 20..60), curl down and bite (55..85), chew 100..300 (3 Hz, the big bites are the heaves), twist
+    -- 300..tear (two crunches), the tail parts at the tear and the mouthful is spat at tear + spit.
+    gnaw  = { name = "GNAW", sub = "bite and twist", heaves = { 150, 230, 290 }, swap = 20, chew = { 100, 300 },
+              twist = 300, crunch = { 315, 345 }, spit = 22 },
+    -- Shard: the glass streaks from the hourglass into the hand (fly 28..62), the worm turns side-on to its tail, the saw
+    -- strokes (saw 90 .. tear - 12, 2.2 Hz rising to 3.4), the final stroke into the tear, the shard flung at tear + fling.
+    shard = { name = "SHARD", sub = "saw with the hourglass glass", heaves = { 150, 240, 320 }, swap = 20,
+              fly = { 28, 62 }, saw = 90, fling = 42 },
 }
 BRK.cur, BRK.freed, BRK.stubs, BRK.flying, BRK.seen, BRK.toll = nil, {}, {}, {}, {}, {}
 BRK.letter, BRK.wipe, BRK.flash, BRK.shake, BRK.rel = 0, 0, 0, 0, nil
@@ -2460,6 +2477,8 @@ function BRK.reset()
     for _, s in ipairs(BRK.stubs) do if s.mesh then pcall(wum.draw.freeMesh, s.mesh) end end
     for _, f in ipairs(BRK.flying) do if f.mesh then pcall(wum.draw.freeMesh, f.mesh) end end
     if BRK.cur and BRK.cur.tube and BRK.cur.tube.mesh and not BRK.cur.tube.kept then pcall(wum.draw.freeMesh, BRK.cur.tube.mesh) end
+    if BRK.cur and BRK.cur.shard and BRK.cur.shard.mesh and not BRK.cur.shard.flung then pcall(wum.draw.freeMesh, BRK.cur.shard.mesh) end
+    BRK.arm = nil
     BRK.cur, BRK.freed, BRK.stubs, BRK.flying, BRK.seen, BRK.toll = nil, {}, {}, {}, {}, {}
     BRK.letter, BRK.wipe, BRK.flash, BRK.shake, BRK.rel, BRK.camSet, BRK.co = 0, 0, 0, 0, nil, false, nil
     BRK.caps, BRK.stumpWhy, BRK.hidden = nil, {}, false
@@ -2500,7 +2519,18 @@ function BRK.msg(p)
     local k = f[1]
     local id, slot = math.tointeger(tonumber(f[2])), math.tointeger(tonumber(f[3]))
     if not (id and slot) then return end
-    if k == "s" then BRK.begin(f, false)
+    if k == "a" then
+        BRK.arm = { id = id, slot = slot, tEnd = tonumber(f[5]) or (G.tick + 200), frames = 0 }
+    elseif k == "c" then
+        if BRK.arm and BRK.arm.id == id then BRK.arm = nil end
+    elseif k == "s" then
+        local a = BRK.arm
+        if a and a.id == id then
+            BRK.log("fan id=%d slot=%d: the fan showed %s (aim %.3f rad, %d armed frames); the sim plays %s: %s", id, slot,
+                tostring(a.band), a.aim or 0, a.frames or 0, tostring(f[4]), a.band == f[4] and "match" or "MISMATCH")
+            BRK.arm = nil
+        end
+        BRK.begin(f, false)
     elseif k == "t" then
         local b = BRK.cur
         if b and b.id == id then
@@ -2698,10 +2728,12 @@ function BRK.tube(pts, radii, rings, seed, capRGB)
             local h = U.hash(seed + r * 13.1) * 0.12 + U.hash(seed + r * 5.3 + (sI % SIDES) * 3.7) * 0.06
             local rr = rad * (0.91 + h) * (r == rings and 0.3 or 1)
             local nx, ny, nz = ax * cos(a) + bx * sin(a), ay * cos(a) + by * sin(a), az * cos(a) + bz * sin(a)
-            local shade = 0.82 + 0.3 * U.hash(seed * 0.7 + r * 5.3 + sI * 1.9)
-            local C = BRK.K.STONE
+            local shade = 0.86 + 0.2 * U.hash(seed * 0.7 + r * 5.3 + sI * 1.9)
+            -- the worm's skin under patches of the stone crust (more crust toward the tip, where the curse began)
+            local C, S = BRK.K.STONE, BRK.K.SKIN
+            local q = U.sat(0.15 + 0.55 * (r / rings) + 0.5 * (U.hash(seed * 1.3 + r * 2.7 + (sI % SIDES) * 4.1) - 0.5))
             row[sI] = put(p[1] + nx * rr, p[2] + ny * rr, p[3] + nz * rr, nx, ny, nz, sI / SIDES * 1.5, s / 9,
-                { C[1] * shade, C[2] * shade, C[3] * shade })
+                { (S[1] + (C[1] - S[1]) * q) * shade, (S[2] + (C[2] - S[2]) * q) * shade, (S[3] + (C[3] - S[3]) * q) * shade })
         end
         rings_[r] = { row = row, p = p, t = t, rad = rad }
         if r == 0 then ring0 = rings_[r] end
@@ -2780,6 +2812,18 @@ function BRK.finalStone(b)
             BRK.stubs[#BRK.stubs + 1] = { mesh = tb.mesh, m = BRK.model(nil, cols[1], cols[2], cols[3], tipL, tipW), slot = b.slot }
         end
     else
+        if b.tech == "gnaw" or b.tech == "shard" then
+            -- the tail lies where it parted from the base (late clients: Gnaw and Shard never throw it)
+            local tb = BRK.tube(pts, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+            if tb then
+                local j, tip = pts[1], pts[#pts]
+                local ax, _, az = bnorm(tip[1] - j[1], 0, tip[3] - j[3])
+                local g = tb.grip
+                local gw = { tb.origin[1] + g[1], tb.origin[2] + g[2], tb.origin[3] + g[3] }
+                local pl = BRK.parted({ axis = { ax, 0, az }, gripW = gw }, 1)
+                BRK.stubs[#BRK.stubs + 1] = { mesh = tb.mesh, m = BRK.model(nil, pl.cols[1], pl.cols[2], pl.cols[3], g, pl.at), slot = b.slot }
+            end
+        end
         local j = pts[1]
         local d = { pts[2][1] - j[1], pts[2][2] - j[2], pts[2][3] - j[3] }
         local short = { { j[1], j[2] - 1.5, j[3] }, { j[1] + d[1] * 0.35, j[2] + 1.4, j[3] + d[3] * 0.35 } }
@@ -2798,6 +2842,7 @@ end
 BRK.SHOTS = {
     establish = { d = 120, els = { 25, 38 }, fov = 46 },
     strain    = { d = 82, els = { 12, 24 }, fov = 40 },
+    close     = { d = 68, els = { 10, 18 }, fov = 40 },
     tear      = { d = 84, els = { 14, 26 }, fov = 40 },
     reveal    = { d = 150, els = { 22, 36 }, fov = 46 },
 }
@@ -2867,7 +2912,8 @@ function BRK.planAll(b)
         local px, _, pz = U.vx(G.gcam.pos)
         if px then gx0, _, gz0 = bnorm(px - b.feet[1], 0, pz - b.feet[3]) end
     end
-    local fz0 = b.tech == "rend" and { -b.f[1], -b.f[3] } or { b.f[1], b.f[3] }
+    local turns = b.tech == "rend" or b.tech == "gnaw" or b.tech == "shard"
+    local fz0 = turns and { -b.f[1], -b.f[3] } or { b.f[1], b.f[3] }
     b.plan.establish = BRK.planShot(b, "establish", F0, function(sx, sz)
         local c = sx * fz0[1] + sz * fz0[2]
         return 0.6 * U.sat(sx * gx0 + sz * gz0) + 0.4 * U.sat(1 - abs(c - 0.6) / 1.2)
@@ -2877,9 +2923,15 @@ function BRK.planAll(b)
     local j, tip = pts[1], pts[#pts]
     local dx, _, dz = bnorm(tip[1] - j[1], 0, tip[3] - j[3])
     b.axis = { dx, 0, dz }          -- from the junction toward the tail's tip
-    local face = b.tech == "rend" and { dx, dz } or { b.f[1], b.f[3] }
-    -- Rend faces along its tail, so its three-quarter is nearer side-on (the hands on the tail must show)
-    local want = b.tech == "rend" and 0.3 or 0.6
+    local face = (b.tech == "rend" or b.tech == "gnaw") and { dx, dz } or { b.f[1], b.f[3] }
+    if b.tech == "shard" then
+        -- side-on to the tail: faces 72 degrees off it, the saw hand on the tail's side
+        local a = math.atan(dx, dz) + BRK.shardSide(b) * 1.25
+        face = { sin(a), cos(a) }
+    end
+    -- Rend and Gnaw face along their tail, so their three-quarter is nearer side-on (the hands and the mouth on the tail
+    -- must show); Shard's is a front three-quarter on the saw hand's side
+    local want = (b.tech == "rend" or b.tech == "gnaw") and 0.3 or 0.6
     local function threeQ(sx, sz)
         local c = sx * face[1] + sz * face[2]            -- 1 = straight at the face
         return U.sat(1 - abs(c - want) / 1.2)
@@ -2890,7 +2942,25 @@ function BRK.planAll(b)
     local Fj = { (b.feet[1] + mid[1]) * 0.5, b.feet[2] + 6, (b.feet[3] + mid[3]) * 0.5 }
     if b.tech == "heave" then Fj = { b.feet[1] + b.f[1] * 3, b.feet[2] + 7, b.feet[3] + b.f[3] * 3 } end
     b.plan.tear = BRK.planShot(b, "tear", Fj, side, tailPts)
-    b.plan.strain = BRK.planShot(b, "strain", Fj, threeQ, tailPts)
+    if b.tech == "gnaw" or b.tech == "shard" then
+        -- Gnaw: near the front of the face pressed onto the tail; Shard: a front three-quarter from the saw hand's side.
+        -- Both low and close, on the work: the bite a few units along the tail, the cut at the junction.
+        local tw = { face[1], face[2] }
+        if b.tech == "shard" then
+            local sg = BRK.shardSide(b)
+            local rx, rz = -face[2], face[1]                 -- BRK.frame's right at that facing
+            tw = { face[1] * 0.64 + rx * sg * 0.77, face[2] * 0.64 + rz * sg * 0.77 }
+        end
+        local q = BRK.along(pts, b.tech == "gnaw" and 5 or 1)
+        local Fw = { (b.feet[1] + q[1]) * 0.5, q[2] + 5, (b.feet[3] + q[3]) * 0.5 }
+        b.plan.strain = BRK.planShot(b, "close", Fw, function(sx, sz)
+            local c = sx * tw[1] + sz * tw[2]
+            return U.sat(1 - abs(c - (b.tech == "gnaw" and 0.85 or 0.9)) / 1.2)
+        end, tailPts)
+        b.plan.strain.name = "strain"
+    else
+        b.plan.strain = BRK.planShot(b, "strain", Fj, threeQ, tailPts)
+    end
     b.plan.reveal = BRK.planShot(b, "reveal", F0, function(sx, sz)
         -- side-on, and the same side as the tear shot (the pull-back is a glide, not a cut)
         local t = b.plan.tear and b.plan.tear.cur
@@ -2952,6 +3022,7 @@ function BRK.capture(b)
         local r = b.r
         b.leftIsRight = ((lx - rx) * r[1] + (lz - rz) * r[3]) > 0
     end
+    BRK.headOffsets(b, bones)
     if pts then
         b.tail = pts
         local j, t3 = pts[1], pts[4]
@@ -3111,6 +3182,505 @@ function BRK.heaveStone(b, T)
              at = { b.tube.origin[1] + b.tube.tip[1], b.tube.origin[2] + b.tube.tip[2] - 1.2 * k, b.tube.origin[3] + b.tube.tip[3] } }
 end
 
+-- ---------------------------------------------------------------- Gnaw and Shard
+-- The mouth (the lip bones' centre) and the neck (the head group's pivot) of this worm in its own frame from the feet,
+-- read from the unposed bones at the capture. Kept only when they look like a standing worm's.
+BRK.LIPS = { "upperlip_left", "upperlip_right", "bottomlip", "bottomlip_left", "bottomlip_right", "mouthmiddle_left", "mouthmiddle_right" }
+function BRK.lips(bones)
+    local sx, sy, sz, n = 0, 0, 0, 0
+    for _, k in ipairs(BRK.LIPS) do
+        local x, y, z = U.vx(bones[k])
+        if x then sx, sy, sz, n = sx + x, sy + y, sz + z, n + 1 end
+    end
+    if n < 3 then return nil end
+    return { sx / n, sy / n, sz / n }
+end
+function BRK.headOffsets(b, bones)
+    if b.mouthL or b.headRead then return end
+    b.headRead = true
+    local fx, fy, fz = U.vx(bones.feet)
+    local hx, hy, hz = U.vx(bones.head)
+    local mo = BRK.lips(bones)
+    if not (fx and hx and mo) then return end
+    local r, _, f = BRK.frame(b.yaw)
+    local function loc(x, y, z)
+        local dx, dy, dz = x - fx, y - fy, z - fz
+        return { dx * r[1] + dz * r[3], dy, dx * f[1] + dz * f[3] }
+    end
+    local m, h = loc(mo[1], mo[2], mo[3]), loc(hx, hy, hz)
+    local ok = m[2] > h[2] + 2 and m[2] < 16 and abs(m[1]) < 4 and m[3] > -2 and h[2] > -1
+    if ok then b.mouthL, b.neckL = m, h end
+    BRK.log("head offsets: mouth %.1f %.1f %.1f neck %.1f %.1f %.1f%s", m[1], m[2], m[3], h[1], h[2], h[3], ok and "" or " (rejected: measured constants)")
+end
+
+-- Euler angles {pitch, yaw, roll} in degrees, in the palette's convention (roll about Z, then pitch about X, then yaw
+-- about Y, world axes), of the rotation whose columns (the images of x, y and z) are `cols`.
+function BRK.euler(cols)
+    local cx, cy, cz = cols[1], cols[2], cols[3]
+    return { math.asin(U.clamp(cz[2], -1, 1)) * 180 / pi, math.atan(cz[1], cz[3]) * 180 / pi, math.atan(cx[2], cy[2]) * 180 / pi }
+end
+function BRK.mulv(cols, v)
+    return { cols[1][1] * v[1] + cols[2][1] * v[2] + cols[3][1] * v[3], cols[1][2] * v[1] + cols[2][2] * v[2] + cols[3][2] * v[3],
+             cols[1][3] * v[1] + cols[2][3] * v[2] + cols[3][3] * v[3] }
+end
+-- A nod at the neck: the head's up tipped toward the facing at heading h by `deg` (negative lifts it back).
+function BRK.nod(h, deg) return BRK.turn(BRK_I, cos(h), 0, -sin(h), deg * pi / 180) end
+
+-- The head group turned by `cols` about the neck P (world), then moved so the mouth M (world, where the body left it)
+-- lands on `target`, k of the way. Returns the palette edit and the mouth's place.
+function BRK.headTo(cols, P, M, target, k)
+    local rd = BRK.mulv(cols, { M[1] - P[1], M[2] - P[2], M[3] - P[3] })
+    local m1 = { P[1] + rd[1], P[2] + rd[2], P[3] + rd[3] }
+    local mv = { 0, 0, 0 }
+    if target and k > 0 then mv = { (target[1] - m1[1]) * k, (target[2] - m1[2]) * k, (target[3] - m1[3]) * k } end
+    return { rot = BRK.euler(cols), pivot = { P[1], P[2], P[3] }, move = mv }, { m1[1] + mv[1], m1[2] + mv[2], m1[3] + mv[3] }
+end
+
+-- The neck and mouth of the posed body (pitch p, heading h).
+function BRK.headPts(b, p, h, mv)
+    local n, m = b.neckL or BRK.K.NECK, b.mouthL or BRK.K.MOUTH
+    return BRK.bodyPt(b, n[1], n[2], n[3], p, h, mv), BRK.bodyPt(b, m[1], m[2], m[3], p, h, mv)
+end
+
+-- The stone tail as it lay (b.tail): the point s units along it from the junction, its radius there and its direction.
+function BRK.along(pts, s)
+    local R = BRK.K.RAD
+    local acc = 0
+    for i = 2, #pts do
+        local a, c = pts[i - 1], pts[i]
+        local dx, dy, dz, l = bnorm(c[1] - a[1], c[2] - a[2], c[3] - a[3])
+        if acc + l >= s or i == #pts then
+            local k = U.sat((s - acc) / max(1e-4, l))
+            return bv(a, c, k), (R[i - 1] or 1) + ((R[i] or 1) - (R[i - 1] or 1)) * k, { dx, dy, dz }
+        end
+        acc = acc + l
+    end
+    return pts[1], R[1], { 0, 0, 1 }
+end
+-- How far p is outside the stone tail's surface (negative: inside it), and the length along the tail of the nearest
+-- point. The tail as it lay, the radii unlumped.
+function BRK.tailGap(pts, p)
+    local R = BRK.K.RAD
+    local best, bs, acc = 1e9, 0, 0
+    for i = 2, #pts do
+        local a, c = pts[i - 1], pts[i]
+        local ux, uy, uz, l = bnorm(c[1] - a[1], c[2] - a[2], c[3] - a[3])
+        local t = U.clamp((p[1] - a[1]) * ux + (p[2] - a[2]) * uy + (p[3] - a[3]) * uz, 0, l)
+        local q = { a[1] + ux * t, a[2] + uy * t, a[3] + uz * t }
+        local d = sqrt((p[1] - q[1]) ^ 2 + (p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2)
+        local rad = (R[i - 1] or 1) + ((R[i] or 1) - (R[i - 1] or 1)) * (t / max(1e-4, l))
+        if d - rad < best then best, bs = d - rad, acc + t end
+        acc = acc + l
+    end
+    return best, bs
+end
+
+-- The turn round to the tail (Rend and Gnaw) or side-on to it (Shard, `side` radians off the tail), the short way.
+function BRK.turnTo(b, side)
+    if b.turnBy then return b.turnBy end
+    local want = math.atan(b.axis[1], b.axis[3]) + (side or 0)
+    b.turnBy = (want - b.yaw + pi) % (2 * pi) - pi
+    BRK.log("%s turn %.0f degrees (%s)", b.tech, b.turnBy * 180 / pi, side and string.format("tail %.0f degrees off the facing", side * 180 / pi) or "to face the tail")
+    return b.turnBy
+end
+
+-- Gnaw. The worm turns to its stone tail and its hands lift the tail (turned up about the junction) to its mouth; it
+-- leans over it (a lean at the feet and a nod at the neck) and its head is carried so the mouth sits on top of the tail;
+-- it chews (a 3 Hz nod, the teeth bared, a bite at each heave), twists the head (two crunches), the tail parts at the
+-- tear (it drops back to the ground and slides away from the junction) and it spits the mouthful.
+-- Returns the pose spec and the stone tail's place.
+BRK.GNAW = { pitch = 24, nod = 22, lift = 0.42 }
+-- The tail turned up by `ang` radians about the horizontal axis across it through the junction: a world point's place.
+function BRK.lifted(b, p, ang)
+    local j = b.tail[1]
+    local v = brot({ p[1] - j[1], p[2] - j[2], p[3] - j[3] }, -b.axis[3], 0, b.axis[1], ang)
+    return { j[1] + v[1], j[2] + v[2], j[3] + v[3] }
+end
+function BRK.stageGnaw(b, T)
+    local sp, tear, K = b.spec, b.tear, BRK.GNAW
+    local h = b.yaw + BRK.turnTo(b) * U.smoother((T - 20) / 40)
+    local curl = U.smooth((T - 50) / 35)
+    local rel = T >= tear and U.smooth((T - tear - 8) / 70) or 0
+    local pitch = K.pitch * curl * (1 - rel)
+    local nod = K.nod * curl * (1 - rel)
+    local c0, c1 = sp.chew[1], sp.chew[2]
+    local chew = 0
+    if T > c0 and T < c1 then
+        local env = U.smooth((T - c0) / 15) * U.smooth((c1 - T) / 15)
+        chew = sin(2 * pi * 3 * (T - c0) / 50) * env
+        nod = nod + 12 * chew
+    end
+    local bite = BRK.pull(T, sp.heaves)
+    nod = nod + 7 * bite
+    pitch = pitch + 4 * bite
+    if T >= tear then nod = nod - 22 * sin(pi * U.sat((T - tear) / 26)) end   -- the head jerks back as the tail parts
+    local tw = 0
+    if T >= sp.twist and T < tear + 20 then
+        tw = 55 * sin(pi * (T - sp.twist) / 30) * U.smooth((T - sp.twist) / 6) * (T < tear and 1 or (1 - U.smooth((T - tear) / 20)))
+    end
+    -- the tail lifted to the mouth by the hands (and pulled at each bite), dropped at the tear
+    local lift = K.lift * U.smooth((T - 58) / 28) * (1 + 0.15 * bite)
+    if T >= tear then lift = K.lift * (1 - U.smooth((T - tear) / 9)) end
+    b.liftAng = lift
+    local P, M = BRK.headPts(b, pitch, h)
+    local cols = BRK.nod(h, nod)
+    if abs(tw) > 0.01 then
+        local ax, ay, az = bnorm(table.unpack(BRK.mulv(cols, { M[1] - P[1], M[2] - P[2], M[3] - P[3] })))
+        cols = BRK.turn(cols, ax, ay, az, tw * pi / 180)
+    end
+    -- the bite: the point along the lifted tail under the leaning mouth, on its top (found once)
+    if not b.biteS then
+        local hf = b.yaw + b.turnBy
+        local Pf, Mf = BRK.headPts(b, K.pitch, hf)
+        local _, mf = BRK.headTo(BRK.nod(hf, K.nod), Pf, Mf, nil, 0)
+        local bestS, bestD = 2, 1e9
+        local len = 0
+        for i = 2, #b.tail do len = len + sqrt((b.tail[i][1] - b.tail[i - 1][1]) ^ 2 + (b.tail[i][3] - b.tail[i - 1][3]) ^ 2) end
+        for s = 1.5, max(2, len * 0.55), 0.5 do
+            local q, rad = BRK.along(b.tail, s)
+            local top = BRK.lifted(b, { q[1], q[2] + rad + 0.5, q[3] }, K.lift)
+            local d = (top[1] - mf[1]) ^ 2 + (top[2] - mf[2]) ^ 2 + (top[3] - mf[3]) ^ 2
+            if d < bestD then bestS, bestD = s, d end
+        end
+        b.biteS = bestS
+        BRK.log("gnaw bite %.1f along the tail (the leaning mouth falls %.1f units from it)", bestS, sqrt(bestD))
+    end
+    local q0, rad0 = BRK.along(b.tail, b.biteS)
+    b.bite = BRK.lifted(b, { q0[1], q0[2] + rad0 + 0.5 + 0.6 * max(0, chew), q0[3] }, lift)
+    local carry = U.smooth((T - 55) / 30) * (1 - U.smooth((T - tear) / 14))
+    local edit, mouth = BRK.headTo(cols, P, M, b.bite, carry)
+    b.mouth = mouth
+    -- the hat and the like stay where the head was under a palette head edit (CPU skinning): hidden while carried
+    local spec = { frames = 4, body = { heading = h * 180 / pi, pitch = pitch }, head = edit,
+                   hide = { attachments = carry > 0.02 and "hide" or "follow" },
+                   sliders = { Teeth = 1 + U.smooth((T - 60) / 20) * (1 - rel) * (1 - 0.35 * max(0, -chew)) } }
+    -- the hands hold the lifted tail to the mouth, either side of it a little toward the tip
+    local L0, R0 = BRK.natHands(b, pitch, h)
+    local hk = U.smooth((T - 52) / 25) * (1 - U.smooth((T - tear) / 20))
+    local q, rad, d = BRK.along(b.tail, b.biteS + 3.4)
+    local sx, sz = -d[3], d[1]
+    local Lt = BRK.lifted(b, { q[1] - sx * rad * 0.85, q[2] + rad * 0.35, q[3] - sz * rad * 0.85 }, lift)
+    local Rt = BRK.lifted(b, { q[1] + sx * rad * 0.85, q[2] + rad * 0.35, q[3] + sz * rad * 0.85 }, lift)
+    -- the left hand in BRK.hands is on the worm's -r side: give it the tail's side nearer it
+    local r = BRK.frame(h)
+    if (Lt[1] - Rt[1]) * r[1] + (Lt[3] - Rt[3]) * r[3] > 0 then Lt, Rt = Rt, Lt end
+    BRK.hands(b, spec, bv(L0, Lt, hk), bv(R0, Rt, hk))
+    -- the stone, turned up about the junction (the tube's own origin); after the tear also parted from it
+    local lc = BRK.turn(BRK_I, -b.axis[3], 0, b.axis[1], lift)
+    local hold = { at = b.tail[1], piv = { 0, 0, 0 }, cols = lc }
+    if T >= tear then
+        local k = U.outCubic(U.sat((T - tear) / 15))
+        local j = b.tail[1]
+        hold = { at = { j[1] + b.axis[1] * 2.8 * k, j[2] - 0.7 * k, j[3] + b.axis[3] * 2.8 * k }, piv = { 0, 0, 0 },
+                 cols = BRK.turn(lc, -b.axis[3], 0, b.axis[1], 0.09 * k) }
+    end
+    if b.posed ~= true then spec = nil end
+    return spec, hold
+end
+
+-- The torn stone tail lying parted from the junction: k 0..1 of a slide toward the tip, a drop and a small roll.
+function BRK.parted(b, k)
+    local ax, az = b.axis[1], b.axis[3]
+    local g = b.gripW
+    return { at = { g[1] + ax * 2.8 * k, g[2] - 0.7 * k, g[3] + az * 2.8 * k }, cols = BRK.turn(BRK_I, -az, 0, ax, 0.09 * k) }
+end
+
+-- Gnaw's spit: a mouthful of sand and stone flying from the mouth; it bursts to sand where it lands.
+function BRK.spit(b)
+    local m = b.mouth or BRK.bodyPt(b, 0, 9.5, 5, 0, b.yaw)
+    local _, _, fw = BRK.frame(b.yaw + (b.turnBy or 0))
+    local tb = BRK.tube({ { m[1], m[2], m[3] }, { m[1] + fw[1] * 1.8, m[2] + 0.6, m[3] + fw[3] * 1.8 } }, { 1.4, 0.7 }, 2, b.id * 7.7, BRK.capColour())
+    PT.burst({ x = m[1], y = m[2], z = m[3], gy = m[2] - 8 }, 0.12)
+    AU.play("crunch", 0.6, 1.4, { x = m[1], y = m[2], z = m[3] })
+    if not tb then return end
+    BRK.fling({ mesh = tb.mesh, piv = { 0, 0, 0 }, at = { m[1], m[2], m[3] }, cols = BRK_I, v = { fw[1] * 46 + U.rand(-6, 6), 34, fw[3] * 46 + U.rand(-6, 6) },
+                spin = { -fw[3], 0, fw[1] }, w = 9, slot = b.slot, kind = "spit", onHit = function(p) BRK.shatter(p, 0.3) end })
+    BRK.log("gnaw spit from %.1f,%.1f,%.1f", m[1], m[2], m[3])
+end
+
+-- A free-flying piece (Gnaw's spit, Shard's glass): BRK.flying draws it, it falls under gravity and tumbles, and its
+-- onHit runs where it lands.
+function BRK.fling(f)
+    f.age = 0
+    BRK.flying[#BRK.flying + 1] = f
+    return f
+end
+
+-- The glass shard: a thin three-sided prism, the grip at the origin, the blade along -y to a point 9.5 units down.
+function BRK.shardMesh()
+    if not wum.draw.newMesh then return nil end
+    local v, idx = {}, {}
+    local C = BRK.K.GLASS
+    local function put(x, y, z, nx, ny, nz, a)
+        local n = #v
+        v[n + 1], v[n + 2], v[n + 3], v[n + 4], v[n + 5], v[n + 6] = x, y, z, nx, ny, nz
+        v[n + 7], v[n + 8], v[n + 9], v[n + 10], v[n + 11], v[n + 12] = 0.5, 0.5, C[1], C[2], C[3], a
+        return n / 12 + 1
+    end
+    -- three ridges, a little irregular, from the grip (y 1.2) through the widest (y -1.5) to the point (y -7.5)
+    local ring = { { -0.95, 0.0 }, { 0.85, -0.22 }, { 0.05, 0.38 } }
+    local ys, ws = { 1.6, -2.0 }, { 0.75, 1.4 }
+    local top, mid = {}, {}
+    for i, q in ipairs(ring) do
+        local nx, nz = bnorm(q[1], 0, q[2])
+        top[i] = put(q[1] * ws[1], ys[1], q[2] * ws[1], nx, 0.3, nz, 0.75)
+        mid[i] = put(q[1] * ws[2], ys[2], q[2] * ws[2], nx, 0.1, nz, 0.85)
+    end
+    local tip = put(0.1, -9.5, 0.02, 0, -1, 0, 0.95)
+    local cap = put(0, 1.9, 0.05, 0, 1, 0, 0.6)
+    for i = 1, 3 do
+        local j = i % 3 + 1
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = top[i], mid[i], top[j]
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = top[j], mid[i], mid[j]
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = mid[i], tip, mid[j]
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = top[i], top[j], cap
+    end
+    local ok, h = pcall(wum.draw.newMesh, v, idx, "pntc")
+    if not ok or not h then U.warn("sandtide: shard mesh: " .. tostring(h)); return nil end
+    return h
+end
+BRK.GLASS_OPTS = { lit = true, ambient = 0.75, cull = false, depthWrite = false, blend = "alpha" }
+
+-- Columns that point the shard's blade (local -y) along `dir`, its flat face across `across`.
+function BRK.bladeCols(dir, across)
+    local dx, dy, dz = bnorm(dir[1], dir[2], dir[3])
+    local cy = { -dx, -dy, -dz }
+    local d = across[1] * cy[1] + across[2] * cy[2] + across[3] * cy[3]
+    local ax, ay, az = bnorm(across[1] - cy[1] * d, across[2] - cy[2] * d, across[3] - cy[3] * d)
+    local cx = { ax, ay, az }
+    local cz = { cx[2] * cy[3] - cx[3] * cy[2], cx[3] * cy[1] - cx[1] * cy[3], cx[1] * cy[2] - cx[2] * cy[1] }
+    return { cx, cy, cz }
+end
+
+-- Where the hourglass sits on screen, carried into the world just in front of the camera (the shard's start).
+function BRK.glassStart()
+    local cam = G.cam
+    local px, py, pz = U.vx(cam and cam.pos)
+    local fx, fy, fz = U.vx(cam and cam.fwd)
+    local ux, uy, uz = U.vx(cam and cam.up)
+    if not (px and fx and ux) then return nil end
+    local x0, y0, s = HG.geom()
+    local sx, sy = x0 + 64 * s, y0 + 96 * s
+    local ny = 1 - 2 * sy / max(1, G.sh)
+    local t = math.tan((tonumber(cam.fov) or 45) * pi / 360)
+    local dx, dy, dz = bnorm(fx + ux * ny * t, fy + uy * ny * t, fz + uz * ny * t)
+    return { px + dx * 24, py + dy * 24, pz + dz * 24 }, { sx, sy }
+end
+
+-- Glints along the shard's path and where it catches the light.
+function BRK.glint(x, y, z, n, sp)
+    for _ = 1, n do
+        local a = math.random() * 6.28
+        PT.spawn(1, x, y, z, cos(a) * U.rand(0, sp), U.rand(-sp, sp), sin(a) * U.rand(0, sp), U.rand(0.18, 0.4), U.rand(0.35, 0.8),
+            0xF4FBFF, 1, 0, 0.6, 0, "additive")
+    end
+end
+
+-- Shard. The glass streaks from the hourglass into the hand (fly), the worm turns side-on to its tail and leans over it,
+-- the saw hand works across the cut (the stroke 2.2 Hz rising to 3.4, sinking into the cut), the other hand braces on
+-- the tail; the final stroke at the tear, the tail drops, the hand winds up and the shard is flung (tear + fling).
+-- The saw hand is the engine's right hand: the turn puts the tail on that side.
+BRK.SHARD = { cutAt = 4.2, braceAt = 8.5 }
+-- The saw hand's side: +1 when the engine's right wrist is on the worm's +r side (BRK.frame; BRK.hands' second target).
+function BRK.shardSide(b)
+    if not b.sawSide then b.sawSide = b.leftIsRight and -1 or 1 end
+    return b.sawSide
+end
+function BRK.stageShard(b, T)
+    local sp, tear = b.spec, b.tear
+    BRK.shardSide(b)
+    local h = b.yaw + BRK.turnTo(b, b.sawSide * 1.25) * U.smoother((T - 20) / 40)
+    local lean = U.smooth((T - 45) / 30)
+    local rel = T >= tear and U.smooth((T - tear - sp.fling) / 40) or 0
+    local stroke = 0
+    local saw0, saw1 = sp.saw, tear - 12
+    local amp, deep = 0, 0
+    if T >= saw0 and T < saw1 then
+        local t, D = (T - saw0) / 50, (saw1 - saw0) / 50
+        local ph = 2 * pi * (2.2 * t + 1.2 * t * t / (2 * D))
+        amp = 2.0 * U.smooth((T - saw0) / 12)
+        stroke = sin(ph)
+        deep = U.sat((T - saw0) / (saw1 - saw0))
+    elseif T >= saw1 and T < tear + 4 then
+        -- the final stroke: one long pull through the cut
+        amp, deep = 2.3, 1
+        stroke = -cos(pi * U.sat((T - saw1) / 14))
+    end
+    local pitch = (24 * lean + 5 * abs(stroke) * (T < tear and 1 or 0)) * (1 - rel)
+    local spec = { frames = 4, body = { heading = h * 180 / pi, pitch = pitch }, sliders = { HeadRotX = 1 + 0.35 * lean * (1 - rel) } }
+    -- the cut: just along the tail from the junction (the tailCut point), on the axis; the stroke goes across it
+    -- Where the tail leaves the body: the tailCut itself lies under the worm's own belly (1.6 units from its feet, the
+    -- body 11 wide), and the stone is the tail's own thickness (4.3 round the tailCut), so a saw there is drawn inside
+    -- the worm and the stone (look checks, st-11b L2). The shard works on the top of the stone just outside the body,
+    -- sinking into the groove it cuts.
+    local C, crad = BRK.along(b.tail, BRK.SHARD.cutAt)
+    local ax, az = b.axis[1], b.axis[3]
+    local px, pz = -az, ax
+    local hgt = crad * 0.95 + 0.4 - 1.1 * deep
+    b.cutTop = { C[1], C[2] + crad, C[3] }
+    local saw = { C[1] + px * amp * stroke, C[2] + hgt, C[3] + pz * amp * stroke }
+    b.junction = { C[1], C[2], C[3] }
+    local L0, R0 = BRK.natHands(b, pitch, h)
+    if b.sawSide < 0 then L0, R0 = R0, L0 end     -- R0: the saw hand's rest, L0: the other's
+    local hk = U.smooth((T - 52) / 30)
+    local sawT
+    if b.posed ~= true then
+        sawT = R0                                   -- upright: the shard stays in the resting hand
+    elseif T < tear then
+        sawT = bv(R0, saw, hk)
+    else
+        -- the wind-up over the shoulder, then the fling and back to rest
+        local up = BRK.bodyPt(b, b.sawSide * 4.5, 15, -2.5, pitch, h)
+        local s = (T - tear) / sp.fling
+        sawT = s < 1 and bv(b.lastSaw or saw, up, U.smooth(s)) or bv(BRK.bodyPt(b, b.sawSide * 3, 12, 8, pitch, h), R0, U.smooth((T - tear - sp.fling - 6) / 25))
+    end
+    if T < tear then b.lastSaw = saw end
+    local q, rad = BRK.along(b.tail, BRK.SHARD.braceAt)
+    local brace = { q[1] - px * b.sawSide * rad * 0.3, q[2] + rad * 0.85, q[3] - pz * b.sawSide * rad * 0.3 }
+    local braceT = bv(L0, brace, U.smooth((T - 60) / 30) * (1 - U.smooth((T - tear) / 15)))
+    -- BRK.hands: (the -r side hand, the +r side hand); the saw hand is on the tail's side
+    if b.sawSide > 0 then BRK.hands(b, spec, braceT, sawT) else BRK.hands(b, spec, sawT, braceT) end
+    b.sawAt, b.sawAmp = sawT, amp
+    -- the shard: from the hourglass into the hand, in the hand (the blade down into the cut), flung
+    BRK.shardFrame(b, T, sawT, { px, 0, pz }, C)
+    local hold = { at = b.gripW, cols = BRK_I }
+    if T >= tear then
+        local k = U.outCubic(U.sat((T - tear) / 12))
+        hold = { at = { b.gripW[1] + ax * 1.4 * k, b.gripW[2] - 1.3 * k, b.gripW[3] + az * 1.4 * k }, cols = BRK.turn(BRK_I, px, 0, pz, 0.05 * k) }
+    end
+    if b.posed ~= true then spec = nil end
+    return spec, hold
+end
+
+-- The shard's place for the frame (b.shardM, drawn by BRK.drawWorld), its flight in and its fling out.
+function BRK.shardFrame(b, T, hand, across, cut)
+    local sp = b.spec
+    local f0, f1 = sp.fly[1], sp.fly[2]
+    if T < f0 or b.shardGone then b.shardM = nil; return end
+    if not b.shard then
+        b.shard = { mesh = BRK.shardMesh() }
+        b.shard.from, b.shard.hud = BRK.glassStart()
+        if not b.shard.from then b.shard.from = { hand[1], hand[2] + 40, hand[3] } end
+        AU.play("glass_crack", 0.8, 1.5)
+        BRK.log("shard from the hourglass at %.1f,%.1f,%.1f (screen %s)", b.shard.from[1], b.shard.from[2], b.shard.from[3],
+            b.shard.hud and string.format("%.0f,%.0f", b.shard.hud[1], b.shard.hud[2]) or "-")
+    end
+    local S = b.shard
+    if not S.mesh then return end
+    -- a saw: the blade laid across the tail from the hand, its edge dipping into the cut (a blade pointing down from the
+    -- hand would be inside the stone: look check L2), toward the worm's front where the camera is
+    if not S.sg then
+        local _, _, fw = BRK.frame(b.yaw + (b.turnBy or 0))
+        S.sg = (across[1] * fw[1] + across[3] * fw[3]) >= 0 and 1 or -1
+    end
+    local dir = { across[1] * S.sg * 0.92, -0.38, across[3] * S.sg * 0.92 }
+    if T >= b.tear then dir = { across[1] * 0.3, -1, across[3] * 0.3 } end
+    local cols = BRK.bladeCols(dir, { 0, 1, 0 })    -- the blade's wide face upright, its edge down in the cut
+    local at = hand
+    if T < f1 then
+        -- a curve from the camera's hourglass down to the hand, spinning, a trail of glints
+        local u = U.sat((T - f0) / (f1 - f0))
+        local e = U.smooth(u)
+        local a0 = S.from
+        local mid = { (a0[1] + hand[1]) * 0.5, max(a0[2], hand[2]) + 18, (a0[3] + hand[3]) * 0.5 }
+        local function bz(i) return (1 - e) * (1 - e) * a0[i] + 2 * (1 - e) * e * mid[i] + e * e * hand[i] end
+        at = { bz(1), bz(2), bz(3) }
+        cols = BRK.turn(cols, across[1], across[2], across[3], (1 - e) * 9)
+        BRK.glint(at[1], at[2], at[3], 2, 6)
+        if u >= 1 and not S.caught then S.caught = true end
+    elseif not S.caught then
+        S.caught = true
+    end
+    if S.caught and not S.caughtLogged then
+        S.caughtLogged = true
+        AU.play("glass_crack", 0.5, 1.9)
+        BRK.glint(hand[1], hand[2], hand[3], 10, 14)
+    end
+    if T >= b.tear + sp.fling then
+        b.shardGone = true
+        b.shardM = nil
+        local _, _, fw = BRK.frame(b.yaw + (b.turnBy or 0))
+        BRK.fling({ mesh = S.mesh, piv = { 0, 0, 0 }, at = { at[1], at[2], at[3] }, cols = cols, v = { fw[1] * 55 + across[1] * 25, 70, fw[3] * 55 + across[3] * 25 },
+                    spin = { across[1], 0.3, across[3] }, w = 11, slot = b.slot, kind = "glass", tex = false, opts = BRK.GLASS_OPTS,
+                    trail = function(fl) if math.random() < 0.5 then BRK.glint(fl.at[1], fl.at[2], fl.at[3], 1, 3) end end,
+                    onHit = function(p) BRK.glint(p[1], p[2] + 1, p[3], 26, 30); AU.play("glass_crack", 0.6, 1.7, { x = p[1], y = p[2], z = p[3] }) end })
+        S.flung = true
+        AU.play("sand_grind", 0.5, 1.6)
+        BRK.log("shard flung from %.1f,%.1f,%.1f", at[1], at[2], at[3])
+        return
+    end
+    b.shardM = BRK.model(b.shardM, cols[1], cols[2], cols[3], { 0, 0, 0 }, at)
+    b.shardAt = at
+    if T >= f1 and math.random() < 0.12 then BRK.glint(at[1], at[2] - 2, at[3], 1, 2) end
+end
+
+-- What the director measures while a Gnaw or a Shard plays (wormBones, every 0.2 s): Gnaw, how far the drawn mouth is
+-- from the stone tail's surface over the chew and twist; Shard, how far the saw wrist is from the cut (tailCut, captured
+-- at the start) over the strokes. Summarised in the log at the tear.
+function BRK.measure(b, T)
+    if not b.posed or G.now < (b.mAt or 0) then return end
+    b.mAt = G.now + 0.2
+    local m = b.meas or { n = 0, sum = 0, max = -1e9, min = 1e9, live = 0, liveMax = -1e9 }
+    b.meas = m
+    local ok, bones = pcall(wum.render.wormBones, b.slot)
+    if not ok or type(bones) ~= "table" then return end
+    local d, live = nil, nil
+    if b.tech == "gnaw" and T >= b.spec.chew[1] and T < b.tear then
+        local mo = BRK.lips(bones)
+        local pts = b.tail
+        if b.liftAng and b.liftAng ~= 0 then
+            pts = {}
+            for i, p in ipairs(b.tail) do pts[i] = BRK.lifted(b, p, b.liftAng) end
+        end
+        if mo then d = BRK.tailGap(pts, mo); live = sqrt((mo[1] - b.mouth[1]) ^ 2 + (mo[2] - b.mouth[2]) ^ 2 + (mo[3] - b.mouth[3]) ^ 2) end
+    elseif b.tech == "shard" and T >= b.spec.saw and T < b.tear then
+        local hand = bones.wrist_right
+        local x, y, z = U.vx(hand)
+        local j = b.tail[1]
+        if x then
+            d = sqrt((x - j[1]) ^ 2 + (y - j[2]) ^ 2 + (z - j[3]) ^ 2)
+            local cx, cy, cz = U.vx(bones.tailCut)
+            if cx then live = sqrt((x - cx) ^ 2 + (y - cy) ^ 2 + (z - cz) ^ 2) end
+            local t = b.cutTop
+            if t then
+                local sd = sqrt((x - t[1]) ^ 2 + (y - t[2]) ^ 2 + (z - t[3]) ^ 2)
+                m.sn, m.ss, m.smax = (m.sn or 0) + 1, (m.ss or 0) + sd, max(m.smax or 0, sd)
+            end
+        end
+    end
+    if d then
+        m.n, m.sum, m.max, m.min = m.n + 1, m.sum + d, max(m.max, d), min(m.min, d)
+        if live then m.live, m.liveMax = m.live + live, max(m.liveMax, live) end
+    end
+end
+function BRK.measureLog(b)
+    local m = b.meas
+    if not m or m.n == 0 then BRK.log("%s measure: no samples", b.tech); return end
+    if b.tech == "gnaw" then
+        BRK.log("gnaw mouth on the tail: %d samples, gap to the stone's surface mean %.2f min %.2f max %.2f (drawn lips to the planned mouth mean %.2f max %.2f)",
+            m.n, m.sum / m.n, m.min, m.max, m.live / m.n, m.liveMax)
+    else
+        BRK.log("shard saw hand (right wrist, side %d) to the cut (tailCut): %d samples, mean %.2f min %.2f max %.2f; to the live stump cap mean %.2f max %.2f",
+            b.sawSide or 0, m.n, m.sum / m.n, m.min, m.max, m.live / m.n, m.liveMax)
+        if m.sn then BRK.log("shard saw hand to the saw's cut (the top of the stone %.1f along from the tailCut): mean %.2f max %.2f", BRK.SHARD.cutAt, m.ss / m.sn, m.smax) end
+    end
+end
+
+-- The technique fan's choice (a look-alike of the HUD fan: the aim pitch in the same bands, read every frame of the
+-- armed window), logged against the technique the sim then plays.
+function BRK.fanBand(aim)
+    local deg = (tonumber(aim) or 0) * 180 / pi
+    if deg > 40 then return "shard" elseif deg > 10 then return "heave" elseif deg > -25 then return "rend" end
+    return "gnaw"
+end
+function BRK.fanUpdate()
+    local a = BRK.arm
+    if not a then return end
+    if G.tick > a.tEnd + 10 then BRK.arm = nil; return end
+    local w = G.byslot[a.slot]
+    if w and w.aim then a.aim, a.band, a.frames = tonumber(w.aim), BRK.fanBand(w.aim), (a.frames or 0) + 1 end
+end
+
 -- ---------------------------------------------------------------- the frame
 function BRK.time(b)
     if G.tick ~= b.lastTick then b.lastTick, b.frac = G.tick, 0
@@ -3165,6 +3735,30 @@ function BRK.beats(b, T)
             PT.burst({ x = j[1], y = j[2], z = j[3], gy = j[2] }, 0.18 + 0.08 * i)
         end
     end
+    if b.tech == "gnaw" then
+        for i, ck in ipairs(b.spec.crunch) do
+            if T >= ck and not ev["c" .. i] then
+                ev["c" .. i] = true
+                local m = b.mouth or j
+                BRK.shake = max(BRK.shake, 0.7)
+                AU.play("crunch", 0.9, 1.05 + 0.1 * i, { x = m[1], y = m[2], z = m[3] })
+                PT.burst({ x = m[1], y = m[2], z = m[3], gy = j[2] }, 0.14)
+            end
+        end
+    elseif b.tech == "shard" and b.sawAmp and b.sawAmp > 0 and b.sawAt and T < b.tear then
+        -- a rasp and sand sparks at each turn of the stroke
+        local side = (b.sawAt[1] - (b.junction or j)[1]) * -b.axis[3] + (b.sawAt[3] - (b.junction or j)[3]) * b.axis[1]
+        local sg = side > 0 and 1 or -1
+        if b.sawSg and sg ~= b.sawSg then
+            local p = b.sawAt
+            AU.play("sand_grind", 0.35, 1.5 + 0.2 * math.random(), { x = p[1], y = p[2], z = p[3] })
+            for _ = 1, floor(5 * CFG.fxk.parts) do
+                PT.spawn(1, p[1], p[2] - 1.5, p[3], U.rand(-14, 14), U.rand(8, 26), U.rand(-14, 14), U.rand(0.3, 0.6), U.rand(0.5, 0.9),
+                    0xFFE2A0, 1, -1.5, 0.3, 0, "additive")
+            end
+        end
+        b.sawSg = sg
+    end
     if T >= b.tear and not b.torn then BRK.tearNow(b, "timeline") end
     if b.torn and not ev.toll and b.hp1 and T >= b.tear + 45 and not BRK.toll[b.team] then
         ev.toll = true
@@ -3204,19 +3798,21 @@ function BRK.updateFlying()
         if not hit and water and p1[2] < water then hit = { p1[1], water, p1[3] } end
         if hit or f.age > 4 then
             hit = hit or p1
-            BRK.shatter(hit)
+            if f.onHit then f.onHit(hit, f) else BRK.shatter(hit) end
             if f.mesh then pcall(wum.draw.freeMesh, f.mesh) end
             table.remove(BRK.flying, i)
-            BRK.log("tail shattered at %.1f,%.1f,%.1f after %.2f s", hit[1], hit[2], hit[3], f.age)
+            BRK.log("%s landed at %.1f,%.1f,%.1f after %.2f s", f.kind or "tail", hit[1], hit[2], hit[3], f.age)
         else
             f.at = p1
+            if f.trail then f.trail(f) end
         end
     end
 end
 
 -- The stone tail turns back to sand: grains thrown out, chips of stone, a dust cloud rolling low.
-function BRK.shatter(p)
-    local k = CFG.fxk.parts
+function BRK.shatter(p, size)
+    size = size or 1
+    local k = CFG.fxk.parts * size
     for _ = 1, floor(90 * k) do
         local a = math.random() * 6.28
         local sp = U.rand(20, 75)
@@ -3235,9 +3831,9 @@ function BRK.shatter(p)
         PT.spawn(2, p[1] + cos(a) * 5, p[2] + U.rand(0, 5), p[3] + sin(a) * 5, cos(a) * sp, U.rand(3, 14), sin(a) * sp,
             U.rand(1.8, 3.2), U.rand(8, 15), 0xD8B987, U.rand(0.4, 0.65), 0.02, 0.9, 1.8)
     end
-    AU.play("crunch", 1, 0.7, { x = p[1], y = p[2], z = p[3] })
-    AU.play("dust_burst", 1, 0.8, { x = p[1], y = p[2], z = p[3] })
-    BRK.shake = max(BRK.shake, 0.6)
+    AU.play("crunch", size, 0.7 + 0.5 * (1 - size), { x = p[1], y = p[2], z = p[3] })
+    AU.play("dust_burst", size, 0.8, { x = p[1], y = p[2], z = p[3] })
+    BRK.shake = max(BRK.shake, 0.6 * size)
 end
 
 -- The camera for one frame. Returns a pose {px.., tx.., fov} or nil.
@@ -3355,6 +3951,11 @@ function BRK.finish(b, why)
     if b.tube and b.tube.kept and b.tech == "heave" then
         local st = BRK.heaveStone(b, b.tear + 40)
         if st then BRK.stubs[#BRK.stubs + 1] = { mesh = b.tube.mesh, m = BRK.model(nil, st.cols[1], st.cols[2], st.cols[3], st.piv, st.at), slot = b.slot } end
+    elseif b.tube and not b.tube.thrown and b.tube.mesh and b.torn and (b.tech == "gnaw" or b.tech == "shard") then
+        -- the tail stays lying where it parted, for the rest of the match
+        b.tube.kept = true
+        local h = (b.posed and b.lastHold) or BRK.parted(b, 1)
+        BRK.stubs[#BRK.stubs + 1] = { mesh = b.tube.mesh, m = BRK.model(nil, h.cols[1], h.cols[2], h.cols[3], h.piv or b.tube.grip, h.at), slot = b.slot }
     elseif b.tube and not b.tube.thrown and b.tube.mesh then
         if b.torn and b.tech == "rend" then
             -- never thrown (the camera off, or an early end): the tail stays where it fell
@@ -3364,7 +3965,8 @@ function BRK.finish(b, why)
             pcall(wum.draw.freeMesh, b.tube.mesh)
         end
     end
-    if b.torn and b.tech == "rend" and b.stumps then BRK.finalStone({ tech = "rend", tail = b.tail, slot = b.slot, id = b.id, feet = b.feet, yaw = b.yaw }) end
+    if b.shard and b.shard.mesh and not b.shard.flung then pcall(wum.draw.freeMesh, b.shard.mesh); b.shard.mesh = nil; b.shardM = nil end
+    if b.torn and b.tech ~= "heave" and b.stumps then BRK.finalStone({ tech = "rend", tail = b.tail, slot = b.slot, id = b.id, feet = b.feet, yaw = b.yaw }) end
     BRK.log("show over (%s) at T=%.1f, client tick %.0f", why, b.T, G.tick)
 end
 
@@ -3422,6 +4024,7 @@ function BRK.update()
     BRK.flash = max(0, BRK.flash - G.dt / 0.15)
     if not BRK.rel then BRK.wipe = 0 end    -- set again below, each frame a wipe runs
     BRK.updateFlying()
+    BRK.fanUpdate()
     if BRK.co then
         local ok, err = coroutine.resume(BRK.co)
         if not ok then U.warn("sandtide: brk planner: " .. tostring(err)); BRK.co = nil
@@ -3456,8 +4059,9 @@ function BRK.update()
             b.gripW = { b.tube.origin[1] + g[1], b.tube.origin[2] + g[2], b.tube.origin[3] + g[3] }
         end
     end
-    -- Rend swaps the engine's tail for the stone one when the body starts to turn (the stone stays where it lay)
-    if b.tech == "rend" and b.posed and b.tube and not b.swapped and T >= (b.spec.swap or 20) then
+    -- Rend, Gnaw and Shard swap the engine's tail for the stone one when the body starts to turn (the stone stays where
+    -- it lay)
+    if b.tech ~= "heave" and b.posed and b.tube and not b.swapped and T >= (b.spec.swap or 20) then
         b.swapped = BRK.setStump(b.slot, true)
     end
     -- the staging
@@ -3482,9 +4086,18 @@ function BRK.update()
             local st = BRK.heaveStone(b, T)
             if st then hold = { at = st.at, cols = st.cols, piv = st.piv } end
         end
+    elseif (b.tech == "gnaw" or b.tech == "shard") and b.gripW and (b.swapped or not b.posed) then
+        if b.tech == "gnaw" then spec, hold = BRK.stageGnaw(b, T) else spec, hold = BRK.stageShard(b, T) end
+        -- upright (no poses): the engine's own tail until the tear, then the stone, parted
+        if not b.posed and T < b.tear then hold = nil end
+        if hold then b.lastHold = hold end
+        if b.tech == "gnaw" and b.torn and not b.spatAt and T >= b.tear + b.spec.spit then b.spatAt = T; BRK.spit(b) end
+        BRK.measure(b, T)
+        if b.torn and not b.measLogged then b.measLogged = true; BRK.measureLog(b) end
     elseif b.tail and b.posed then
-        spec = { frames = 4 }    -- st-11b: Gnaw and Shard
+        spec = { frames = 4 }
     end
+    if b.tail then b.junction = b.junction or { b.tail[1][1], b.tail[1][2], b.tail[1][3] } end
     b.hold = hold
     if spec and b.posed and not b.done then
         b.lastSpec = spec
@@ -3517,12 +4130,14 @@ function BRK.update()
 end
 
 function BRK.drawWorld()
-    local sand = TX.get("sand_albedo", { wrap = "repeat" })
     local lit = { lit = true, ambient = 0.5, cull = false }
-    for _, s in ipairs(BRK.stubs) do pcall(wum.draw.mesh, s.mesh, sand, s.m, 0xffffffff, lit) end
+    -- the stone tails are drawn untextured: their vertex colours carry the worm's skin under the crust
+    for _, s in ipairs(BRK.stubs) do pcall(wum.draw.mesh, s.mesh, nil, s.m, 0xffffffff, lit) end
+    local glass = {}
     for _, f in ipairs(BRK.flying) do
         f.m = BRK.model(f.m, f.cols[1], f.cols[2], f.cols[3], f.piv, f.at)
-        pcall(wum.draw.mesh, f.mesh, sand, f.m, 0xffffffff, lit)
+        if f.kind == "glass" then glass[#glass + 1] = f
+        else pcall(wum.draw.mesh, f.mesh, nil, f.m, 0xffffffff, lit) end
     end
     local b = BRK.cur
     if b and b.tube and b.hold and not b.tube.thrown and not (b.done and b.tube.kept) then
@@ -3531,8 +4146,11 @@ function BRK.drawWorld()
         local at = h.at
         if h.lift and h.lift > 0 then at = { at[1], at[2] + h.lift * 6, at[3] } end
         b.m = BRK.model(b.m, h.cols[1], h.cols[2], h.cols[3], piv, at)
-        pcall(wum.draw.mesh, b.tube.mesh, sand, b.m, 0xffffffff, lit)
+        pcall(wum.draw.mesh, b.tube.mesh, nil, b.m, 0xffffffff, lit)
     end
+    -- the see-through glass last (Shard's in the hand, then flung)
+    if b and b.shardM and b.shard and b.shard.mesh then pcall(wum.draw.mesh, b.shard.mesh, nil, b.shardM, 0xffffffff, BRK.GLASS_OPTS) end
+    for _, f in ipairs(glass) do pcall(wum.draw.mesh, f.mesh, nil, f.m, 0xffffffff, BRK.GLASS_OPTS) end
 end
 
 function BRK.drawHud()
@@ -3542,8 +4160,33 @@ function BRK.drawHud()
         pcall(wum.draw.hudRect, 0, 0, W, bh, U.col(0x000000, 0.92), true)
         pcall(wum.draw.hudRect, 0, H - bh, W, H, U.col(0x000000, 0.92), true)
     end
+    BRK.drawShardHud()
     if BRK.flash > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xFFF3DA, 0.55 * BRK.flash), true) end
     if BRK.wipe > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, U.sat(BRK.wipe)), true) end
+end
+
+-- Shard: a glint where the hourglass sits and a streak from it to the glass as it leaves into the world (0.3 s).
+function BRK.drawShardHud()
+    local b = BRK.cur
+    local S = b and b.shard
+    if not (S and S.hud and b.shardAt and not b.done) then return end
+    local u = (b.T - b.spec.fly[1]) / 15
+    if u < 0 or u > 1 then return end
+    local hx, hy = S.hud[1], S.hud[2]
+    local a = 1 - U.smooth(u)
+    local s = G.sh / 1080
+    local r = (14 + 30 * U.outCubic(u)) * s
+    pcall(wum.draw.hudLine, hx - r, hy, hx + r, hy, U.col(0xFFFFFF, a), 2.5 * s)
+    pcall(wum.draw.hudLine, hx, hy - r, hx, hy + r, U.col(0xFFFFFF, a), 2.5 * s)
+    pcall(wum.draw.hudLine, hx - r * 0.5, hy - r * 0.5, hx + r * 0.5, hy + r * 0.5, U.col(0xDDF2FF, a * 0.7), 1.5 * s)
+    pcall(wum.draw.hudLine, hx - r * 0.5, hy + r * 0.5, hx + r * 0.5, hy - r * 0.5, U.col(0xDDF2FF, a * 0.7), 1.5 * s)
+    if wum.render.worldToScreen then
+        local at = b.shardAt
+        local ok, sx, sy = pcall(wum.render.worldToScreen, { x = at[1], y = at[2], z = at[3] })
+        if ok and type(sx) == "number" and type(sy) == "number" then
+            pcall(wum.draw.hudLine, hx, hy, sx, sy, U.col(0xEAF7FF, 0.8 * a), 3 * s)
+        end
+    end
 end
 
 -- The hourglass steps aside while the show runs (HG.update).
