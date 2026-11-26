@@ -45,7 +45,8 @@ do
 
   local function read(key)
     local ok, v = pcall(wum.config.get, key)
-    return sanitize(key, ok and v or nil)
+    if not ok then v = nil end   -- not `ok and v or nil`: that turns a stored false into the default
+    return sanitize(key, v)
   end
 
   -- The current value of a setting (cached; the poll below refreshes it).

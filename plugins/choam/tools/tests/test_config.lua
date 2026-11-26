@@ -95,4 +95,9 @@ mock4.frames(45)
 ns4.U.dlog("shown")
 eq(debugLogs(mock4), 1, "dlog logs while Debug hooks is on")
 
+---------------------------------------------------------------- a stored false is not the default
+local _, mock5, ns5 = T.boot({config = {sounds = false, showChip = false}})
+eq(ns5.CFG.get("sounds"), false, "a bool setting stored as false reads false (its default is true)")
+eq(ns5.CFG.get("showChip"), false, "a second bool setting stored as false reads false")
+
 T.finish("test_config")

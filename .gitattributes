@@ -44,3 +44,9 @@ plugins/choam/tools/data/*.json text eol=lf
 plugins/choam/tools/tests/*.lua text eol=lf
 plugins/choam/tools/tests/*.py text eol=lf
 plugins/choam/tools/tests/fixtures/net/*.json text eol=lf
+# CHOAM art (plugins/choam/tools/make_*.py --check compares bytes)
+plugins/choam/mod/fonts/*.json text eol=lf
+plugins/choam/mod/fonts/OFL.txt text eol=lf
+plugins/choam/tools/fonts.lock.json text eol=lf
+plugins/choam/mod/textures/ui/*.png binary
+plugins/choam/mod/sounds/*.wav binary
