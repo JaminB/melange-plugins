@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 60,
+  "serial": 61,
   "plugins": [
     {
       "id": "bloodsand",
@@ -964,7 +964,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "Adds the Sandworms game style, played with the Kindjal weapons. At 3:00 the hourglass empties and every worm below the sand line has its tail turned to sand: it keeps its turns and can aim and fire, but it can never move again. At 5:00 the water rises. Content mod: every player in an online match needs it.",
+      "description": "Adds the Sandworms game style, played with the Kindjal weapons. Each team has its own 3:00 hourglass that runs only on its own turns. When a team's glass empties, its worms below the sand line have their tails turned to sand, but a cursed worm can tear its tail off and walk again, slower. At 5:00 the water rises. Content mod: every player in an online match needs it.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/sandtide",
       "licence": "MIT",
       "categories": [

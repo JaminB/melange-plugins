@@ -1,3 +1,19 @@
+## 1.1.0
+
+Sandtide's chess clock, and breaking out. Needs Melange 0.18.0 or later and Kindjal 1.3.1 or later.
+
+- Every team has its own 3:00 hourglass, which runs only on its own turns. When it empties, that team's worms below the
+  sand line are cursed at the end of that turn. The water still rises at 5:00 for everyone.
+- A cursed worm can tear its tail off: JUMP, aim to choose Rend, Heave, Shard or Gnaw, JUMP again. It is then free, walks
+  at 35 % speed, jumps at 60 % and loses half its health. The show ends the turn and is the same on every machine.
+- Hungry sand: a spent team's worms that later rest below the line are cursed too.
+- A new HUD: a pill per team with its time, one shatter per team, a water drop for the round clock and break-out hints.
+- Sandworms is now a Melange mode with match settings (clock, hungry, flag fall, line height, breaking out, technique,
+  walk, jump and health cost) and the presets Chess clock, Quick sands, No escape and Brutal.
+- New player setting: Blood at the tail tear (needs Bloodsand 1.7). A freed worm drags a furrow of sand and leaves a
+  pool; new sounds for the tear, the gnaw, the glass saw and the sand.
+- The first turn is no longer mistaken for an intro by the hourglass.
+
 ## 1.0.2
 
 - A cursed worm stays cursed even when another mod frees it. Kindjal 1.4's Grave Spade execution pins both worms and
