@@ -728,7 +728,12 @@ do
     end
     if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
     SKIN.alpha = base
-    if shown and st == "hover" then SHELL.setTip(inf.tip, x0, math.min(y1 + 6 * s, viewBot - 60 * s)) end
+    if shown and st == "hover" and inf.tip ~= "" then
+      -- under the cell when it fits in the grid, else above it (never over the hovered cell's own steppers; the
+      -- gap above leaves room for the tooltip's baked shadow)
+      local th = #SKIN.wrap(inf.tip, 15 * s, "body", 300 * s, 4) * 20 * s + 20 * s
+      SHELL.setTip(inf.tip, x0, (y1 + 6 * s + th <= viewBot) and (y1 + 6 * s) or (y0 - 16 * s - th))
+    end
     if click then
       if da then
         sel = row.key

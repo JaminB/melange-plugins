@@ -103,6 +103,20 @@ do
     end
   end
 
+  -- The next (dir 1) or previous (dir -1) shown tab, wrapping: Ctrl+Tab and Ctrl+Shift+Tab reach every tab without
+  -- the mouse.
+  function SHELL.cycleTab(dir)
+    local list = SHELL.tabList()
+    if #list == 0 then return nil end
+    local at = 1
+    for i, t in ipairs(list) do
+      if t.id == SHELL.tab then at = i end
+    end
+    local t = list[(at - 1 + (dir < 0 and -1 or 1)) % #list + 1]
+    SHELL.selectTab(t.id)
+    return t.id
+  end
+
   function SHELL.query()
     return (search.text or ""):lower():match("^%s*(.-)%s*$")
   end

@@ -125,6 +125,8 @@ do
       elseif not W.focused() then SHELL.setOpen(false) end
     elseif p.ctrl and key == "F" and not p["repeat"] then
       SHELL.focusSearch()
+    elseif p.ctrl and key == "TAB" then
+      SHELL.cycleTab(p.shift and -1 or 1)
     elseif p.ctrl and not W.focused() and (key == "Z" or key == "Y") and not p["repeat"] then
       if key == "Z" and not p.shift then ST.undo() else ST.redo() end
     elseif not p.ctrl and not p.alt and not p.shift and not p["repeat"] and bare(CFG.hotkeyKey()) == key then

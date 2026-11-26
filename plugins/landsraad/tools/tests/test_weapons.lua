@@ -431,4 +431,53 @@ do
   H.noErrors(mock, "budget")
 end
 
+-- 16. Ctrl+Tab and Ctrl+Shift+Tab move between the tabs (the grid is reachable without the mouse)
+do
+  local _, mock, ns = H.load()
+  mock.hotkey("F8")
+  mock.frame()
+  local order = {}
+  for _, t in ipairs(ns.SHELL.tabList()) do order[#order + 1] = t.id end
+  local start = ns.SHELL.tab
+  key(mock, "TAB", {ctrl = true})
+  check(ns.SHELL.tab ~= start, "Ctrl+Tab moves to the next tab")
+  local seen = {}
+  for _ = 1, #order do
+    seen[ns.SHELL.tab] = true
+    key(mock, "TAB", {ctrl = true})
+  end
+  check(seen.weapons and ns.SHELL.tab ~= nil, "Ctrl+Tab reaches the Weapons tab and wraps")
+  local before = ns.SHELL.tab
+  key(mock, "TAB", {ctrl = true})
+  key(mock, "TAB", {ctrl = true, shift = true})
+  check(ns.SHELL.tab == before, "Ctrl+Shift+Tab goes back")
+  check(mock.rules.writes == 0 or mock.rules.writes == nil, "no rule was written by the keys")
+  H.noErrors(mock, "tab keys")
+end
+
+-- 17. a cell's tooltip never covers the hovered cell: under it when it fits in the grid, else above it
+do
+  local _, mock, ns = openWeapons()
+  local cells = {}
+  for _, r in ipairs(mock.regions()) do
+    if r.id:find("^wpn%.cell%.") then cells[#cells + 1] = r end
+  end
+  local checked, above = 0, 0
+  for _, cr in ipairs(cells) do
+    mock.cursorPos = {cr.x0 + 10, cr.y0 + 10}
+    mock.frame()
+    local nines = mock.drawOf("hudNine")
+    local tip = nines[#nines]                      -- the tooltip is drawn last
+    if tip and H.drawn(mock, ":") then
+      checked = checked + 1
+      local ty0, ty1 = tip.args[2], tip.args[4]
+      check(ty1 <= cr.y0 + 1 or ty0 >= cr.y1 - 1, "the tooltip of " .. cr.id .. " does not cover it: " .. ty0 .. ".." .. ty1 .. " cell " .. cr.y0 .. ".." .. cr.y1)
+      if ty1 <= cr.y0 + 1 then above = above + 1 end
+    end
+  end
+  check(checked >= 3, "tooltips were checked on several cells: " .. checked)
+  mock.cursorPos = {5, 5}
+  H.noErrors(mock, "tooltip")
+end
+
 H.finish("test_weapons")

@@ -1853,6 +1853,20 @@ do
     end
   end
 
+  -- The next (dir 1) or previous (dir -1) shown tab, wrapping: Ctrl+Tab and Ctrl+Shift+Tab reach every tab without
+  -- the mouse.
+  function SHELL.cycleTab(dir)
+    local list = SHELL.tabList()
+    if #list == 0 then return nil end
+    local at = 1
+    for i, t in ipairs(list) do
+      if t.id == SHELL.tab then at = i end
+    end
+    local t = list[(at - 1 + (dir < 0 and -1 or 1)) % #list + 1]
+    SHELL.selectTab(t.id)
+    return t.id
+  end
+
   function SHELL.query()
     return (search.text or ""):lower():match("^%s*(.-)%s*$")
   end
@@ -3140,7 +3154,12 @@ do
     end
     if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
     SKIN.alpha = base
-    if shown and st == "hover" then SHELL.setTip(inf.tip, x0, math.min(y1 + 6 * s, viewBot - 60 * s)) end
+    if shown and st == "hover" and inf.tip ~= "" then
+      -- under the cell when it fits in the grid, else above it (never over the hovered cell's own steppers; the
+      -- gap above leaves room for the tooltip's baked shadow)
+      local th = #SKIN.wrap(inf.tip, 15 * s, "body", 300 * s, 4) * 20 * s + 20 * s
+      SHELL.setTip(inf.tip, x0, (y1 + 6 * s + th <= viewBot) and (y1 + 6 * s) or (y0 - 16 * s - th))
+    end
     if click then
       if da then
         sel = row.key
@@ -3797,6 +3816,8 @@ do
       elseif not W.focused() then SHELL.setOpen(false) end
     elseif p.ctrl and key == "F" and not p["repeat"] then
       SHELL.focusSearch()
+    elseif p.ctrl and key == "TAB" then
+      SHELL.cycleTab(p.shift and -1 or 1)
     elseif p.ctrl and not W.focused() and (key == "Z" or key == "Y") and not p["repeat"] then
       if key == "Z" and not p.shift then ST.undo() else ST.redo() end
     elseif not p.ctrl and not p.alt and not p.shift and not p["repeat"] and bare(CFG.hotkeyKey()) == key then
