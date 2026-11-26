@@ -2627,10 +2627,12 @@ do
     if not canEdit() then return nil, "not-host" end
     if #items >= MAX_ITEMS then return nil, "full" end
     local n = {kind = it.kind, url = it.url, file = it.file, title = it.title, duration = it.duration, live = it.live,
-      by = it.by, byId = it.byId, id = nextId}
+      by = it.by, byId = it.byId, untitled = it.untitled, id = nextId}
     nextId = nextId + 1
     table.insert(items, U.clamp(math.tointeger(index) or #items + 1, 1, #items + 1), n)
     changed()
+    -- removed before its title came: the lookup may have ended while it was out of the queue, so look it up again
+    if n.untitled then lookUpTitle(n.byId or "", n.url) end
     return n
   end
 

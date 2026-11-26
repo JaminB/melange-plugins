@@ -598,6 +598,30 @@ do
   check(#errors(ms) == 0, "no errors: " .. table.concat(errors(ms), "; "))
 end
 
+-- 10. An item removed before its title lookup finished and then put back gets its title (found in game: it stayed
+-- "YouTube video" when the lookup ended while the item was out of the queue).
+do
+  local ms = runParty({"A", "B"}, 1)
+  local A, B = ms[1], ms[2]
+  A.ns.QUEUE.add(VID[2])
+  step(ms, 30)
+  local n0 = #A.mock.resolves
+  local id = idOf(A, 2)
+  check(A.ns.QUEUE.find(id).untitled, "its title is still coming")
+  check(B.ns.PARTY.requestRemove(id) == true, "B removes it")
+  step(ms, 30)
+  A.mock.resolveDone({items = {{title = "Late Title", duration = 61}}}, n0)   -- the lookup ends while it is out
+  check(A.ns.PARTY.undoLast() == true, "the host puts it back")
+  step(ms, 5)
+  check(#A.mock.resolves == n0 + 1 and A.mock.resolves[n0 + 1].url == canon(2), "a new title lookup")
+  A.mock.resolveDone({items = {{title = "Late Title", duration = 61}}})
+  step(ms, 40)
+  local it = A.ns.QUEUE.items()[indexOfUrl(A, 2)]
+  check(it.title == "Late Title" and not it.untitled and B.ns.QUEUE.items()[indexOfUrl(B, 2)].title == "Late Title",
+    "the put-back item has its title on both")
+  check(#errors(ms) == 0, "no errors: " .. table.concat(errors(ms), "; "))
+end
+
 os.remove(OLD)
 if fails > 0 then
   io.stderr:write("test_shared: " .. fails .. " check(s) failed\n")
