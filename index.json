@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 60,
+  "serial": 61,
   "plugins": [
     {
       "id": "bloodsand",
@@ -398,7 +398,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "Client-side watch parties: the lobby host plays YouTube videos, playlists or magnet links in a themed in-game player, synced for every player with Holo, and anyone in the party can add to the queue. With Melange 0.13 or later, play songs from your Spotify library for the party, each listener on their own Premium; Melange 0.14 adds sign-in in the game. Needs Melange 0.12 and its media pack.",
+      "description": "Client-side watch parties: the lobby host plays YouTube videos, playlists or magnet links in an in-game player, synced for every player with Holo; anyone can add to and remove from the queue. Party music from Spotify (Melange 0.13+) or YouTube, SoundCloud, Bandcamp, archive.org and radio links (Melange 0.18). Needs the media pack.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/holo",
       "licence": "MIT",
       "categories": [
@@ -429,9 +429,9 @@
         },
         {
           "path": "plugins/holo/screenshots/4.jpg",
-          "sha256": "2bdfc06e60831134cb868d95d9e5064ca065ec92e60771bee23d7b779a7aa635",
-          "size": 267022,
-          "caption": "Set up the party from the menus: paste YouTube or magnet links into the queue"
+          "sha256": "2e18470b77c7ae38f7d91665edb0c9bd33c33170010f01a39c28ee1a2e28c769",
+          "size": 149942,
+          "caption": "The Music tab: a YouTube link plays for the whole lobby, with its video behind"
         },
         {
           "path": "plugins/holo/screenshots/5.jpg",

@@ -15,6 +15,7 @@ do
     musicDuringVideo = {"enum", "pause", {"pause", "play"}},
     musicVolume = {"int", 60, 0, 100},
     gameMusic = {"enum", "mute", {"mute", "duck", "keep"}},
+    musicVideo = {"enum", "off", {"off", "tile", "backdrop"}},
     musicFollow = {"bool", true},
     musicChip = {"bool", true},
     uiScale = {"int", 100, 80, 130},

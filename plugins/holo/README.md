@@ -4,7 +4,8 @@ Client-side watch parties for Worms Ultimate Mayhem. In an online lobby the host
 magnet links; every player who has Holo sees the same video in a themed in-game player, kept in sync with the host. It
 also works offline as a solo player. Needs Melange 0.12.0 or later and, for video, its media pack. With Melange 0.13.0
 or later the party can also play Spotify music: each listener hears it on their own Spotify account. With Melange
-0.14.1 you sign in to Spotify right in the game.
+0.14.1 you sign in to Spotify right in the game. With Melange 0.18.0 the music queue also plays links from YouTube,
+SoundCloud, Bandcamp and archive.org, and internet radio, without Spotify.
 
 ## Using it
 
@@ -71,6 +72,28 @@ song starts, which plays on your Spotify again. To keep your own music for longe
 video plays the host's music pauses (setting "Spotify music while a video plays"), and the game music stays silent while
 party music plays.
 
+## Music from links (Melange 0.18+)
+
+The **Music** tab takes a pasted link (the box under "Up next") or a search (**Search** on internet radio or archive.org,
+then **+** on a result). Everyone in the lobby with Holo hears the same song in step with the host; no account is needed.
+Spotify songs and link songs share one queue, with repeat, a one-time shuffle, a volume slider and **Mute here**.
+
+| Source | What works | Terms |
+|---|---|---|
+| YouTube | songs, playlists, live streams | YouTube's terms apply to what you play; the audio streams from YouTube to you |
+| SoundCloud | tracks and sets, by link | plays only what SoundCloud serves to anyone with the link |
+| Bandcamp | tracks and albums, by link | same: Bandcamp's free streams |
+| archive.org | items and albums, by link or search | public-domain and openly licensed items; each item has its own licence |
+| Internet radio | live stations, by search | the station's own stream; no recording |
+
+Holo does not download or save any of it, and has no network code: Melange's media helper fetches the stream on each
+listener's machine. The host's Holo checks every added link (sets and playlists expand to at most 50 songs) before it
+joins the queue. Adding by link needs the media pack; when it is too old for a source (radio, SoundCloud) the panel
+shows **Update the media pack**, and pressing it is the consent to download it (the pack's size and source are shown
+first). Spotify keeps working as before. Setting "Game music while party music plays" is mute (default), duck (Melange
+0.18) or keep. The setting "Video behind party music" can show the song's video as a small tile or behind the Music
+tab (YouTube songs only); a party video always takes priority and pauses the music.
+
 ## What gets downloaded, and from where
 
 Holo itself contains no video code. Melange core provides it, only after you press Download in the panel (it shows the
@@ -91,6 +114,10 @@ panel remove everything.
   comfortable with that.
 - YouTube links go to YouTube from your machine; the helper never receives anything a mod or another player sends as an
   option, only parsed video ids.
+- Link music: the media helper on your machine contacts the music site (YouTube, SoundCloud, Bandcamp, archive.org or a
+  radio station) for what you play, and that site sees your IP address, as with any player. Other party members receive
+  only the title, artist, length, kind and link of what a member adds, and the name of who added it. Radio search and
+  archive.org search send your search words to that service. Nothing is sent when you do not use these features.
 - Between players Holo sends only small playback messages (position, play state, queue) over the game's Steam
   connection, to lobby members who also run Holo. Logs exported by Melange redact links, magnets and infohashes.
 - **Spotify** (only if you use it): the sign-in happens in your browser on Spotify's own page, and only after you click

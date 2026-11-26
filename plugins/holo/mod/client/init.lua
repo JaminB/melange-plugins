@@ -4,7 +4,7 @@
 -- of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, CFG, NET, PARTY, QUEUE, SPOT, MUSIC, TAPE, MEDIA, LAYOUT, SKIN, W, PUI, SETUP, MUI, MAIN = {}, {}, {}, {}, {},
   {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-local VERSION = "1.2.0"
+local VERSION = "1.3.0"
 
 if not (wum and wum.media and wum.peer and wum.input and wum.draw and wum.draw.hudNine) then
   wum.log.warn("Holo needs Melange 0.12.0 or later (wum.media, wum.peer, wum.input and wum.draw.hudNine); not started")
@@ -207,6 +207,7 @@ do
     musicDuringVideo = {"enum", "pause", {"pause", "play"}},
     musicVolume = {"int", 60, 0, 100},
     gameMusic = {"enum", "mute", {"mute", "duck", "keep"}},
+    musicVideo = {"enum", "off", {"off", "tile", "backdrop"}},
     musicFollow = {"bool", true},
     musicChip = {"bool", true},
     uiScale = {"int", 100, 80, 130},
@@ -4986,6 +4987,9 @@ do
   local probe = nil                  -- host: {i, p, pid, at}
   local probed = {}                  -- host: item id -> true (one probe per song)
   local applied = {}                 -- the volume sent to the player
+  local vfail = nil                  -- {want, mode, at}: p:video(want) was refused (nothing is asked again at once)
+  local vwhy = nil                   -- why the picture is not on: "busy", "party" or nil
+  local sized = nil                  -- the last p:size sent: "wxh"
   local selfAt = -1e9
 
   local function pack()
@@ -5027,7 +5031,7 @@ do
 
   local function close(reason)
     if p then pcall(p.close, p) end
-    p, pid, cur, pst, loaded, applied = nil, nil, nil, nil, false, {}
+    p, pid, cur, pst, loaded, applied, sized, vwhy = nil, nil, nil, nil, false, {}, nil, nil
     if reason then why = reason end
   end
 
@@ -5043,6 +5047,10 @@ do
   function MEDIA.claim(owner)
     if owner == "video" then
       if not TAPE.phaseB() and (p or probe) then TAPE.release("video") end
+      -- Phase B: the picture is one per mod, so the music's goes back before the party's video opens
+      if TAPE.phaseB() and p and cur and cur.vid then
+        if pcall(p.video, p, false) then cur.vid, sized = false, nil end
+      end
       return true
     end
     if TAPE.phaseB() then return true end
@@ -5074,6 +5082,84 @@ do
     local v = TAPE.volume()
     if TAPE.ducked() then v = math.floor(v * DUCK + 0.5) end
     return v
+  end
+
+  ---------------------------------------------------------------- background video (design 5.6)
+
+  local VMODES = {off = true, tile = true, backdrop = true}
+
+  -- The per-listener pref musicVideo: "off" (default, audio-only on Phase B), "tile" or "backdrop".
+  function TAPE.videoMode()
+    local m = U.pref("musicVideo", CFG.get("musicVideo"))
+    return VMODES[m] and m or "off"
+  end
+
+  function TAPE.setVideoMode(m)
+    if not VMODES[m] then return nil, "mode" end
+    U.setPref("musicVideo", m)
+    vfail = nil
+    return true
+  end
+
+  -- The video modes only apply to YouTube songs; the other kinds have no picture.
+  function TAPE.videoItem(it)
+    return it ~= nil and it.k ~= nil and MUSIC.KIND_NAME[it.k] == "youtube"
+  end
+
+  local function partyVideo() return PARTY.active() and PARTY.player() ~= nil end
+
+  -- Should the music player show a picture now? Not while the party's video holds the picture.
+  local function wantsVideo(it)
+    return TAPE.videoMode() ~= "off" and TAPE.videoItem(it) and not partyVideo()
+  end
+
+  -- True while the music player has a picture (Phase A: always, for YouTube; Phase B: after p:video(true)).
+  function TAPE.hasVideo()
+    if not p or not cur or cur.live then return false end
+    return cur.B and cur.vid == true or (not cur.B and TAPE.videoItem(MUSIC.current()))
+  end
+
+  -- "party" while the party's video is open and a mode other than off wants the picture; "busy" when Melange
+  -- refused it; nil otherwise.
+  function TAPE.videoWhy()
+    if TAPE.videoMode() == "off" or not TAPE.videoItem(MUSIC.current()) then return nil end
+    if partyVideo() then return "party" end
+    return vwhy
+  end
+  TAPE.VIDEO_LINES = {party = "Video is in use by the party", busy = "Video is in use by the party"}
+
+  -- Tells the decoder the drawn size (p:size), once per change.
+  function TAPE.size(w, h)
+    if not p or not TAPE.hasVideo() then return end
+    w, h = math.floor(w + 0.5), math.floor(h + 0.5)
+    local key = w .. "x" .. h
+    if key == sized or w < 2 or h < 2 then return end
+    sized = key
+    pcall(p.size, p, w, h)
+  end
+
+  -- Draws the picture into a rect; returns the contained picture rect, or nil without a frame yet.
+  function TAPE.drawVideo(x0, y0, x1, y1, o)
+    if not p or not TAPE.hasVideo() or not wum.draw.media then return nil end
+    local ok, a, b, c, d = pcall(wum.draw.media, p, x0, y0, x1, y1, o or {fit = "cover"})
+    if ok and type(a) == "number" then return a, b, c, d end
+    return nil
+  end
+
+  -- Phase B: switches the picture with p:video when the mode or the song changed.
+  local function videoTick(it, now)
+    if not (p and cur and cur.B and not cur.live) then return end
+    local want = wantsVideo(it)
+    if want == (cur.vid == true) then vwhy = nil; return end
+    local mode = TAPE.videoMode()
+    if vfail and vfail.want == want and vfail.mode == mode and vfail.i == cur.i and now - vfail.at < RETRY then return end
+    local ok, r = pcall(p.video, p, want)
+    if ok and r then
+      cur.vid, vwhy, vfail, sized = want, nil, nil, nil
+    else
+      vfail = {want = want, mode = mode, i = cur.i, at = now}
+      vwhy = "busy"
+    end
   end
 
   ---------------------------------------------------------------- reads
@@ -5155,7 +5241,8 @@ do
     local B = TAPE.phaseB()
     local live = it.live == true
     local o = {url = it.uri, paused = true, volume = effVolume(), mute = false}
-    if B then o.audioOnly = true else o.quality = 360 end
+    local vid = B and not live and wantsVideo(it)
+    if B then o.audioOnly = not vid else o.quality = 360 end
     if not live then o.start = math.max(0, MUSIC.position() / 1000) end
     local np, w = wum.media.open(o)
     if not np then
@@ -5166,8 +5253,9 @@ do
       return
     end
     p, pid, loaded, pst = np, playerId(np), false, nil
-    cur = {i = it.id, uri = it.uri, live = live, B = B, e = st.e, s = nil}
+    cur = {i = it.id, uri = it.uri, live = live, B = B, e = st.e, s = nil, vid = vid or false}
     applied = {v = o.volume}
+    sized, vfail, vwhy = nil, nil, nil
     why = nil
     fail = nil
     follow(st)
@@ -5238,6 +5326,7 @@ do
       end
       if cur.live and pst then MUSIC.setIcy(cur.i, pst.icyTitle) end
     end
+    if p then videoTick(it, now) end
     probeTick(now, st)
   end
 
@@ -5446,13 +5535,14 @@ do
   end
 
   -- The minimised pill, at the top of the player's side.
-  function LAYOUT.pillRect()
-    local s = baseScale(winH) * CFG.get("uiScale") / 100
+  function LAYOUT.pillRectFor(W, H, side)
+    local s = baseScale(H) * CFG.get("uiScale") / 100
     local w, h = 300 * s, 56 * s
-    local y0 = MARGIN * s + WIND_OFFSET * baseScale(winH)
-    if LAYOUT.side() == "left" then return MARGIN * s, y0, MARGIN * s + w, y0 + h end
-    return winW - MARGIN * s - w, y0, winW - MARGIN * s, y0 + h
+    local y0 = MARGIN * s + WIND_OFFSET * baseScale(H)
+    if side == "left" then return MARGIN * s, y0, MARGIN * s + w, y0 + h end
+    return W - MARGIN * s - w, y0, W - MARGIN * s, y0 + h
   end
+  function LAYOUT.pillRect() return LAYOUT.pillRectFor(winW, winH, LAYOUT.side()) end
 
   -- What the decoder should render once the rect settled: 422x238 (corner) or 960x540 (half, at most 1280x720),
   -- scaled like the layout.
@@ -5488,6 +5578,36 @@ do
   local function uiFlags()
     local ok, u = pcall(wum.game.ui)
     return ok and type(u) == "table" and u or {}
+  end
+
+  -- The background-video tile (pref musicVideo = "tile"): 256x144 times the scale, on the player's side under the
+  -- now-playing chip (MUI.chipRect: 16 px from the top and the side, 52 px high), or the corner player's size when
+  -- `big`. In a match it starts at the corner player's top (below the wind disc and the worm badge: WIND_OFFSET), and
+  -- under the minimised or idle pill when `pillOn`; outside a match a big tile shrinks (16:9 kept) to end above that
+  -- pill instead. The party's video hides the tile, so the corner player never shares its space.
+  local CHIP_BOTTOM, TILE_GAP = 16 + 52, 8
+  function LAYOUT.tileRect(W, H, side, big, pillOn, inM)
+    local s0 = baseScale(H)
+    local k = CFG.get("uiScale") / 100
+    local s = s0 * k
+    if inM == nil then inM = inMatch() end
+    local w = big and 0.22 * math.min(W, H * 16 / 9) * k or 256 * s
+    local h = w * 9 / 16
+    local gap = TILE_GAP * s
+    local top = CHIP_BOTTOM * s + gap
+    if inM then top = math.max(top, MARGIN * s + WIND_OFFSET * s0 + FRAME * s) end
+    if pillOn then
+      local _, py0, _, py1 = LAYOUT.pillRectFor(W, H, side)
+      if inM then
+        top = math.max(top, py1 + gap)
+      elseif top < py0 and top + h + gap > py0 then
+        h = math.max(py0 - gap - top, 36 * s)
+        w = h * 16 / 9
+      end
+    end
+    local x0
+    if side == "left" then x0 = 16 * s else x0 = W - 16 * s - w end
+    return x0, top, x0 + w, top + h
   end
 
   -- The anchor the table of design 2.4 gives now, or nil to keep the last one (between turns, the Ready? intro).
@@ -6584,6 +6704,8 @@ do
   local lastView = "full"        -- the view a hide fades out from
 
   function PUI.controlsShown() return shown end
+  local pillUp = false           -- a pill (minimised party, or an idle one) was drawn this frame
+  function PUI.pillShown() return pillUp end
 
   ---------------------------------------------------------------- reads
 
@@ -7071,10 +7193,10 @@ do
     local now = U.now()
     local dt = lastT and U.clamp((now - lastT) / 1000, 0, 0.25) or 0
     lastT = now
-    shown = false
+    shown, pillUp = false, false
     if not PARTY.active() then
       hoverSince, ctrlA = nil, 0
-      drawIdle(s)
+      pillUp = drawIdle(s) == true
       return
     end
     local alpha = LAYOUT.alpha()
@@ -7087,6 +7209,7 @@ do
     local view = LAYOUT.view()
     if view == "hidden" then view = lastView else lastView = view end
     if view == "pill" then
+      pillUp = true
       drawPill(s)
     elseif view == "full" then
       drawFull(s, now, dt)
@@ -8952,9 +9075,21 @@ do
   end
   MUI.submitLink = submitLink
 
+  -- The card's backdrop (musicVideo = "backdrop"): the song's video behind the text at 35 % brightness.
+  local function backdrop(x0, y0, x1, y1, s)
+    local it = MUSIC.current()
+    local st = MUSIC.state()
+    if TAPE.videoMode() ~= "backdrop" or not it or st.s == "stop" or not TAPE.hasVideo() then return end
+    TAPE.size(x1 - x0, (x1 - x0) * 9 / 16)
+    SKIN.rect(x0, y0, x1, y1, C.black, SKIN.alpha)
+    local px0, py0 = TAPE.drawVideo(x0, y0, x1, y1, {fit = "cover", alpha = SKIN.alpha})
+    if px0 then SKIN.rect(x0, y0, x1, y1, C.black, 0.65 * SKIN.alpha) end
+  end
+
   local function nowPlaying(x0, y0, x1, s)
     local h = 132 * s
     local pad = 14 * s
+    backdrop(x0, y0, x1, y0 + h, s)
     local host = NET.isHost()
     local st = MUSIC.state()
     local it = MUSIC.current()
@@ -9303,6 +9438,41 @@ do
     if W.clicked("music.chip") then
       PARTY.setSetup(true)
       SETUP.setTab("music")
+    end
+  end
+
+  ---------------------------------------------------------------- the video tile (musicVideo = "tile")
+
+  local tileBig = false           -- a click in pointer mode toggles the corner player's size
+
+  -- The tile's rect now, or nil when it does not show. Hidden: pref not "tile", no YouTube song playing or paused,
+  -- no picture, F9, the aim and fire gate, the pause fade, and while the party's video is open.
+  function MUI.tileRect()
+    if TAPE.videoMode() ~= "tile" or not TAPE.hasVideo() then return nil end
+    local st = MUSIC.state()
+    if st.s == "stop" or LAYOUT.view() == "hidden" or LAYOUT.autoHidden() or LAYOUT.faded() then return nil end
+    if LAYOUT.alpha() <= 0.01 or (PARTY.active() and PARTY.player() ~= nil) then return nil end
+    local W_, H_ = wum.render.windowSize()
+    return LAYOUT.tileRect(W_, H_, LAYOUT.side(), tileBig, PUI.pillShown())
+  end
+
+  function MUI.tileBig() return tileBig end
+
+  function MUI.drawTile()
+    local x0, y0, x1, y1 = MUI.tileRect()
+    if not x0 then return end
+    local s = SKIN.s
+    SKIN.alpha = LAYOUT.alpha()
+    TAPE.size(x1 - x0, y1 - y0)
+    local b = 2 * s
+    SKIN.rect(x0 - b, y0 - b, x1 + b, y1 + b, C.black, SKIN.alpha)
+    local px0 = TAPE.drawVideo(x0, y0, x1, y1, {fit = "contain", alpha = SKIN.alpha})
+    if not px0 then SKIN.rect(x0, y0, x1, y1, C.dark, 0.92 * SKIN.alpha) end
+    local ok, on = pcall(wum.input.pointerActive)
+    if LAYOUT.interactive() and ok and on == true then
+      W.active = true
+      W.region("music.tile", x0, y0, x1, y1, "hand")
+      if W.clicked("music.tile") then tileBig = not tileBig end
     end
   end
 
@@ -9836,6 +10006,7 @@ do
     {"draw.player", function() PUI.draw() end},
     {"draw.setup", function() SETUP.draw() end},
     {"draw.chip", function() MUI.drawChip() end},
+    {"draw.tile", function() MUI.drawTile() end},
     {"draw.toasts", drawToasts},
     {"draw.popover", function() W.drawPopover() end},
   }
