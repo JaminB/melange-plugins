@@ -115,8 +115,8 @@ function M.install(mock, wum)
       featured = {{field = "TurnTime", label = "Turn clock"}},
       blurb = "Five minutes, then water. A long blurb that goes past two lines of the card on purpose."},
     {id = "sandtide/sandworms", title = "Sandworms", blurb = "The sand curse.", kind = "declared", mod = "sandtide",
-      lock = {SuddenDeath = 1}, featured = {{field = "SuddenDeath"}, {field = "WormHealth"}},
-      settings = {{key = "teamClockMs", type = "int", unit = "ms", default = 180000, label = "Team clock"}},
+      lock = {SuddenDeath = 1}, featured = {{field = "SuddenDeath"}, {field = "WormHealth"}}, settings = {{key = "teamClockMs", type = "int", unit = "ms", step = 15000, min = 30000, max = 600000, default = 180000,
+        label = "Team clock", help = "How long each team's sand lasts."}},
       presets = {{id = "quick", label = "Quick sands", values = {teamClockMs = 90000}}}},
   }
   local fields = {}
@@ -128,7 +128,18 @@ function M.install(mock, wum)
   end
   local registry = {modes = modes, fields = fields, mods = {
     {id = "sandtide", name = "Sandtide", version = "1.1.0", enabled = true,
-      match = {{key = "teamClockMs", type = "int", unit = "ms", default = 180000, label = "Team clock"}}, player = {}},
+      match = {{key = "teamClockMs", type = "int", unit = "ms", step = 15000, min = 30000, max = 600000, default = 180000, label = "Team clock",
+          help = "How long each team's sand lasts."},
+        {key = "showClock", type = "bool", default = true, label = "Show the clock"},
+        {key = "clockSize", type = "int", min = 1, max = 5, default = 3, label = "Clock size", when = {showClock = true}},
+        {key = "curseStyle", type = "enum", options = {"slow", "fast"}, labels = {"Slow curse", "Fast curse"}, default = "slow",
+          label = "Curse style"}},
+      player = {{key = "volume", type = "int", min = 0, max = 100, default = "60"},
+        {key = "fx", type = "enum", options = {"subtle", "full", "dramatic"}, default = "dramatic"}}},
+    {id = "bloodsand", name = "Bloodsand", version = "1.6.0", enabled = true, match = {},
+      player = {{key = "amount", type = "enum", options = {"off", "light", "heavy", "absurd"}, default = "heavy"},
+        {key = "skin", type = "bool", default = "true"}}},
+    {id = "idle", name = "Idle mod", version = "1.0.0", enabled = false, match = {}, player = {{key = "x", type = "bool", default = "true"}}},
   }}
 
   function api.registry() return copy(registry) end
@@ -188,6 +199,16 @@ function M.install(mock, wum)
   end
 
   function api.validate(doc)
+    if type(doc) == "string" then
+      local ok, d = pcall(require("mock_wum").jsonDecode, doc)
+      if not ok or type(d) ~= "table" then
+        return false, {{path = "format", code = "not_json", message = "not valid JSON"}}
+      end
+      if d.format ~= "melange-rules-1" then
+        return false, {{path = "format", code = "bad_format", message = "expected melange-rules-1"}}
+      end
+      doc = d
+    end
     local problems = {}
     local m = type(doc) == "table" and modeOf(doc.mode)
     if not m then return false, {{path = "mode", code = "unknown_mode", message = "unknown mode"}} end
@@ -301,16 +322,67 @@ function M.install(mock, wum)
   end
 
   api.presets = {}
+  r.presetsLog = {}
+  local function slugOf(name)
+    local sl = tostring(name):lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return sl:sub(1, 48)
+  end
+  function api.presets.dir() return r.presetDir or "C:/Docs/Melange/rules/presets" end
   function api.presets.list()
     local out = {}
-    for slug, p in pairs(r.presets) do out[#out + 1] = {slug = slug, name = p.name, mode = p.doc.mode, valid = true} end
+    for slug, p in pairs(r.presets) do
+      local ok, problems = api.validate(p.doc)
+      local e = {slug = slug, name = p.name, mode = p.doc.mode, valid = ok, modified = p.modified or 1700000000}
+      if ok then e.changes = select(2, api.diff(p.doc)) else e.errors = problems end
+      out[#out + 1] = e
+    end
     table.sort(out, function(a, b) return a.slug < b.slug end)
     return out
   end
   function api.presets.load(slug)
     local p = r.presets[slug]
     if not p then return nil, "not-found" end
+    local ok, problems = api.validate(p.doc)
+    if not ok then return nil, "invalid", problems end
     return copy(p.doc), p.name
+  end
+  function api.presets.save(name, doc, overwrite)
+    local text
+    if type(doc) == "string" then
+      local ok, problems = api.validate(doc)
+      if not ok then return false, "invalid", problems end
+      doc = require("mock_wum").jsonDecode(doc)
+    else
+      local ok, problems = api.validate(doc)
+      if not ok then return false, "invalid", problems end
+    end
+    local slug = slugOf(name)
+    if slug == "" or #tostring(name) > 80 then return false, "bad-name" end
+    if r.presets[slug] and not overwrite then return false, "exists" end
+    doc = copy(doc)
+    doc.name = name
+    r.presets[slug] = {name = name, doc = doc, modified = 1700000000 + (r.writes or 0)}
+    r.presetsLog[#r.presetsLog + 1] = "save " .. slug
+    return true, slug
+  end
+  function api.presets.delete(slug)
+    if not r.presets[slug] then return false, "not-found" end
+    r.presets[slug] = nil
+    r.presetsLog[#r.presetsLog + 1] = "delete " .. slug
+    return true
+  end
+  function api.presets.rename(slug, newName)
+    local p = r.presets[slug]
+    if not p then return false, "not-found" end
+    local ns = slugOf(newName)
+    if ns == "" then return false, "bad-name" end
+    if ns ~= slug and r.presets[ns] then return false, "exists" end
+    r.presets[slug] = nil
+    p.name = newName
+    p.doc.name = newName
+    r.presets[ns] = p
+    r.presetsLog[#r.presetsLog + 1] = "rename " .. slug .. " " .. ns
+    return true, ns
   end
 
   -- a change behind the plugin's back (the MCP, the AI route)

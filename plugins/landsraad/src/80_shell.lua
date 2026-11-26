@@ -403,7 +403,9 @@ do
     SKIN.text(px + 28 * s, py + 14 * s, title, (ro and 28 or 34) * s, C.title, {kind = "display", maxWidth = 420 * s})
     local view = ST.view()
     if not ro then
-      local label = "Preset: " .. ((view and view.name) and view.name or "none")
+      -- the preset loaded or saved last names the draft (a Save as leaves the draft's own name unchanged)
+      local pname = (ST.preset and ST.preset.name) or (view and view.name)
+      local label = "Preset: " .. (pname and tostring(pname) or "none")
       local bx0, by0, bx1, by1 = px + 450 * s, py + 14 * s, px + 720 * s, py + 58 * s
       if W.button("shell.preset", bx0, by0, bx1, by1, label, {size = 18 * s}) then
         local items = {}

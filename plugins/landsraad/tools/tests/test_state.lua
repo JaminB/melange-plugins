@@ -151,6 +151,11 @@ do
   check(ST.valueText({kind = "setting", mod = "sandtide", key = "teamClockMs"}, 90000) == "1:30", "a setting with a time unit")
   check(ST.valueText({kind = "scheme", key = "SuddenDeath"}, 1) == "Raise water", "an enum shows its option's label: "
     .. tostring(ST.valueText({kind = "scheme", key = "SuddenDeath"}, 1)))
+  -- a problem's path is not repeated when the core's message already starts with it
+  check(ST.problemText({{path = "scheme.TurnTime", message = "scheme.TurnTime outside 5000..300000"}})
+    == "scheme.TurnTime outside 5000..300000", "no doubled path")
+  check(ST.problemText({{path = "scheme.Bogus", message = "'Bogus' is not an editable game style field"}})
+    == "scheme.Bogus: 'Bogus' is not an editable game style field", "the path leads a message without it")
 end
 
 H.finish("test_state")

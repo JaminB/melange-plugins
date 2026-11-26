@@ -279,6 +279,48 @@ function M.new(opts)
     mock.configValues[key] = value
   end
 
+  -- another mod's player settings (permissions.modSettings): mock.modConfig["mod/key"] holds the values, mock.modDecl
+  -- the declarations (filled from mock.rules' registry on first use)
+  mock.modConfig = {}
+  local function modDecl(mod, key)
+    local reg = wum.rules and wum.rules.registry and wum.rules.registry()
+    for _, m in ipairs(reg and reg.mods or {}) do
+      if m.id == mod then
+        for _, d in ipairs(m.player or {}) do
+          if d.key == key then return d end
+        end
+        return nil, "undeclared"
+      end
+    end
+    return nil, "unknown-mod"
+  end
+  function wum.config.getFor(mod, key)
+    local d, why = modDecl(mod, key)
+    if not d then return nil, why end
+    local v = mock.modConfig[mod .. "/" .. key]
+    if v ~= nil then return v end
+    if d.type == "bool" then return d.default == "true" end
+    if d.type == "int" or d.type == "float" then return tonumber(d.default) end
+    return d.default
+  end
+  function wum.config.setFor(mod, key, value)
+    local d, why = modDecl(mod, key)
+    if not d then return false, why end
+    if d.type == "int" and math.type(value) ~= "integer" then return false, "needs an integer" end
+    if d.type == "bool" and type(value) ~= "boolean" then return false, "needs a boolean" end
+    if (d.type == "int" or d.type == "float") and ((d.min and value < d.min) or (d.max and value > d.max)) then
+      return false, "out of range"
+    end
+    if d.type == "enum" then
+      local ok = false
+      for _, o in ipairs(d.options) do ok = ok or o == value end
+      if not ok then return false, "not an option" end
+    end
+    mock.modConfig[mod .. "/" .. key] = value
+    mock.modWrites = (mock.modWrites or 0) + 1
+    return true
+  end
+
   ---------------------------------------------------------------- storage
   wum.storage = {}
   function wum.storage.get(k) return deepcopy(mock.storageData[k]) end
