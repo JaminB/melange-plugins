@@ -803,6 +803,1395 @@ do
   wum.timers.every(0.5, U.guard("config", CFG.poll))
 end
 
+-- ==== src/33_src_macro.lua ====
+-- NET.src and NET.macro (src/33_src_macro.lua): the macro adapters. Each adapter asks wum.net for one reviewed source
+-- (never a host), turns the decoded answer into a plain value and hands it to a callback. Nothing here schedules: the
+-- function panels (or the scheduler, NET.addPlanner) call these when they are visible. Results are kept in
+-- NET.macro.state[name] = {data, at} so a panel that opens later can draw at once.
+--
+--   NET.src.call(source, req, cb)       wum.net.fetch with one result shape: cb(res) always runs, res.ok false carries
+--                                       res.error ("needs-contact", "consent", "network", "status", ...), res.setup
+--                                       true when the player must do something (key, contact, consent)
+--   NET.src.status(source)              -> "ok" | "needs-key" | "needs-contact" | "not-allowed" | "cooldown" | nil
+--   NET.macro.fetchCurve(cb)            US Treasury par curve: cb(curve | nil, err)
+--   NET.macro.fetchEcbCurve(cb)         euro-area AAA curve (ECB YC)
+--   NET.macro.fetchEcbFx(cb)            ECB reference rates (EXR), latest and previous, as an Fx matrix
+--   NET.macro.fetchFx(cb)               Frankfurter latest and the previous day, as an Fx matrix
+--   NET.macro.fetchRates(cb)            NY Fed SOFR, EFFR, OBFR
+--   NET.macro.fetchBills(cb)            Fiscal Data average interest rates (T-bills and the other marketable types)
+--   NET.macro.fetchEco(cb)              FRED graph CSV actuals for the ECO series
+--   NET.macro.fetchReleaseDates(id, cb) fred-api release dates (needs the player's FRED key)
+-- Pure parts (tested on fixtures): parseTreasury, buildCurve, parseEcbCurve, parseEcbFx, fxMatrix, fxChange,
+-- parseNyFed, parseBills, parseFred.
+do
+  local SRC, MAC = {}, {}
+  NET.src, NET.macro = SRC, MAC
+  MAC.state = {}
+
+  -- cells that are not numbers (nil, JSON null, "", ".") give nil
+  local function num(v)
+    if type(v) == "number" then return v end
+    if type(v) == "string" then return tonumber(v) end
+    return nil
+  end
+  SRC.num = num
+
+  local function str(v)
+    if type(v) == "string" then return v end
+    return nil
+  end
+  SRC.str = str
+
+  ---------------------------------------------------------------- one request shape
+  local SETUP = {consent = true, ["not-allowed"] = true, disabled = true, offline = true, undeclared = true,
+    ["needs-key"] = true, ["needs-contact"] = true, unavailable = true}
+
+  function SRC.call(source, req, cb)
+    local run = U.guard("src." .. source, cb)
+    if not wum.net then
+      run({ok = false, error = "unavailable", setup = true, source = source})
+      return nil
+    end
+    req.decode = req.decode or "json"
+    local id, why = wum.net.fetch(source, req, function(res)
+      if res.ok == false and res.error == "blocked" then res.setup = false end
+      run(res)
+    end)
+    if not id then
+      run({ok = false, error = why or "refused", setup = SETUP[why] == true, source = source})
+      return nil, why
+    end
+    return id
+  end
+
+  function SRC.status(source)
+    if not wum.net then return nil end
+    local ok, list = pcall(wum.net.sources)
+    if not ok or type(list) ~= "table" then return nil end
+    for _, s in ipairs(list) do
+      if s.id == source then return s.state end
+    end
+    return nil
+  end
+
+  -- Runs `n` jobs {start(done)} and calls final() once when all are done. Jobs start together (the core queue and the
+  -- source's own bucket space them).
+  function SRC.all(starts, final)
+    local left = #starts
+    if left == 0 then return final() end
+    for _, st in ipairs(starts) do
+      local once = false
+      st(function()
+        if once then return end
+        once = true
+        left = left - 1
+        if left == 0 then final() end
+      end)
+    end
+  end
+
+  local function remember(name, data, now)
+    MAC.state[name] = {data = data, at = now or os.time()}
+  end
+
+  local function trim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+  -- index of a header in a csv result: exact, then case-insensitive
+  local function col(header, name)
+    for i, h in ipairs(header or {}) do
+      if h == name then return i end
+    end
+    local low = name:lower()
+    for i, h in ipairs(header or {}) do
+      if type(h) == "string" and trim(h):lower() == low then return i end
+    end
+    return nil
+  end
+  SRC.col = col
+
+  local function isoDate(t) return os.date("!%Y-%m-%d", t) end
+
+  ---------------------------------------------------------------- US Treasury par curve
+  -- The 13 tenors the CSV has (the 1.5 month column is left out), in months.
+  MAC.TENORS = {
+    {"1M", 1, "1 Mo"}, {"2M", 2, "2 Mo"}, {"3M", 3, "3 Mo"}, {"4M", 4, "4 Mo"}, {"6M", 6, "6 Mo"},
+    {"1Y", 12, "1 Yr"}, {"2Y", 24, "2 Yr"}, {"3Y", 36, "3 Yr"}, {"5Y", 60, "5 Yr"}, {"7Y", 84, "7 Yr"},
+    {"10Y", 120, "10 Yr"}, {"20Y", 240, "20 Yr"}, {"30Y", 360, "30 Yr"},
+  }
+  local CURVE_PATH = "/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/%d/all"
+
+  -- csv decode {header, rows} -> rows newest first: {date = "2026-11-25", t = utc seconds, y = {[1..13] = % or nil}}
+  function MAC.parseTreasury(csv)
+    local out = {}
+    if type(csv) ~= "table" or type(csv.header) ~= "table" or type(csv.rows) ~= "table" then return out end
+    local dc = col(csv.header, "Date")
+    if not dc then return out end
+    local cols = {}
+    for i, tn in ipairs(MAC.TENORS) do
+      cols[i] = col(csv.header, tn[3]) or col(csv.header, tn[3]:gsub(" Mo$", " Month"):gsub(" Yr$", " Year"))
+    end
+    for _, r in ipairs(csv.rows) do
+      local t = U.parseUsDate(str(r[dc]) or "")
+      if t then
+        local y = {}
+        for i = 1, #MAC.TENORS do
+          if cols[i] then y[i] = num(r[cols[i]]) end
+        end
+        out[#out + 1] = {date = isoDate(t), t = t, y = y}
+      end
+    end
+    table.sort(out, function(a, b) return a.t > b.t end)
+    return out
+  end
+
+  -- the date one calendar month before t (clamped to the month's length)
+  local function monthsBefore(t, n)
+    local y, m, d = U.civilFromDays(t // 86400)
+    local total = y * 12 + (m - 1) - n
+    local y2, m2 = total // 12, total % 12 + 1
+    local dim = ({31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31})[m2]
+    if m2 == 2 and (y2 % 4 == 0 and (y2 % 100 ~= 0 or y2 % 400 == 0)) then dim = 29 end
+    return U.daysFromCivil(y2, m2, math.min(d, dim)) * 86400
+  end
+  MAC.monthsBefore = monthsBefore
+
+  -- rows newest first (several years merged): the Curve value of choam.md section 7.
+  --   {date, labels, months, y (1..13, nil where the CSV is blank), n = 13,
+  --    snapshots = {{key = "1W", date, y}, {key = "1M"...}, {key = "1Y"...}}, spreads = {["2s10s"] = pp, ["3m10y"] = pp}}
+  function MAC.buildCurve(rows)
+    if #rows == 0 then return nil end
+    local seen, list = {}, {}
+    for _, r in ipairs(rows) do
+      if not seen[r.t] then
+        seen[r.t] = true
+        list[#list + 1] = r
+      end
+    end
+    table.sort(list, function(a, b) return a.t > b.t end)
+    local latest = list[1]
+    local c = {date = latest.date, labels = {}, months = {}, y = latest.y, n = #MAC.TENORS, snapshots = {}, spreads = {}}
+    for i, tn in ipairs(MAC.TENORS) do
+      c.labels[i], c.months[i] = tn[1], tn[2]
+    end
+    local targets = {{"1W", latest.t - 7 * 86400}, {"1M", monthsBefore(latest.t, 1)}, {"1Y", monthsBefore(latest.t, 12)}}
+    for _, tg in ipairs(targets) do
+      -- the last trading day on or before the target (weekends and holidays have no row)
+      for _, r in ipairs(list) do
+        if r.t <= tg[2] then
+          if tg[2] - r.t <= 10 * 86400 then c.snapshots[#c.snapshots + 1] = {key = tg[1], date = r.date, y = r.y} end
+          break
+        end
+      end
+    end
+    local y = latest.y
+    if y[7] and y[11] then c.spreads["2s10s"] = y[11] - y[7] end
+    if y[3] and y[11] then c.spreads["3m10y"] = y[11] - y[3] end
+    return c
+  end
+
+  local function thisYear() return U.nyTime(os.time()).year end
+
+  -- this year's CSV and last year's (for the 1 Y snapshot); a missing last year still gives the curve
+  function MAC.fetchCurve(cb)
+    local year = thisYear()
+    local got, errs = {}, {}
+    local function final()
+      if not got[year] then
+        local e = errs[year] or {ok = false, error = "nodata"}
+        return cb(nil, e)
+      end
+      local rows = {}
+      for _, y in ipairs{year, year - 1} do
+        for _, r in ipairs(got[y] or {}) do rows[#rows + 1] = r end
+      end
+      local curve = MAC.buildCurve(rows)
+      if not curve then return cb(nil, {ok = false, error = "nodata"}) end
+      curve.partial = got[year - 1] == nil
+      remember("curve", curve)
+      cb(curve)
+    end
+    local starts = {}
+    for _, y in ipairs{year, year - 1} do
+      starts[#starts + 1] = function(done)
+        SRC.call("treasury-rates", {
+          path = CURVE_PATH:format(y), decode = "csv", ttl = 3600,
+          query = {type = "daily_treasury_yield_curve", field_tdr_date_value = tostring(y), _format = "csv"},
+        }, function(res)
+          if res.ok then got[y] = MAC.parseTreasury(res.data) else errs[y] = res end
+          done()
+        end)
+      end
+    end
+    SRC.all(starts, final)
+  end
+
+  ---------------------------------------------------------------- ECB
+  local ECB_YC_TENORS = {"3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"}
+  local ECB_YC_MONTHS = {3, 6, 12, 24, 36, 60, 84, 120, 240, 360}
+  local function ecbYcKey()
+    local parts = {}
+    for i, t in ipairs(ECB_YC_TENORS) do parts[i] = "SR_" .. t end
+    return "B.U2.EUR.4F.G_N_A.SV_C_YM." .. table.concat(parts, "+")
+  end
+  MAC.ECB_CCY = {"USD", "JPY", "GBP", "CHF", "CAD", "AUD", "CNY"}
+
+  -- latest observation per tenor: {date, labels, months, y} (y indexed like labels; nil where missing)
+  function MAC.parseEcbCurve(csv)
+    if type(csv) ~= "table" then return nil end
+    local tc, dc, vc = col(csv.header, "DATA_TYPE_FM"), col(csv.header, "TIME_PERIOD"), col(csv.header, "OBS_VALUE")
+    if not (tc and dc and vc) then return nil end
+    local best = {}
+    for _, r in ipairs(csv.rows or {}) do
+      local tenor = str(r[tc]) and r[tc]:match("^SR_(%w+)$")
+      local d, v = str(r[dc]), num(r[vc])
+      if tenor and d and v and (not best[tenor] or d > best[tenor].d) then best[tenor] = {d = d, v = v} end
+    end
+    local c = {labels = {}, months = {}, y = {}, n = #ECB_YC_TENORS}
+    local newest
+    for i, t in ipairs(ECB_YC_TENORS) do
+      c.labels[i], c.months[i] = t, ECB_YC_MONTHS[i]
+      if best[t] then
+        c.y[i] = best[t].v
+        if not newest or best[t].d > newest then newest = best[t].d end
+      end
+    end
+    if not newest then return nil end
+    c.date = newest
+    c.spreads = {}
+    if c.y[4] and c.y[8] then c.spreads["2s10s"] = c.y[8] - c.y[4] end
+    if c.y[1] and c.y[8] then c.spreads["3m10y"] = c.y[8] - c.y[1] end
+    return c
+  end
+
+  function MAC.fetchEcbCurve(cb)
+    SRC.call("ecb-data", {
+      path = "/service/data/YC/" .. ecbYcKey(), decode = "csv", ttl = 3600,
+      query = {format = "csvdata", lastNObservations = "1"},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      local c = MAC.parseEcbCurve(res.data)
+      if not c then return cb(nil, {ok = false, error = "decode", message = "no ECB curve rows"}) end
+      c.fetchedAt = res.fetchedAt
+      remember("ecbCurve", c)
+      cb(c)
+    end)
+  end
+
+  -- EXR: per currency, latest and previous reference rate, in units per EUR.
+  -- -> {base = "EUR", date, rates = {USD = ..., EUR = 1}, prev = {date, rates}}
+  function MAC.parseEcbFx(csv)
+    if type(csv) ~= "table" then return nil end
+    local cc, dc, vc = col(csv.header, "CURRENCY"), col(csv.header, "TIME_PERIOD"), col(csv.header, "OBS_VALUE")
+    if not (cc and dc and vc) then return nil end
+    local per = {}
+    for _, r in ipairs(csv.rows or {}) do
+      local c, d, v = str(r[cc]), str(r[dc]), num(r[vc])
+      if c and d and v then
+        per[c] = per[c] or {}
+        per[c][#per[c] + 1] = {d = d, v = v}
+      end
+    end
+    local latestDate
+    for _, l in pairs(per) do
+      table.sort(l, function(a, b) return a.d > b.d end)
+      if not latestDate or l[1].d > latestDate then latestDate = l[1].d end
+    end
+    if not latestDate then return nil end
+    local out = {base = "EUR", date = latestDate, rates = {EUR = 1}, prev = {rates = {EUR = 1}}}
+    for c, l in pairs(per) do
+      out.rates[c] = l[1].v
+      if l[2] then
+        out.prev.rates[c] = l[2].v
+        if not out.prev.date or l[2].d > out.prev.date then out.prev.date = l[2].d end
+      end
+    end
+    return out
+  end
+
+  function MAC.fetchEcbFx(cb)
+    SRC.call("ecb-data", {
+      path = "/service/data/EXR/D." .. table.concat(MAC.ECB_CCY, "+") .. ".EUR.SP00.A", decode = "csv", ttl = 3600,
+      query = {format = "csvdata", lastNObservations = "2"},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      local fx = MAC.parseEcbFx(res.data)
+      if not fx then return cb(nil, {ok = false, error = "decode", message = "no ECB rates"}) end
+      fx.matrix = MAC.fxMatrix(fx.rates)
+      fx.change = MAC.fxChange(fx.rates, fx.prev.rates)
+      fx.fetchedAt = res.fetchedAt
+      remember("ecbFx", fx)
+      cb(fx)
+    end)
+  end
+
+  ---------------------------------------------------------------- Fx matrix (Frankfurter and ECB)
+  MAC.FX_CODES = {"USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "CNY"}
+
+  -- rates = {code = units of code per unit of the base} (the base itself is 1). cross[a][b] = how many b one a buys.
+  -- Built from the one rate vector, so cross[a][b] * cross[b][a] = 1 and cross[a][b] * cross[b][c] = cross[a][c].
+  function MAC.fxMatrix(rates, codes)
+    codes = codes or MAC.FX_CODES
+    local m = {}
+    for _, a in ipairs(codes) do
+      m[a] = {}
+      for _, b in ipairs(codes) do
+        local ra, rb = rates[a], rates[b]
+        if ra and rb and ra ~= 0 then m[a][b] = rb / ra end
+      end
+    end
+    return m
+  end
+
+  -- 1-day change in percent of every cross: (now / before - 1) * 100
+  function MAC.fxChange(rates, prevRates, codes)
+    codes = codes or MAC.FX_CODES
+    local now, before = MAC.fxMatrix(rates, codes), MAC.fxMatrix(prevRates or {}, codes)
+    local ch = {}
+    for _, a in ipairs(codes) do
+      ch[a] = {}
+      for _, b in ipairs(codes) do
+        local n, p = now[a][b], before[a][b]
+        if n and p and p ~= 0 then ch[a][b] = (n / p - 1) * 100 end
+      end
+    end
+    return ch
+  end
+
+  local FX_SYMBOLS
+  do
+    local list = {}
+    for _, c in ipairs(MAC.FX_CODES) do
+      if c ~= "EUR" then list[#list + 1] = c end
+    end
+    FX_SYMBOLS = table.concat(list, ",")
+  end
+
+  local function frankRates(data)
+    if type(data) ~= "table" or type(data.rates) ~= "table" then return nil end
+    local r = {[str(data.base) or "EUR"] = 1}
+    for k, v in pairs(data.rates) do
+      if num(v) then r[k] = num(v) end
+    end
+    return r, str(data.date)
+  end
+
+  -- latest, then the day before its date (the ECB publishes on business days; the dated endpoint gives the last
+  -- fixing on or before it)
+  function MAC.fetchFx(cb)
+    SRC.call("frankfurter", {path = "/v1/latest", query = {base = "EUR", symbols = FX_SYMBOLS}, ttl = 3600},
+      function(res)
+        if not res.ok then return cb(nil, res) end
+        local rates, date = frankRates(res.data)
+        local t = date and U.parseDate(date)
+        if not (rates and t) then return cb(nil, {ok = false, error = "decode", message = "bad Frankfurter answer"}) end
+        local fx = {base = "EUR", date = date, rates = rates, prev = {rates = {}}, fetchedAt = res.fetchedAt}
+        fx.matrix = MAC.fxMatrix(rates)
+        local function finish()
+          if next(fx.prev.rates) then fx.change = MAC.fxChange(rates, fx.prev.rates) end
+          remember("fx", fx)
+          cb(fx)
+        end
+        SRC.call("frankfurter", {path = "/v1/" .. isoDate(t - 86400), query = {base = "EUR", symbols = FX_SYMBOLS},
+          ttl = 3600}, function(r2)
+          if r2.ok then
+            local pr, pd = frankRates(r2.data)
+            if pr then fx.prev = {rates = pr, date = pd} end
+          end
+          finish()
+        end)
+      end)
+  end
+
+  ---------------------------------------------------------------- NY Fed
+  MAC.NYFED = {
+    {id = "SOFR", group = "secured", path = "sofr"},
+    {id = "EFFR", group = "unsecured", path = "effr"},
+    {id = "OBFR", group = "unsecured", path = "obfr"},
+  }
+
+  -- {refRates = {...}} -> {type, date, rate, prev, prevDate, chg, p1, p25, p75, p99, volume, target = {from, to}}
+  function MAC.parseNyFed(data)
+    if type(data) ~= "table" or type(data.refRates) ~= "table" then return nil end
+    local rows = {}
+    for _, r in ipairs(data.refRates) do
+      if type(r) == "table" and str(r.effectiveDate) and num(r.percentRate) then rows[#rows + 1] = r end
+    end
+    if #rows == 0 then return nil end
+    table.sort(rows, function(a, b) return a.effectiveDate > b.effectiveDate end)
+    local a, b = rows[1], rows[2]
+    local o = {type = str(a.type), date = a.effectiveDate, rate = num(a.percentRate), p1 = num(a.percentPercentile1),
+      p25 = num(a.percentPercentile25), p75 = num(a.percentPercentile75), p99 = num(a.percentPercentile99),
+      volume = num(a.volumeInBillions)}
+    if num(a.targetRateFrom) and num(a.targetRateTo) then o.target = {from = num(a.targetRateFrom), to = num(a.targetRateTo)} end
+    if b then
+      o.prev, o.prevDate = num(b.percentRate), b.effectiveDate
+      o.chg = o.rate - o.prev
+    end
+    return o
+  end
+
+  -- cb({SOFR = ..., EFFR = ..., OBFR = ...}, errors) once every rate has answered; nil when none did
+  function MAC.fetchRates(cb)
+    local out, errs, starts = {}, {}, {}
+    for _, d in ipairs(MAC.NYFED) do
+      starts[#starts + 1] = function(done)
+        SRC.call("nyfed-rates", {path = ("/api/rates/%s/%s/last/5.json"):format(d.group, d.path), ttl = 3600},
+          function(res)
+            if res.ok then
+              local r = MAC.parseNyFed(res.data)
+              if r then
+                r.fetchedAt = res.fetchedAt
+                out[d.id] = r
+              else
+                errs[d.id] = {ok = false, error = "decode"}
+              end
+            else
+              errs[d.id] = res
+            end
+            done()
+          end)
+      end
+    end
+    SRC.all(starts, function()
+      if next(out) == nil then return cb(nil, errs) end
+      remember("rates", out)
+      cb(out, errs)
+    end)
+  end
+
+  ---------------------------------------------------------------- Fiscal Data: average interest rates by security
+  -- {data = {{record_date, security_desc, avg_interest_rate_amt}, ...}} -> {date, bills = {rate, prev}, rates = {[desc] = pct}}
+  function MAC.parseBills(data)
+    if type(data) ~= "table" or type(data.data) ~= "table" then return nil end
+    local byDate = {}
+    for _, r in ipairs(data.data) do
+      local d, desc, v = type(r) == "table" and str(r.record_date), type(r) == "table" and str(r.security_desc),
+        type(r) == "table" and num(r.avg_interest_rate_amt)
+      if d and desc and v then
+        byDate[d] = byDate[d] or {}
+        byDate[d][desc] = v
+      end
+    end
+    local dates = {}
+    for d in pairs(byDate) do dates[#dates + 1] = d end
+    if #dates == 0 then return nil end
+    table.sort(dates, function(a, b) return a > b end)
+    local latest, before = byDate[dates[1]], dates[2] and byDate[dates[2]]
+    local o = {date = dates[1], rates = latest, bills = {rate = latest["Treasury Bills"]}}
+    if before then
+      o.prevDate, o.bills.prev = dates[2], before["Treasury Bills"]
+    end
+    return o
+  end
+
+  function MAC.fetchBills(cb)
+    SRC.call("treasury-fiscal", {
+      path = "/services/api/fiscal_service/v2/accounting/od/avg_interest_rates", ttl = 3600,
+      query = {fields = "record_date,security_type_desc,security_desc,avg_interest_rate_amt", sort = "-record_date",
+        ["page[size]"] = "60", format = "json"},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      local o = MAC.parseBills(res.data)
+      if not o then return cb(nil, {ok = false, error = "decode", message = "no Fiscal Data rows"}) end
+      o.fetchedAt = res.fetchedAt
+      remember("bills", o)
+      cb(o)
+    end)
+  end
+
+  ---------------------------------------------------------------- FRED graph (ECO actuals)
+  MAC.ECO_SERIES = {"CPIAUCSL", "UNRATE", "PAYEMS", "GDPC1", "PCEPI", "FEDFUNDS", "RSAFS"}
+  -- FRED release ids for the schedule refresh (fred-api, needs a key): CPI, employment situation, GDP, personal income
+  -- and outlays (PCE), retail sales
+  MAC.RELEASES = {CPI = 10, NFP = 50, GDP = 53, PCE = 54, RETAIL = 9}
+
+  -- csv {header = {"observation_date" | "DATE", ids...}, rows} -> {[id] = {id, date, value, prev, prevDate, chg, yoy}}
+  function MAC.parseFred(csv)
+    if type(csv) ~= "table" or type(csv.header) ~= "table" then return nil end
+    local dc = col(csv.header, "observation_date") or col(csv.header, "DATE") or 1
+    local out, any = {}, false
+    for i, id in ipairs(csv.header) do
+      if i ~= dc and type(id) == "string" then
+        local obs = {}
+        for _, r in ipairs(csv.rows or {}) do
+          local t, v = U.parseDate(str(r[dc]) or ""), num(r[i])
+          if t and v then obs[#obs + 1] = {t = t, v = v} end
+        end
+        table.sort(obs, function(a, b) return a.t > b.t end)
+        if obs[1] then
+          local o = {id = id, date = isoDate(obs[1].t), value = obs[1].v}
+          if obs[2] then
+            o.prev, o.prevDate = obs[2].v, isoDate(obs[2].t)
+            o.chg = o.value - o.prev
+          end
+          -- the observation closest to a year earlier (within 45 days) for a year-on-year change
+          local want, best = obs[1].t - 365 * 86400, nil
+          for _, ob in ipairs(obs) do
+            if math.abs(ob.t - want) <= 45 * 86400 and (not best or math.abs(ob.t - want) < math.abs(best.t - want)) then
+              best = ob
+            end
+          end
+          if best and best.v ~= 0 then o.yoy = (obs[1].v / best.v - 1) * 100 end
+          out[id] = o
+          any = true
+        end
+      end
+    end
+    return any and out or nil
+  end
+
+  -- 26 months of history so the year-on-year change and a quarterly series both have what they need
+  function MAC.fetchEco(cb)
+    local from = isoDate(monthsBefore(os.time(), 26))
+    SRC.call("fred-graph", {
+      path = "/graph/fredgraph.csv", decode = "csv", ttl = 3600,
+      query = {id = table.concat(MAC.ECO_SERIES, ","), cosd = from},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      local o = MAC.parseFred(res.data)
+      if not o then return cb(nil, {ok = false, error = "decode", message = "no FRED rows"}) end
+      remember("eco", o)
+      cb(o)
+    end)
+  end
+
+  -- fred-api (a free key the player pastes in SRC): the release dates of one release, newest first, as "YYYY-MM-DD"
+  function MAC.fetchReleaseDates(releaseId, cb)
+    SRC.call("fred-api", {
+      path = "/fred/release/dates", ttl = 3600,
+      query = {release_id = tostring(releaseId), file_type = "json", sort_order = "desc", limit = "40",
+        include_release_dates_with_no_data = "true"},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      local list = {}
+      for _, r in ipairs(type(res.data) == "table" and res.data.release_dates or {}) do
+        if type(r) == "table" and str(r.date) and U.parseDate(r.date) then list[#list + 1] = r.date end
+      end
+      table.sort(list, function(a, b) return a > b end)
+      cb(list)
+    end)
+  end
+end
+
+-- ==== src/34_src_news.lua ====
+-- NET.news and NET.wiki (src/34_src_news.lua): news adapters and the Wikipedia summary.
+--
+--   NET.news.gdelt(query, opts, cb)   GDELT artlist, queued: one request per 6 s (GDELT asks for one per 5 s); a second
+--                                     identical query joins the queued one. cb(items | nil, err)
+--   NET.news.hn(query, cb)            Hacker News stories through Algolia
+--   NET.news.fetchFeeds(cb, opts)     the RSS feeds merged, deduplicated and sorted: cb(items, status) once all have
+--                                     answered (status[feedId] = "ok" | an error such as "needs-contact")
+--   NET.news.fetchTop(cb, opts)       the same, for TOP (Fed, SEC, CNBC, MarketWatch)
+--   NET.news.fetchCompany(spec, cb)   GDELT + Hacker News + the feeds filtered by name, merged. spec = {name,
+--                                     queries = {"NVIDIA"}, names = {"nvidia", "nvda"}}
+--   NET.news.merge(lists, opts)       pure: flatten, deduplicate by title, sort newest first
+--   NET.wiki.summary(title, cb)       Wikipedia REST summary: {title, description, extract, url, license}
+-- A News item is {id, title, source, published (unix UTC | nil), link (text for display), linkId (core's opaque id for
+-- NET.openLink, nil when core gave none), summary?, feed?, tone?}.
+do
+  local SRC = NET.src
+  local NEWS, WIKI = {}, {}
+  NET.news, NET.wiki = NEWS, WIKI
+  local num, str = SRC.num, SRC.str
+
+  NEWS.GDELT_SPACING = 6
+  NEWS.MAX_QUEUE = 8
+  NEWS.FEEDS = {
+    {id = "fed", source = "rss-fed", path = "/feeds/press_all.xml", label = "Federal Reserve"},
+    {id = "sec", source = "rss-sec", path = "/news/pressreleases.rss", label = "SEC"},
+    {id = "cnbc", source = "rss-cnbc", path = "/id/100003114/device/rss/rss.html", label = "CNBC"},
+    {id = "marketwatch", source = "rss-marketwatch", path = "/public/rss/mw_topstories", label = "MarketWatch"},
+  }
+
+  ---------------------------------------------------------------- merge: dedupe and sort
+  local function normTitle(t)
+    return (t:lower():gsub("[^%w]+", " "):gsub("^ ", ""):gsub(" $", ""))
+  end
+  NEWS.normTitle = normTitle
+
+  -- lists = {{items...}, {items...}} in order of preference. Two items with the same normalised title are one story:
+  -- the first one stays (one that has a link replaces one that has none) and `seen` counts the others. Newest first;
+  -- items without a time go last; a tie keeps the order the lists gave. opts.limit cuts the result.
+  function NEWS.merge(lists, opts)
+    opts = opts or {}
+    local byKey, out, n = {}, {}, 0
+    for _, list in ipairs(lists) do
+      for _, it in ipairs(list or {}) do
+        if type(it.title) == "string" and it.title ~= "" then
+          local key = normTitle(it.title)
+          if key ~= "" then
+            local at = byKey[key]
+            if not at then
+              n = n + 1
+              local c = {}
+              for k, v in pairs(it) do c[k] = v end
+              c.seen, c.order = 1, n
+              byKey[key] = c
+              out[#out + 1] = c
+            else
+              at.seen = at.seen + 1
+              if not at.linkId and it.linkId then
+                at.linkId, at.link = it.linkId, it.link
+              end
+              if not at.published and it.published then at.published = it.published end
+            end
+          end
+        end
+      end
+    end
+    table.sort(out, function(a, b)
+      local x, y = a.published or -1, b.published or -1
+      if x ~= y then return x > y end
+      return a.order < b.order
+    end)
+    if opts.limit and #out > opts.limit then
+      for i = #out, opts.limit + 1, -1 do out[i] = nil end
+    end
+    return out
+  end
+
+  -- items whose title or summary holds one of the names (lower case, plain text)
+  function NEWS.filterByName(items, names)
+    local out = {}
+    for _, it in ipairs(items) do
+      local hay = ((it.title or "") .. " " .. (it.summary or "")):lower()
+      for _, n in ipairs(names) do
+        if hay:find(n:lower(), 1, true) then
+          out[#out + 1] = it
+          break
+        end
+      end
+    end
+    return out
+  end
+
+  ---------------------------------------------------------------- GDELT
+  -- "20261125T013000Z" -> unix UTC
+  local function gdeltTime(s)
+    local y, mo, d, h, mi, se = (str(s) or ""):match("^(%d%d%d%d)(%d%d)(%d%d)T(%d%d)(%d%d)(%d%d)Z$")
+    if not y then return nil end
+    local days = U.daysFromCivil(tonumber(y), tonumber(mo), tonumber(d))
+    return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(se)
+  end
+
+  function NEWS.parseGdelt(data, linkIds)
+    local out = {}
+    if type(data) ~= "table" or type(data.articles) ~= "table" then return out end
+    for _, a in ipairs(data.articles) do
+      if type(a) == "table" and str(a.title) and str(a.title) ~= "" then
+        local url = str(a.url)
+        out[#out + 1] = {id = url or a.title, title = a.title, source = str(a.domain) or "GDELT",
+          published = gdeltTime(a.seendate), link = url, linkId = url and linkIds and linkIds[url] or nil,
+          feed = "gdelt"}
+      end
+    end
+    return out
+  end
+
+  -- the GDELT query for a company name: "NVIDIA" sourcelang:english
+  function NEWS.gdeltQuery(name)
+    name = tostring(name):gsub('[%c"]', ""):gsub("%s+", " ")
+    return '"' .. name .. '" sourcelang:english'
+  end
+
+  local gd = {queue = {}, lastAt = nil, busy = false, timer = nil, cur = nil}
+  NEWS.gdeltStarts = {}   -- the os.time() of every request this session (tests and the SRC page read it)
+
+  local function gdStop()
+    if gd.timer then
+      wum.timers.cancel(gd.timer)
+      gd.timer = nil
+    end
+  end
+
+  local pump
+  local function gdStart(e, now)
+    gd.busy, gd.lastAt, gd.cur = true, now, e
+    NEWS.gdeltStarts[#NEWS.gdeltStarts + 1] = now
+    SRC.call("gdelt-doc", {
+      path = "/api/v2/doc/doc", ttl = 300,
+      query = {query = e.query, mode = "artlist", maxrecords = tostring(e.max), format = "json", sort = "datedesc",
+        timespan = e.timespan},
+    }, function(res)
+      gd.busy, gd.cur = false, nil
+      local items, err
+      if res.ok then
+        items = NEWS.parseGdelt(res.data, res.linkIds)
+        if type(res.data) ~= "table" then items, err = nil, {ok = false, error = "decode"} end
+      else
+        err = res
+        -- a refusal never reached the network: it does not use up the slot
+        if res.setup then gd.lastAt = nil end
+        if type(res.retryAfter) == "number" then gd.lastAt = math.max(gd.lastAt or 0, os.time() + res.retryAfter - NEWS.GDELT_SPACING) end
+      end
+      for _, cb in ipairs(e.cbs) do cb(items, err) end
+      pump()
+    end)
+  end
+
+  pump = function()
+    if gd.busy then return end
+    if #gd.queue == 0 then return gdStop() end
+    local now = os.time()
+    if gd.lastAt and now < gd.lastAt + NEWS.GDELT_SPACING then return end
+    gdStart(table.remove(gd.queue, 1), now)
+  end
+  NEWS.pumpGdelt = pump
+
+  -- opts = {max = 25, timespan = "1d"}
+  function NEWS.gdelt(query, opts, cb)
+    opts = opts or {}
+    local max = math.max(1, math.min(50, opts.max or 25))
+    local timespan = opts.timespan or "1d"
+    for _, e in ipairs({gd.cur or false, table.unpack(gd.queue)}) do
+      if e and e.query == query and e.max == max and e.timespan == timespan then
+        e.cbs[#e.cbs + 1] = cb
+        return
+      end
+    end
+    if #gd.queue >= NEWS.MAX_QUEUE then
+      local dropped = table.remove(gd.queue, 1)
+      for _, f in ipairs(dropped.cbs) do f(nil, {ok = false, error = "cancelled"}) end
+    end
+    gd.queue[#gd.queue + 1] = {query = query, max = max, timespan = timespan, cbs = {cb}}
+    if not gd.timer then gd.timer = wum.timers.every(1, U.guard("gdelt.pump", pump)) end
+    pump()
+  end
+
+  function NEWS.gdeltQueued() return #gd.queue end
+  function NEWS.gdeltReset()
+    for _, e in ipairs(gd.queue) do
+      for _, f in ipairs(e.cbs) do f(nil, {ok = false, error = "cancelled"}) end
+    end
+    gd.queue, gd.lastAt, gd.busy, gd.cur = {}, nil, false, nil
+    gdStop()
+  end
+
+  ---------------------------------------------------------------- Hacker News (Algolia)
+  function NEWS.parseHn(data, linkIds)
+    local out = {}
+    if type(data) ~= "table" or type(data.hits) ~= "table" then return out end
+    for _, h in ipairs(data.hits) do
+      if type(h) == "table" then
+        local title = str(h.title) or str(h.story_title)
+        local oid = str(h.objectID) or (num(h.objectID) and tostring(num(h.objectID)))
+        if title and title ~= "" and oid then
+          local link = str(h.url) or str(h.story_url) or ("https://news.ycombinator.com/item?id=" .. oid)
+          out[#out + 1] = {id = "hn:" .. oid, title = title, source = "Hacker News", published = num(h.created_at_i),
+            link = link, linkId = linkIds and linkIds[link] or nil, feed = "hn", points = num(h.points)}
+        end
+      end
+    end
+    return out
+  end
+
+  function NEWS.hn(query, cb)
+    SRC.call("hn-algolia", {
+      path = "/api/v1/search_by_date", ttl = 300,
+      query = {query = tostring(query):gsub("[%c]", ""):sub(1, 200), tags = "story", hitsPerPage = "20"},
+    }, function(res)
+      if not res.ok then return cb(nil, res) end
+      cb(NEWS.parseHn(res.data, res.linkIds))
+    end)
+  end
+
+  ---------------------------------------------------------------- RSS
+  function NEWS.parseRss(data, feed)
+    local out = {}
+    if type(data) ~= "table" or type(data.items) ~= "table" then return out end
+    for _, it in ipairs(data.items) do
+      if type(it) == "table" and str(it.title) and it.title ~= "" then
+        local link = str(it.link)
+        out[#out + 1] = {id = link or (feed.id .. ":" .. it.title), title = it.title, source = feed.label,
+          published = num(it.published), link = link, linkId = num(it.linkId) and it.linkId > 0 and it.linkId or nil,
+          summary = str(it.summary), feed = feed.id}
+      end
+    end
+    return out
+  end
+
+  -- opts = {feeds = {"fed", "cnbc"} (default all), limit = 60, onPartial = fn(items)}
+  function NEWS.fetchFeeds(cb, opts)
+    opts = opts or {}
+    local want
+    if opts.feeds then
+      want = {}
+      for _, id in ipairs(opts.feeds) do want[id] = true end
+    end
+    local lists, status, starts = {}, {}, {}
+    for i, feed in ipairs(NEWS.FEEDS) do
+      if not want or want[feed.id] then
+        starts[#starts + 1] = function(done)
+          SRC.call(feed.source, {path = feed.path, decode = "rss", ttl = 300}, function(res)
+            if res.ok then
+              lists[i] = NEWS.parseRss(res.data, feed)
+              status[feed.id] = "ok"
+              if opts.onPartial then opts.onPartial(NEWS.merge(lists, {limit = opts.limit or 60})) end
+            else
+              status[feed.id] = res.error or "error"
+            end
+            done()
+          end)
+        end
+      end
+    end
+    local order = {}
+    SRC.all(starts, function()
+      for i = 1, #NEWS.FEEDS do order[#order + 1] = lists[i] or {} end
+      cb(NEWS.merge(order, {limit = opts.limit or 60}), status)
+    end)
+  end
+
+  function NEWS.fetchTop(cb, opts) return NEWS.fetchFeeds(cb, opts) end
+
+  -- GDELT and Hacker News for the company, plus the feeds filtered by the names. cb(items, status) where status has
+  -- gdelt, hn and one entry per feed.
+  function NEWS.fetchCompany(spec, cb)
+    local queries = spec.queries or {spec.name}
+    local names = spec.names or {spec.name}
+    local lists, status, starts = {{}, {}, {}}, {}, {}
+    starts[#starts + 1] = function(done)
+      NEWS.gdelt(NEWS.gdeltQuery(queries[1]), {max = spec.max or 25}, function(items, err)
+        lists[1] = items or {}
+        status.gdelt = err and (err.error or "error") or "ok"
+        done()
+      end)
+    end
+    starts[#starts + 1] = function(done)
+      NEWS.hn(queries[1], function(items, err)
+        lists[2] = items or {}
+        status.hn = err and (err.error or "error") or "ok"
+        done()
+      end)
+    end
+    starts[#starts + 1] = function(done)
+      NEWS.fetchFeeds(function(items, st)
+        lists[3] = NEWS.filterByName(items, names)
+        for k, v in pairs(st) do status[k] = v end
+        done()
+      end)
+    end
+    SRC.all(starts, function() cb(NEWS.merge(lists, {limit = spec.limit or 50}), status) end)
+  end
+
+  ---------------------------------------------------------------- Wikipedia
+  local function pct(c) return ("%%%02X"):format(c:byte()) end
+
+  function WIKI.encodeTitle(title)
+    title = tostring(title):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", "_")
+    return (title:gsub("[^%w_%-%.~%(%)]", pct))
+  end
+
+  function WIKI.summary(title, cb)
+    local enc = WIKI.encodeTitle(title)
+    if enc == "" or #enc > 120 then return cb(nil, {ok = false, error = "path"}) end
+    SRC.call("wikipedia-summary", {path = "/api/rest_v1/page/summary/" .. enc, ttl = 3600}, function(res)
+      if not res.ok then return cb(nil, res) end
+      local d = res.data
+      if type(d) ~= "table" or not str(d.extract) then return cb(nil, {ok = false, error = "decode"}) end
+      local url = type(d.content_urls) == "table" and type(d.content_urls.desktop) == "table" and str(d.content_urls.desktop.page)
+      cb({title = str(d.title) or title, description = str(d.description), extract = d.extract:sub(1, 900), url = url,
+        license = "Wikipedia, CC BY-SA 4.0", fetchedAt = res.fetchedAt})
+    end)
+  end
+end
+
+-- ==== src/35_src_sec.lua ====
+-- NET.sec (src/35_src_sec.lua): SEC EDGAR through the two registry sources sec-files (the ticker list) and sec-data
+-- (submissions and company facts). Both need the player's contact in the core modal (SRC <GO> opens it); until it is set
+-- every call answers {error = "needs-contact", setup = true} and nothing goes out.
+--
+--   NET.sec.contactState()               -> "ok" | "needs-contact" | ... (core's state for sec-data)
+--   NET.sec.loadTickers(cb)              company_tickers.json into a prefix index, 2000 entries per frame: cb(index|nil, err)
+--   NET.sec.search(prefix, opts)         -> {{ticker, cik, name, kind, score}, ...}, stats   (NVID finds NVDA by its name)
+--   NET.sec.cikOf(ticker)                -> cik (number), name
+--   NET.sec.fetchFilings(cik, cb, opts)  submissions into Filing rows: cb({cik, name, ..., filings = {...}} | nil, err)
+--   NET.sec.fetchFacts(cik, cb, opts)    companyconcept for the FA concept list, cached 24 h: cb(F | nil, err)
+--                                        F = {cik, at, by = {revenue = Facts, ...}, errors = {key = res}}
+--   NET.sec.periods(rows, kind)          "Q" | "A": one row per period, the latest-filed value of each, newest first
+-- A Filing is {form, date, accession, primaryDoc, title, report, items, url (index page), docUrl, linkId}. linkId is
+-- core's opaque id for NET openLink when the answer carried the link (the submissions decoder does not mint ids today,
+-- so it is nil and the shell shows the filing without the open arrow).
+do
+  local SRC = NET.src
+  local SEC = {}
+  NET.sec = SEC
+  local num, str = SRC.num, SRC.str
+
+  SEC.PER_FRAME = 2000
+  SEC.FACTS_TTL = 86400
+
+  function SEC.contactState() return SRC.status("sec-data") end
+
+  ---------------------------------------------------------------- the prefix index (a burst trie)
+  -- Keys are upper-case tickers and the first words of company names. A node holds a flat list {key, idx, key, idx...}
+  -- until it has BURST entries, then splits by the next character. That keeps 10000 companies in a few hundred
+  -- tables (the mod has 16 MB). idx > 0 is a ticker key and idx < 0 a name-word key of entry |idx|.
+  local BURST = 8
+  local STOP = {INC = 1, CORP = 1, CO = 1, LTD = 1, THE = 1, CORPORATION = 1, COMPANY = 1, HOLDINGS = 1, HOLDING = 1,
+    GROUP = 1, PLC = 1, LP = 1, LLC = 1, TRUST = 1, NV = 1, SA = 1, AG = 1, OF = 1, AND = 1, CLASS = 1, DE = 1}
+
+  local insert
+  local function burst(node, depth)
+    node.k = {}
+    local old = node.l
+    node.l = {}
+    for i = 1, #old, 2 do insert(node, old[i], old[i + 1], depth) end
+  end
+
+  insert = function(node, key, idx, depth)
+    while node.k and depth < #key do
+      local c = key:sub(depth + 1, depth + 1)
+      local ch = node.k[c]
+      if not ch then
+        ch = {l = {}}
+        node.k[c] = ch
+      end
+      node, depth = ch, depth + 1
+    end
+    local l = node.l
+    l[#l + 1], l[#l + 2] = key, idx
+    if not node.k and #l > 2 * BURST then burst(node, depth) end
+  end
+
+  local function sortedChars(k)
+    local cs = {}
+    for c in pairs(k) do cs[#cs + 1] = c end
+    table.sort(cs)
+    return cs
+  end
+
+  -- the entries of company_tickers.json in key order: a list of {ticker, cik, name} read lazily by position
+  local function entryList(data)
+    local keys, n = {}, 0
+    if type(data) ~= "table" then return keys end
+    if #data > 0 then
+      for i = 1, #data do keys[i] = i end
+      return keys, data
+    end
+    while data[tostring(n)] ~= nil do
+      n = n + 1
+      keys[n] = tostring(n - 1)
+    end
+    if n == 0 then
+      local ks = {}
+      for k in pairs(data) do ks[#ks + 1] = k end
+      table.sort(ks, function(a, b)
+        local x, y = tonumber(a), tonumber(b)
+        if x and y then return x < y end
+        return tostring(a) < tostring(b)
+      end)
+      return ks, data
+    end
+    return keys, data
+  end
+
+  -- Starts an index over a decoded company_tickers.json. Call SEC.indexStep until it returns true.
+  function SEC.beginIndex(data)
+    local keys, src = entryList(data)
+    return {root = {l = {}}, tickers = {}, ciks = {}, names = {}, byTicker = {}, total = #keys, done = 0, keys = keys,
+      src = src or data, n = 0}
+  end
+
+  local function addEntry(ix, ticker, cik, name)
+    ticker = ticker:upper()
+    if #ticker > 12 or ticker == "" or ix.byTicker[ticker] then return end
+    local idx = ix.n + 1
+    ix.n = idx
+    ix.tickers[idx], ix.ciks[idx], ix.names[idx] = ticker, cik, name
+    ix.byTicker[ticker] = idx
+    insert(ix.root, ticker, idx, 0)
+    local seen, words = {}, 0
+    for w in name:upper():gmatch("[%w]+") do
+      if #w >= 2 and not STOP[w] and not seen[w] and w ~= ticker then
+        seen[w] = true
+        insert(ix.root, w:sub(1, 12), -idx, 0)
+        words = words + 1
+        if words >= 4 then break end
+      end
+    end
+  end
+
+  -- Adds up to `per` more entries (default 2000). Returns true when the whole list is in.
+  function SEC.indexStep(ix, per)
+    per = per or SEC.PER_FRAME
+    local stop = math.min(ix.total, ix.done + per)
+    for i = ix.done + 1, stop do
+      local e = ix.src[ix.keys[i]]
+      if type(e) == "table" then
+        local t, c = str(e.ticker), num(e.cik_str)
+        if t and c then addEntry(ix, t, math.floor(c), str(e.title) or "") end
+      end
+    end
+    ix.done = stop
+    return ix.done >= ix.total
+  end
+
+  -- {ticker, cik, name, kind = "ticker" | "name", score}, stats = {visited}. `prefix` is matched against tickers and the
+  -- leading words of names; opts = {limit = 8, budget = 600} (budget: entries and nodes looked at).
+  function SEC.search(prefix, opts, ix)
+    opts = opts or {}
+    ix = ix or SEC.index
+    local stats = {visited = 0}
+    prefix = tostring(prefix or ""):upper():gsub("^%s+", ""):gsub("%s+$", "")
+    if not ix or prefix == "" or #prefix > 12 then return {}, stats end
+    local budget, limit = opts.budget or 600, opts.limit or 8
+    local node, depth = ix.root, 0
+    while depth < #prefix and node.k do
+      node = node.k[prefix:sub(depth + 1, depth + 1)]
+      depth = depth + 1
+      stats.visited = stats.visited + 1
+      if not node then return {}, stats end
+    end
+    local best = {}
+    local function consider(key, idx)
+      local entry = math.abs(idx)
+      local isTicker = idx > 0
+      local score
+      if isTicker then score = key == prefix and 0 or 1 else score = key == prefix and 2 or 3 end
+      local b = best[entry]
+      if not b or score < b.score then
+        best[entry] = {ticker = ix.tickers[entry], cik = ix.ciks[entry], name = ix.names[entry],
+          kind = isTicker and "ticker" or "name", score = score, len = #ix.tickers[entry]}
+      end
+    end
+    local function walk(nd)
+      if stats.visited >= budget then return end
+      stats.visited = stats.visited + 1
+      local l = nd.l
+      for i = 1, #l, 2 do
+        stats.visited = stats.visited + 1
+        if l[i]:sub(1, #prefix) == prefix then consider(l[i], l[i + 1]) end
+      end
+      if nd.k then
+        for _, c in ipairs(sortedChars(nd.k)) do
+          if stats.visited >= budget then return end
+          walk(nd.k[c])
+        end
+      end
+    end
+    walk(node)
+    local out = {}
+    for _, b in pairs(best) do out[#out + 1] = b end
+    table.sort(out, function(a, b)
+      if a.score ~= b.score then return a.score < b.score end
+      if a.len ~= b.len then return a.len < b.len end
+      return a.ticker < b.ticker
+    end)
+    for i = #out, limit + 1, -1 do out[i] = nil end
+    return out, stats
+  end
+
+  function SEC.cikOf(ticker, ix)
+    ix = ix or SEC.index
+    local i = ix and ix.byTicker[tostring(ticker):upper()]
+    if not i then return nil end
+    return ix.ciks[i], ix.names[i]
+  end
+
+  -- Loads sec-files company_tickers.json (core caches it 24 h) and indexes it over several frames. Callers that arrive
+  -- while it loads wait for the same result; a ready index younger than a day is returned at once.
+  local loading
+  function SEC.loadTickers(cb, opts)
+    if SEC.index and SEC.index.ready and not (opts and opts.force) and os.time() - SEC.index.at < 86400 then
+      return cb(SEC.index)
+    end
+    if loading then
+      loading[#loading + 1] = cb
+      return
+    end
+    loading = {cb}
+    local function finish(ix, err)
+      local waiting = loading
+      loading = nil
+      for _, f in ipairs(waiting) do U.guard("sec.tickers", f)(ix, err) end
+    end
+    SRC.call("sec-files", {path = "/files/company_tickers.json", ttl = 86400}, function(res)
+      if not res.ok then return finish(nil, res) end
+      local ix = SEC.beginIndex(res.data)
+      if ix.total == 0 then return finish(nil, {ok = false, error = "decode", message = "no tickers"}) end
+      ix.at, ix.ready = res.fetchedAt or os.time(), false
+      SEC.building = ix
+      local function step()
+        local done = SEC.indexStep(ix)
+        if done then
+          ix.ready, ix.keys, ix.src = true, nil, nil
+          SEC.index, SEC.building = ix, nil
+          finish(ix)
+        else
+          wum.timers.after(0.01, U.guard("sec.index", step))
+        end
+      end
+      wum.timers.after(0.01, U.guard("sec.index", step))
+    end)
+  end
+
+  function SEC.indexProgress()
+    local ix = SEC.building
+    if ix then return ix.done, ix.total end
+    if SEC.index then return SEC.index.n, SEC.index.n end
+    return 0, 0
+  end
+
+  ---------------------------------------------------------------- submissions -> Filings
+  function SEC.cikString(cik) return ("CIK%010d"):format(math.floor(tonumber(cik) or 0)) end
+
+  local function indexUrl(cik, acc)
+    local flat = acc:gsub("-", "")
+    return ("https://www.sec.gov/Archives/edgar/data/%d/%s/%s-index.htm"):format(cik, flat, acc)
+  end
+
+  local function docUrl(cik, acc, doc)
+    local flat = acc:gsub("-", "")
+    return ("https://www.sec.gov/Archives/edgar/data/%d/%s/%s"):format(cik, flat, doc)
+  end
+
+  local function nonEmpty(v)
+    if type(v) == "string" and v ~= "" then return v end
+    return nil
+  end
+
+  -- submissions json -> {cik, name, tickers, exchanges, sic, sicDescription, fiscalYearEnd, filings}
+  function SEC.parseSubmissions(data, opts, linkIds)
+    opts = opts or {}
+    if type(data) ~= "table" then return nil end
+    local cik = math.floor(num(data.cik) or 0)
+    local rec = type(data.filings) == "table" and data.filings.recent
+    if cik == 0 or type(rec) ~= "table" or type(rec.accessionNumber) ~= "table" then return nil end
+    local want
+    if opts.forms then
+      want = {}
+      for _, f in ipairs(opts.forms) do want[f] = true end
+    end
+    local out = {cik = cik, name = str(data.name), tickers = {}, exchanges = {}, sic = str(data.sic),
+      sicDescription = str(data.sicDescription), fiscalYearEnd = str(data.fiscalYearEnd), filings = {}}
+    for _, t in ipairs(type(data.tickers) == "table" and data.tickers or {}) do
+      if str(t) then out.tickers[#out.tickers + 1] = t end
+    end
+    for _, t in ipairs(type(data.exchanges) == "table" and data.exchanges or {}) do
+      if str(t) then out.exchanges[#out.exchanges + 1] = t end
+    end
+    local limit = opts.limit or 120
+    for i = 1, #rec.accessionNumber do
+      local acc, form = str(rec.accessionNumber[i]), type(rec.form) == "table" and str(rec.form[i])
+      if acc and form and (not want or want[form]) then
+        local doc = type(rec.primaryDocument) == "table" and str(rec.primaryDocument[i]) or ""
+        local url = indexUrl(cik, acc)
+        out.filings[#out.filings + 1] = {
+          form = form, date = type(rec.filingDate) == "table" and str(rec.filingDate[i]) or nil, accession = acc,
+          primaryDoc = doc ~= "" and doc or nil,
+          title = type(rec.primaryDocDescription) == "table" and str(rec.primaryDocDescription[i]) or form,
+          report = type(rec.reportDate) == "table" and nonEmpty(rec.reportDate[i]) or nil,
+          items = type(rec.items) == "table" and nonEmpty(rec.items[i]) or nil, url = url,
+          docUrl = doc ~= "" and docUrl(cik, acc, doc) or nil, linkId = linkIds and linkIds[url] or nil}
+        if #out.filings >= limit then break end
+      end
+    end
+    return out
+  end
+
+  -- opts = {forms = {"10-K", "10-Q", "8-K"}, limit = 120}
+  function SEC.fetchFilings(cik, cb, opts)
+    SRC.call("sec-data", {path = "/submissions/" .. SEC.cikString(cik) .. ".json", ttl = 3600}, function(res)
+      if not res.ok then return cb(nil, res) end
+      local out = SEC.parseSubmissions(res.data, opts, res.linkIds)
+      if not out then return cb(nil, {ok = false, error = "decode", message = "bad submissions answer"}) end
+      out.fetchedAt = res.fetchedAt
+      cb(out)
+    end)
+  end
+
+  ---------------------------------------------------------------- companyconcept -> Facts
+  -- The concepts FA reads (about 12 requests per company, each cached 24 h by core and by SEC.factsCache). `tags` are
+  -- tried in order for companies that changed their tag; the first that has data in the last 400 days wins, else the
+  -- one with the newest data.
+  SEC.CONCEPTS = {
+    {key = "revenue", tax = "us-gaap",
+      tags = {"Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"}},
+    {key = "grossProfit", tax = "us-gaap", tags = {"GrossProfit"}},
+    {key = "operatingIncome", tax = "us-gaap", tags = {"OperatingIncomeLoss"}},
+    {key = "netIncome", tax = "us-gaap", tags = {"NetIncomeLoss"}},
+    {key = "epsDiluted", tax = "us-gaap", tags = {"EarningsPerShareDiluted"}},
+    {key = "assets", tax = "us-gaap", tags = {"Assets"}},
+    {key = "liabilities", tax = "us-gaap", tags = {"Liabilities"}},
+    {key = "equity", tax = "us-gaap",
+      tags = {"StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}},
+    {key = "cash", tax = "us-gaap", tags = {"CashAndCashEquivalentsAtCarryingValue"}},
+    {key = "opCashFlow", tax = "us-gaap", tags = {"NetCashProvidedByUsedInOperatingActivities"}},
+    {key = "sharesOut", tax = "dei", tags = {"EntityCommonStockSharesOutstanding"}},
+  }
+  SEC.FRESH_DAYS = 400
+  local UNIT_ORDER = {"USD", "USD/shares", "shares", "pure"}
+
+  -- companyconcept json -> Facts {cik, concept (tag), label, unit, rows = {{fy, fp, form, endDate, start, val, filed,
+  -- frame, accn}}}, rows in the order given
+  function SEC.parseConcept(data)
+    if type(data) ~= "table" or type(data.units) ~= "table" then return nil end
+    local unit
+    for _, u in ipairs(UNIT_ORDER) do
+      if type(data.units[u]) == "table" then
+        unit = u
+        break
+      end
+    end
+    if not unit then
+      local names = {}
+      for u, l in pairs(data.units) do
+        if type(l) == "table" then names[#names + 1] = u end
+      end
+      table.sort(names)
+      unit = names[1]
+    end
+    if not unit then return nil end
+    local f = {cik = math.floor(num(data.cik) or 0), concept = str(data.tag), label = str(data.label), unit = unit,
+      rows = {}}
+    for _, r in ipairs(data.units[unit]) do
+      if type(r) == "table" and num(r.val) and str(r["end"]) then
+        f.rows[#f.rows + 1] = {fy = num(r.fy), fp = str(r.fp), form = str(r.form), endDate = r["end"],
+          start = str(r.start), val = num(r.val), filed = str(r.filed), frame = str(r.frame), accn = str(r.accn)}
+      end
+    end
+    return f
+  end
+
+  -- One row per period (start..end, or the end alone for a balance sheet date): the latest-filed value (restatements
+  -- win over the original filing). Newest period first. The row's `restated` is true when an earlier filing disagreed.
+  function SEC.latestPerPeriod(rows)
+    local by, list = {}, {}
+    for _, r in ipairs(rows) do
+      local key = (r.start or "") .. "|" .. r.endDate
+      local cur = by[key]
+      if not cur then
+        cur = {}
+        for k, v in pairs(r) do cur[k] = v end
+        by[key] = cur
+        list[#list + 1] = cur
+      else
+        local newer = (r.filed or "") > (cur.filed or "") or
+          ((r.filed or "") == (cur.filed or "") and (r.accn or "") > (cur.accn or ""))
+        if r.val ~= cur.val then cur.restated = true end
+        if newer then
+          local was = cur.restated
+          for k, v in pairs(r) do cur[k] = v end
+          cur.restated = was
+        end
+      end
+    end
+    table.sort(list, function(a, b)
+      if a.endDate ~= b.endDate then return a.endDate > b.endDate end
+      return (a.start or "") > (b.start or "")
+    end)
+    return list
+  end
+
+  local function spanDays(r)
+    local a, b = U.parseDate(r.start or ""), U.parseDate(r.endDate)
+    if not (a and b) then return nil end
+    return (b - a) // 86400 + 1
+  end
+
+  -- kind "Q": three-month periods (and every balance sheet date); "A": twelve-month periods (and fiscal year ends).
+  -- Year-to-date periods (six and nine months) are dropped. Newest first.
+  function SEC.periods(rows, kind)
+    local out = {}
+    for _, r in ipairs(SEC.latestPerPeriod(rows)) do
+      if r.start then
+        local d = spanDays(r)
+        if d and ((kind == "Q" and d >= 80 and d <= 100) or (kind == "A" and d >= 350 and d <= 380)) then
+          out[#out + 1] = r
+        end
+      elseif kind == "Q" or r.fp == "FY" then
+        out[#out + 1] = r
+      end
+    end
+    return out
+  end
+
+  function SEC.newestEnd(f)
+    local best
+    for _, r in ipairs(f.rows) do
+      if not best or r.endDate > best then best = r.endDate end
+    end
+    return best
+  end
+
+  local function conceptPath(cik, tax, tag)
+    return ("/api/xbrl/companyconcept/%s/%s/%s.json"):format(SEC.cikString(cik), tax, tag)
+  end
+
+  function SEC.fetchConcept(cik, tax, tag, cb)
+    SRC.call("sec-data", {path = conceptPath(cik, tax, tag), ttl = SEC.FACTS_TTL}, function(res)
+      if not res.ok then return cb(nil, res) end
+      local f = SEC.parseConcept(res.data)
+      if not f then return cb(nil, {ok = false, error = "decode", message = tag}) end
+      f.concept = f.concept or tag
+      f.fetchedAt = res.fetchedAt
+      cb(f)
+    end)
+  end
+
+  SEC.factsCache = {}
+
+  -- Four concepts at a time. A setup or blocked error (needs-contact, consent, 403) stops the rest. cb(F, err): F has
+  -- whatever arrived (errors per key), err is the stopping error or nil.
+  function SEC.fetchFacts(cik, cb, opts)
+    opts = opts or {}
+    local hit = SEC.factsCache[cik]
+    if hit and not opts.force and os.time() - hit.at < SEC.FACTS_TTL then return cb(hit.F) end
+    local F = {cik = cik, at = os.time(), by = {}, errors = {}}
+    local nextJob, running, stopped, finished = 0, 0, nil, false
+    local cutoff = os.time() - SEC.FRESH_DAYS * 86400
+
+    local function finish()
+      if finished then return end
+      finished = true
+      if next(F.by) ~= nil then SEC.factsCache[cik] = {at = F.at, F = F} end
+      if stopped and next(F.by) == nil then return cb(nil, stopped) end
+      cb(F, stopped)
+    end
+
+    local launch
+    local function runConcept(c, k, best, after)
+      local tag = c.tags[k]
+      if not tag or stopped then
+        if best then F.by[c.key] = best end
+        return after()
+      end
+      SEC.fetchConcept(cik, c.tax, tag, function(f, err)
+        if f then
+          local newest = SEC.newestEnd(f)
+          if not best or (newest and newest > (SEC.newestEnd(best) or "")) then best = f end
+          local t = newest and U.parseDate(newest)
+          if t and t >= cutoff then
+            F.by[c.key] = best
+            return after()
+          end
+        elseif err and (err.setup or err.error == "blocked" or err.error == "unavailable") then
+          stopped = err
+          if best then F.by[c.key] = best end
+          return after()
+        elseif err and not (err.error == "status" and err.status == 404) then
+          F.errors[c.key] = err
+        end
+        runConcept(c, k + 1, best, after)
+      end)
+    end
+
+    launch = function()
+      while running < 4 and not stopped and nextJob < #SEC.CONCEPTS do
+        nextJob = nextJob + 1
+        running = running + 1
+        runConcept(SEC.CONCEPTS[nextJob], 1, nil, function()
+          running = running - 1
+          if (stopped or nextJob >= #SEC.CONCEPTS) and running == 0 then finish() else launch() end
+        end)
+      end
+      if running == 0 then finish() end
+    end
+    launch()
+  end
+end
+
 -- ==== src/45_cmd.lua ====
 -- CMD (src/45_cmd.lua): the command line. Pure: no wum calls, so tools/tests/test_cmd.lua runs it as it is.
 --
