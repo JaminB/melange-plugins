@@ -70,6 +70,18 @@
       "max": 100,
       "default": 60,
       "label": "Sound volume"
+    },
+    {
+      "key": "blood",
+      "type": "enum",
+      "options": [
+        "off",
+        "light",
+        "heavy",
+        "absurd"
+      ],
+      "default": "heavy",
+      "label": "Blood at the tail tear (needs Bloodsand 1.7)"
     }
   ]
 }

@@ -114,7 +114,7 @@ Everything else is original work made by the scripts in `tools/`, under this plu
 
 - The hourglass HUD (`mod/textures/hud/`): frame, glass, sand levels, stream, cracks, glow, shatter frames, water drop
   and readout plate, rendered by `tools/make_hud.py`.
-- The particle sprites (`dust_puff`, `sand_grain`, `sand_swirl`, `sand_band`), drawn by `tools/make_sprites.py`.
+- The particle sprites (`dust_puff`, `sand_grain`, `sand_swirl`, `sand_band`, `sand_drag`), drawn by `tools/make_sprites.py`.
 - Every sound in `mod/sounds/`, synthesised from scratch by `tools/make_sounds.py`. No recorded clips are used.
 
 `tools/make_textures.py` rebuilds the three ambientCG-derived textures from the downloaded source maps, which are not
