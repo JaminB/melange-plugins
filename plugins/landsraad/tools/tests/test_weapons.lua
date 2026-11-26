@@ -11,9 +11,18 @@ local function key(mock, name, extra)
   mock.frame()
 end
 
--- a click on the left (dir < 0) or right third of a stepper, then a frame
+-- the rect of a stepper ("wpn.<Key>.a" ammo, ".d" delay, ".c" crate) drawn in the last frame, or nil
+local NS = nil
+local function stepRect(id)
+  local k, f = id:match("^wpn%.(.+)%.([adc])$")
+  local x0, y0, x1, y1 = NS.WPN.stepperRect(k, f)
+  if not x0 then return nil end
+  return {x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+end
+
+-- a click on the left (dir < 0) or right third of a stepper, then a frame (the cell's mouse region takes it)
 local function tap(mock, id, dir)
-  local r = H.region(mock, id)
+  local r = stepRect(id)
   if not r then return false end
   local x = dir < 0 and r.x0 + (r.x1 - r.x0) * 0.1 or r.x1 - (r.x1 - r.x0) * 0.1
   mock.click(x, (r.y0 + r.y1) / 2)
@@ -27,6 +36,7 @@ local function openWeapons(setup)
   mock.frame()
   ns.SHELL.selectTab("weapons")
   mock.frame()
+  NS = ns
   return wum, mock, ns
 end
 
@@ -291,9 +301,9 @@ end
 -- 10. crate weights and the strip
 do
   local _, mock, ns = openWeapons()
-  check(H.region(mock, "wpn.Bazooka.c") == nil, "no crate stepper while the toggle is off")
+  check(stepRect("wpn.Bazooka.c") == nil, "no crate stepper while the toggle is off")
   check(H.press(mock, "wpn.crate") and ns.WPN.crateShown(), "the Crate weights toggle")
-  check(H.region(mock, "wpn.Bazooka.c") ~= nil, "crate steppers appear")
+  check(stepRect("wpn.Bazooka.c") ~= nil, "crate steppers appear")
   check(H.drawn(mock, "Crate 8"), "Bazooka's weight 8")
   check(tap(mock, "wpn.Bazooka.c", 1) and w(mock, "Bazooka", "crate") == 9, "a crate step is in the draft")
   for _ = 1, 30 do
@@ -342,6 +352,83 @@ do
   mock.frame()
   check(H.region(mock, "wpn.cell.Teleport") ~= nil, "the grid scrolled to keep the selection in view")
   check(H.drawn(mock, "slot: Grave Spade"), "a cell another mod's clone takes says so")
+end
+
+-- 13. infinite ammo draws one small texture (the sign), not line segments; without the texture it says "Inf"
+do
+  local _, mock, ns = openWeapons()
+  ns.WPN.set(row(ns, "Sheep"), "ammo", -1)
+  mock.frame()
+  local infTex = nil
+  for id, t in pairs(mock.textures or {}) do
+    if t.rel == "textures/ui/infinity.png" then infTex = id end
+  end
+  check(infTex ~= nil, "the infinity texture is loaded")
+  local signs, inSheep = 0, 0
+  local r = stepRect("wpn.Sheep.a")
+  for _, c in ipairs(mock.drawOf("hudImage")) do
+    if c.args[5] == infTex then
+      signs = signs + 1
+      if c.args[1] > r.x0 and c.args[3] < r.x1 and c.args[2] > r.y0 and c.args[4] < r.y1 then inSheep = inSheep + 1 end
+    end
+  end
+  check(inSheep == 1, "the sign sits inside Sheep's ammo stepper")
+  local word = H.drawn(mock, "Ammo  ")
+  check(word ~= nil and not word:find("Inf", 1, true), "the stepper's text leaves room for the sign")
+  -- Grenade's and the bat's bases are infinite too
+  check(signs == 3, "one image per infinite cell (Grenade, Sheep, Baseball Bat): " .. signs)
+  check(#mock.drawOf("hudLine") < 20, "no line-drawn signs")
+  local _, mock2, ns2 = openWeapons(function(_, m) m.missingTextures = {["textures/ui/infinity.png"] = true} end)
+  ns2.WPN.set(row(ns2, "Sheep"), "ammo", -1)
+  mock2.frame()
+  check(H.drawn(mock2, "Inf") ~= nil, "without the texture the stepper says Inf")
+  H.noErrors(mock, "infinity")
+end
+
+-- 14. one mouse region per cell: a click on a stepper's ends steps and selects; on its middle or elsewhere in the
+-- cell it only selects
+do
+  local _, mock, ns = openWeapons()
+  check(H.region(mock, "wpn.Bazooka.a") == nil and H.region(mock, "wpn.cell.Bazooka") ~= nil,
+    "the steppers claim no regions of their own")
+  local r = stepRect("wpn.Sheep.a")
+  mock.click((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+  mock.frame()
+  check(ns.WPN.selected() == "Sheep" and w(mock, "Sheep", "ammo") == nil, "the middle of a stepper selects only")
+  tap(mock, "wpn.Grenade.d", 1)
+  check(ns.WPN.selected() == "Grenade" and w(mock, "Grenade", "delay") == 1, "a stepper's end steps and selects")
+  local c = H.region(mock, "wpn.cell.HolyHandGrenade")
+  mock.click(c.x0 + 4, c.y0 + 4)
+  mock.frame()
+  check(ns.WPN.selected() == "HolyHandGrenade" and ns.ST.undoDepth() == 1, "the cell's corner selects without a change")
+  H.noErrors(mock, "regions")
+end
+
+-- 15. the frame budget with a catalog the size of the game's (39 panel cells, clones, 19 strip items)
+do
+  local rows = {}
+  for cell = 0, 41 do
+    if cell ~= 4 and cell ~= 5 and cell ~= 23 then
+      rows[#rows + 1] = {key = cell == 0 and "Bazooka" or ("W" .. cell), id = cell + 1,
+        kind = cell >= 30 and "utility" or "weapon", cell = cell, name = "Weapon " .. cell, vanillaName = "Vanilla " .. cell,
+        tags = {"explosive"}, help = "Help " .. cell, base = {ammo = cell % 4 == 0 and -1 or cell % 5, crate = 5, delay = cell % 3},
+        clones = cell % 9 == 0 and {{name = "kWeaponClone" .. cell, title = "Clone " .. cell, cell = cell == 0 and 4 or nil}} or nil}
+    end
+  end
+  for i = 1, 19 do
+    rows[#rows + 1] = {key = "Strip" .. i, id = 100 + i, kind = i <= 4 and "utility" or "mystery", name = "Strip " .. i,
+      tags = {"utility"}, base = {ammo = 0, crate = 10, delay = 0}}
+  end
+  local _, mock, ns = openWeapons(function(_, m) m.rules.weaponRows = rows end)
+  mock.frames(3)
+  local calls, regions = #mock.drawCalls(), #mock.regions()
+  check(ns.WPN.cellsDrawn() >= 18, "three rows of cells or more are in view: " .. ns.WPN.cellsDrawn())
+  check(calls <= 240, "a frame of the full tab stays under 240 draw calls: " .. calls)
+  check(regions <= 64, "and 64 mouse regions: " .. regions)
+  ns.WPN.bulk("inf", nil, "")
+  mock.frames(2)
+  check(#mock.drawCalls() <= calls + ns.WPN.cellsDrawn(), "All Inf adds at most one call per cell: " .. #mock.drawCalls())
+  H.noErrors(mock, "budget")
 end
 
 H.finish("test_weapons")

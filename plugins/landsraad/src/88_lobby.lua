@@ -49,7 +49,7 @@ do
 
   local function recompute()
     local d = LOBBY.doc()
-    if newFor == d and newFor ~= nil then return end
+    if newFor == d and (d ~= nil or next(newSet) == nil) then return end
     newFor, newSet = d, {}
     if d and baseline then
       local list = ST.changes(d, baseline)

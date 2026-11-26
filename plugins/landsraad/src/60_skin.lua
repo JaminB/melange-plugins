@@ -77,6 +77,8 @@ do
     btn_press = C.btnPress, btn_off = C.off, pill = C.panel, tag = C.paper, well = C.dark, bar_track = C.dark,
     bar_fill = C.seek, frame_video = C.black, frame_corner = C.black}
 
+  local nineUV, nineOpts = {}, {}
+
   -- A nine-slice whose visible shape covers x0..x1, y0..y1. The scale is the 2x atlas at the layout scale, shrunk when
   -- the rect is smaller than the corners. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
   function SKIN.nine(name, x0, y0, x1, y1, o)
@@ -95,9 +97,15 @@ do
     local vlr, vtb = (r.l - pad.l) + (r.r - pad.r), (r.t - pad.t) + (r.b - pad.b)
     if vlr > 0 and w < vlr * ns then ns = w / vlr end
     if vtb > 0 and h < vtb * ns then ns = h / vtb end
-    local u = cachedUV("panels:" .. name, atlas, r)
+    local u = nineUV[name]
+    if not u then
+      u = rectUV(atlas, r)
+      nineUV[name] = u
+    end
+    -- one options table for every call (the draw reads it during the call and keeps nothing): no garbage per slice
+    nineOpts.scale, nineOpts.uv, nineOpts.tint = ns, u, col(tint, a)
     wum.draw.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, tex.panels,
-      r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
+      r.l, r.t, r.r, r.b, nineOpts)
   end
 
   -- A video frame drawn around a picture rect, so that its hole is exactly the picture (design 2.8: the frame hugs
@@ -186,6 +194,8 @@ do
     return w, h
   end
 
+  local textOpts = {}
+
   -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "display"|"body"|"tag", align,
   -- maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
   function SKIN.text(x, y, text, size, rgb, o)
@@ -197,11 +207,16 @@ do
       local _, h = SKIN.measure(text, size, kind)
       y = y + (o.vcenter - h) / 2
     end
-    local opts = {align = o and o.align or "left"}
-    if f then opts.font = f else opts.shadow = col(C.black, o and o.a or 1) end
+    -- one options table reused by every call, its fields all set each time (the draw reads it during the call)
+    local opts = textOpts
+    opts.align = o and o.align or "left"
+    opts.font = f or nil
+    opts.shadow = (not f) and col(C.black, o and o.a or 1) or nil
     if o and o.maxWidth then
       opts.maxWidth = math.max(1, o.maxWidth)
       opts.ellipsis = true
+    else
+      opts.maxWidth, opts.ellipsis = nil, nil
     end
     wum.draw.hudText(x, y, text, col(rgb or C.cream, o and o.a or 1), size, opts)
   end

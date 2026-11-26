@@ -333,7 +333,16 @@ function M.new(opts)
   local function recorder(name, check)
     wum.draw[name] = function(...)
       if check then check(...) end
-      calls[#calls + 1] = {fn = name, args = table.pack(...), clip = clipDepth}
+      -- table arguments are copied: the real draw reads them during the call only, so a caller may reuse one
+      local args = table.pack(...)
+      for i = 1, args.n do
+        if type(args[i]) == "table" then
+          local c = {}
+          for k, v in pairs(args[i]) do c[k] = v end
+          args[i] = c
+        end
+      end
+      calls[#calls + 1] = {fn = name, args = args, clip = clipDepth}
       return true
     end
   end

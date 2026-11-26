@@ -959,6 +959,8 @@ do
     btn_press = C.btnPress, btn_off = C.off, pill = C.panel, tag = C.paper, well = C.dark, bar_track = C.dark,
     bar_fill = C.seek, frame_video = C.black, frame_corner = C.black}
 
+  local nineUV, nineOpts = {}, {}
+
   -- A nine-slice whose visible shape covers x0..x1, y0..y1. The scale is the 2x atlas at the layout scale, shrunk when
   -- the rect is smaller than the corners. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
   function SKIN.nine(name, x0, y0, x1, y1, o)
@@ -977,9 +979,15 @@ do
     local vlr, vtb = (r.l - pad.l) + (r.r - pad.r), (r.t - pad.t) + (r.b - pad.b)
     if vlr > 0 and w < vlr * ns then ns = w / vlr end
     if vtb > 0 and h < vtb * ns then ns = h / vtb end
-    local u = cachedUV("panels:" .. name, atlas, r)
+    local u = nineUV[name]
+    if not u then
+      u = rectUV(atlas, r)
+      nineUV[name] = u
+    end
+    -- one options table for every call (the draw reads it during the call and keeps nothing): no garbage per slice
+    nineOpts.scale, nineOpts.uv, nineOpts.tint = ns, u, col(tint, a)
     wum.draw.hudNine(x0 - pad.l * ns, y0 - pad.t * ns, x1 + pad.r * ns, y1 + pad.b * ns, tex.panels,
-      r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
+      r.l, r.t, r.r, r.b, nineOpts)
   end
 
   -- A video frame drawn around a picture rect, so that its hole is exactly the picture (design 2.8: the frame hugs
@@ -1068,6 +1076,8 @@ do
     return w, h
   end
 
+  local textOpts = {}
+
   -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "display"|"body"|"tag", align,
   -- maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
   function SKIN.text(x, y, text, size, rgb, o)
@@ -1079,11 +1089,16 @@ do
       local _, h = SKIN.measure(text, size, kind)
       y = y + (o.vcenter - h) / 2
     end
-    local opts = {align = o and o.align or "left"}
-    if f then opts.font = f else opts.shadow = col(C.black, o and o.a or 1) end
+    -- one options table reused by every call, its fields all set each time (the draw reads it during the call)
+    local opts = textOpts
+    opts.align = o and o.align or "left"
+    opts.font = f or nil
+    opts.shadow = (not f) and col(C.black, o and o.a or 1) or nil
     if o and o.maxWidth then
       opts.maxWidth = math.max(1, o.maxWidth)
       opts.ellipsis = true
+    else
+      opts.maxWidth, opts.ellipsis = nil, nil
     end
     wum.draw.hudText(x, y, text, col(rgb or C.cream, o and o.a or 1), size, opts)
   end
@@ -1289,13 +1304,21 @@ do
     return x ~= nil and x >= x0 and x < x1 and y >= y0 and y < y1
   end
 
+  local cursorOpts = {}         -- cursor name -> the region options table (one per cursor, not one per call)
+
   -- Claims a rect for this frame (it must be renewed every frame while it shows). false while inactive, and while
   -- there is no cursor: in a match without pointer mode the game keeps the mouse at the centre of the window, so a
   -- region there (the setup panel) would take the fire button.
   function W.region(id, x0, y0, x1, y1, cursor)
     if not W.active or W.mx == nil or x1 <= x0 or y1 <= y0 then return false end
     claimed[id] = true
-    local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, {cursor = cursor or "hand"})
+    cursor = cursor or "hand"
+    local o = cursorOpts[cursor]
+    if not o then
+      o = {cursor = cursor}
+      cursorOpts[cursor] = o
+    end
+    local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, o)
     return ok and got == true
   end
 
@@ -2392,7 +2415,7 @@ end
 -- usable from that team turn) and, with the toggle on, a Crate weight; clones as chips under their base; filter chips
 -- (kind, state, tags); the bulk bar; the Crate surprises strip; keyboard navigation and a cell editor with exact numbers.
 -- The helpers on WPN that read and write a document are plain functions of (document, row) so tests drive them
--- directly. Only the cells inside the scroll viewport are drawn, and only they claim mouse regions.
+-- directly. Only the cells inside the scroll viewport are drawn, and only they claim mouse regions (one per cell).
 do
   local C = SKIN.C
   local COLS, ROWS = 6, 7
@@ -2458,9 +2481,22 @@ do
     return v
   end
 
-  -- ammo, crate, delay of a row in a document (nil where unknown).
+  -- ammo, crate, delay of a row in a document (nil where unknown): WPN.value of the three fields, with the two
+  -- entries looked up once (every visible cell asks this every frame).
   function WPN.effective(doc, row)
-    return WPN.value(doc, row, "ammo"), WPN.value(doc, row, "crate"), WPN.value(doc, row, "delay")
+    local e, star = entry(doc, row.key), entry(doc, "*")
+    local b = row.base
+    local c = e and e.crate
+    if c == nil then c = star and star.crate end
+    if c == nil then c = b and b.crate end
+    if isMystery(row) then return nil, c, nil end
+    local a = e and e.ammo
+    if a == nil then a = star and star.ammo end
+    if a == nil then a = b and b.ammo end
+    local d = e and e.delay
+    if d == nil then d = star and star.delay end
+    if d == nil then d = b and b.delay end
+    return a, c, d
   end
 
   local LIMITS = {ammo = {-1, STEP_AMMO_MAX}, delay = {0, DELAY_MAX}, crate = {0, CRATE_MAX}}
@@ -2846,178 +2882,279 @@ do
   end
 
   ---------------------------------------------------------------- drawing: small pieces
+  -- The grid is drawn every frame, so the drawing keeps garbage and draw calls down: one mouse region per cell (its
+  -- steppers are hit-tested from the cell's click), strings built once per row and per value, option tables reused,
+  -- and what depends only on the document, the search and the filters computed when one of them changes.
 
   local function clamp(y0, y1) return math.max(y0, viewTop), math.min(y1, viewBot) end
 
-  -- An infinity sign (the baked fonts have no glyph for it), `w` wide, centred on cx, cy: a lemniscate of 12 segments
-  -- from unit points computed once.
-  local LEMNISCATE = {}
-  for i = 0, 12 do
-    local t = (i / 12) * 2 * math.pi
-    local d = 1 + math.sin(t) ^ 2
-    LEMNISCATE[i + 1] = {math.cos(t) / d * 0.625, math.sin(t) * math.cos(t) / d * 0.242}
-  end
-
-  local function infinity(cx, cy, w, rgb)
-    local col = SKIN.col(rgb)
-    local th = math.max(1.5, SKIN.s * 2)
-    local px, py
-    for i = 1, #LEMNISCATE do
-      local x, y = cx + w * LEMNISCATE[i][1] * 2, cy + w * LEMNISCATE[i][2] * 2
-      if px then wum.draw.hudLine(px, py, x, y, col, th) end
-      px, py = x, y
+  -- The infinity sign: one small texture (tools/make_infinity.py; the baked fonts have no glyph for it), loaded the
+  -- first time a frame needs it. Without it the stepper writes "Inf".
+  local infTex = nil                -- nil: not tried yet; false: the load failed
+  local function infinityTex()
+    if infTex == nil then
+      local ok, id, why = pcall(wum.draw.texture, "textures/ui/infinity.png", {mips = false})
+      infTex = (ok and id) or false
+      if not infTex then U.log("warn", "could not load textures/ui/infinity.png", ok and why or id) end
     end
+    return infTex or nil
   end
+  local INF_ASPECT = 96 / 40
 
   -- "-   value   +" as one string whose glyphs sit at the two ends of `width` pixels (spaces fill the gaps; measured
-  -- with the cached text sizes, built once per value and width).
+  -- with the cached text sizes, built once per value and size). `extra` pixels of spaces follow the value (room for the
+  -- infinity sign). Returns the string and its part before the value.
   local padCache, nPad = {}, 0
   local function padded(value, width, size, extra)
-    local key = value .. "\0" .. math.floor(width) .. "\0" .. math.floor(size * 2) .. "\0" .. (extra or 0)
-    local hit = padCache[key]
+    extra = extra or 0
+    local k = math.floor(width) * 1e6 + math.floor(size * 2) * 1e3 + math.floor(extra)
+    local byText = padCache[value]
+    local hit = byText and byText[k]
     if hit then return hit[1], hit[2] end
     local wl, wv = SKIN.measure("-", size, "display"), SKIN.measure(value, size, "display")
     local wr, ws = SKIN.measure("+", size, "display"), math.max(SKIN.measure(" ", size, "display"), 1)
-    local gap = math.max(1, math.floor((width - wl - wv - wr - (extra or 0)) / ws / 2))
+    local gap = math.max(1, math.floor((width - wl - wv - wr - extra) / ws / 2))
     local sp = string.rep(" ", gap)
-    local tail = (extra or 0) > 0 and string.rep(" ", math.ceil(extra / ws)) or ""
+    local tail = extra > 0 and string.rep(" ", math.ceil(extra / ws)) or ""
     hit = {"-" .. sp .. value .. tail .. sp .. "+", "-" .. sp}
     if nPad >= 400 then padCache, nPad = {}, 0 end
-    padCache[key] = hit
+    byText = padCache[value]
+    if not byText then
+      byText = {}
+      padCache[value] = byText
+    end
+    byText[k] = hit
     nPad = nPad + 1
     return hit[1], hit[2]
   end
 
-  -- [-] value [+] in a rect: one line of text (1 draw call, 1 region; o.pill adds a pill behind it). A click on the left or right
-  -- third steps. Returns -1, +1 or nil. The region is clamped to the scroll viewport. o: {enabled, canDown, canUp,
-  -- infinite (draws the sign after `text`), rgb, size}.
-  local function stepper(id, x0, y0, x1, y1, text, o)
-    local enabled = o.enabled ~= false
+  local O_STEP = {kind = "display", align = "center"}
+
+  -- [-] value [+] in a rect: one line of text. A click (a {x, y} from the region it lies in, or nil) on the left or
+  -- right third steps: returns -1, +1 or nil. A hovered end lights up. `inf` draws the infinity sign after `text`.
+  local function stepper(x0, y0, x1, y1, text, enabled, canDown, canUp, inf, size, rgb, click)
     local h = y1 - y0
-    local cy0, cy1 = clamp(y0, y1)
-    local vis = cy1 > cy0 + h * 0.5
-    local canDown, canUp = enabled and o.canDown ~= false, enabled and o.canUp ~= false
+    canDown, canUp = enabled and canDown, enabled and canUp
     local third = (x1 - x0) / 3
-    local result
-    local over = false
-    if vis then
-      W.region(id, x0, cy0, x1, cy1)
-      over = W.active and W.inside(x0, cy0, x1, cy1)
-      local c = W.clicked(id)
-      if c and c.x then
-        if c.x < x0 + third and canDown then result = -1
-        elseif c.x >= x1 - third and canUp then result = 1 end
+    local result = nil
+    if click and click.x and click.y and click.y >= y0 and click.y < y1 and click.x >= x0 and click.x < x1 then
+      if click.x < x0 + third and canDown then result = -1
+      elseif click.x >= x1 - third and canUp then result = 1 end
+    end
+    if enabled and W.active then
+      local cy0, cy1 = clamp(y0, y1)
+      if W.inside(x0, cy0, x1, cy1) then
+        local mx = W.mx
+        if mx < x0 + third and canDown then
+          SKIN.rect(x0 + h * 0.15, y0 + h * 0.15, x0 + third, y1 - h * 0.2, C.btnHover, 0.8)
+        elseif mx >= x1 - third and canUp then
+          SKIN.rect(x1 - third, y0 + h * 0.15, x1 - h * 0.15, y1 - h * 0.2, C.btnHover, 0.8)
+        end
       end
     end
-    if o.pill then SKIN.nine(enabled and "btn" or "btn_off", x0, y0, x1, y1) end
-    if over then
-      local mx = W.mx
-      if mx < x0 + third and canDown then SKIN.rect(x0 + h * 0.15, y0 + h * 0.15, x0 + third, y1 - h * 0.2, C.btnHover, 0.8)
-      elseif mx >= x1 - third and canUp then SKIN.rect(x1 - third, y0 + h * 0.15, x1 - h * 0.15, y1 - h * 0.2, C.btnHover, 0.8) end
-    end
-    local size = o.size or h * 0.55
-    local rgb = o.rgb or (enabled and C.cream or C.offText)
-    local infW = o.infinite and math.min(third * 0.9, h * 1.5) or 0
-    local str, prefix = padded(text, x1 - x0 - h * 0.5, size, infW)
-    SKIN.text((x0 + x1) / 2, y0 + (h - size * 1.15) / 2, str, size, rgb, {kind = "display", align = "center"})
-    if o.infinite then
-      -- the sign sits in the spaces after the word: from the string's left end, past "-", the gap and the word
+    rgb = rgb or (enabled and C.cream or C.offText)
+    local tex = inf and infinityTex() or nil
+    local infW = tex and math.min(third * 0.9, h * 1.5) or 0
+    local str, prefix = padded(tex and text or (inf and (text .. " Inf") or text), x1 - x0 - h * 0.5, size, infW)
+    SKIN.text((x0 + x1) / 2, y0 + (h - size * 1.15) / 2, str, size, rgb, O_STEP)
+    if tex then
+      -- the sign fills the spaces after the word: from the string's left end, past "-", the gap and the word
       local left = (x0 + x1) / 2 - SKIN.measure(str, size, "display") / 2
       local at = left + SKIN.measure(prefix, size, "display") + SKIN.measure(text, size, "display")
-      infinity(at + 8 * SKIN.s + infW * 0.4, (y0 + y1) / 2, infW * 0.7, rgb)
+      local iw = infW - 4 * SKIN.s
+      local ih = iw / INF_ASPECT
+      local ix = at + 3 * SKIN.s
+      local iy = (y0 + y1) / 2 - ih / 2
+      wum.draw.hudImage(ix, iy, ix + iw, iy + ih, tex, SKIN.col(rgb))
     end
     return result
   end
 
+  local iconOpts = {normal = {state = "normal"}, off = {state = "off"}}
   local function iconIn(name, x0, y0, x1, y1, off)
     local f = wum.draw.weaponIcon
-    local ok = false
-    if type(f) == "function" then
-      local good, r = pcall(f, name, x0, y0, x1, y1, {state = off and "off" or "normal", tint = SKIN.col(0xFFFFFF)})
-      ok = good and r == true
-    end
-    return ok
+    if type(f) ~= "function" then return false end
+    local o = iconOpts[off and "off" or "normal"]
+    o.tint = SKIN.col(0xFFFFFF)
+    local good, r = pcall(f, name, x0, y0, x1, y1, o)
+    return good and r == true
   end
 
-  local function initialsTile(text, x0, y0, x1, y1)
-    SKIN.rect(x0, y0, x1, y1, C.dark)
-    SKIN.text((x0 + x1) / 2, y0, U.trim(text, 2):upper(), (y1 - y0) * 0.45, C.cream,
-      {kind = "display", align = "center", vcenter = y1 - y0})
+  ---------------------------------------------------------------- drawing: what is cached
+
+  -- Per row (the rows are rebuilt now and then, so the table forgets old ones): the strings a cell draws or asks with,
+  -- and where its steppers were drawn last.
+  local rowInfo = setmetatable({}, {__mode = "k"})
+  local function info(row)
+    local i = rowInfo[row]
+    if i then return i end
+    local clones = type(row.clones) == "table" and row.clones or {}
+    local chip = nil
+    if row.takenBy then
+      chip = "slot: " .. tostring(row.takenBy)
+    elseif #clones > 0 then
+      chip = "+ " .. tostring(clones[1].title or clones[1].name) .. (#clones > 1 and (" +" .. (#clones - 1)) or "")
+        .. " (shares)"
+    end
+    local tip = row.help or ""
+    if row.name and row.vanillaName and row.name ~= row.vanillaName then
+      tip = row.vanillaName .. (tip ~= "" and (": " .. tip) or "")
+    end
+    local k = row.key
+    i = {rid = "wpn.cell." .. k, pa = "weapons." .. k .. ".ammo", pd = "weapons." .. k .. ".delay",
+      pc = "weapons." .. k .. ".crate", sid = "wpn." .. k .. ".c", name = row.name or k, chip = chip,
+      taken = row.takenBy ~= nil, tip = tip, rect = {}}
+    rowInfo[row] = i
+    return i
+  end
+
+  -- The texts of a value, built once per value.
+  local AMMO_LABEL, DELAY_LABEL, CRATE_LABEL, NUM_LABEL = {}, {}, {}, {}
+  local function label(cache, v, make)
+    if v == nil then return make(nil) end
+    local s = cache[v]
+    if not s then
+      s = make(v)
+      cache[v] = s
+    end
+    return s
+  end
+  local function ammoLabel(v) return "Ammo " .. WPN.ammoText(v) end
+  local function crateLabel(v) return WPN.crateText(v) end
+  local function numLabel(v) return tostring(v or "?") end
+
+  -- Which rows match the search, the filter and the tag (and the search alone), and how many rows the bulk bar would
+  -- touch: computed again only when the document, the rows, the search, the filter or the tag change.
+  local ms = {set = {}, qset = {}, n = 0}
+  local function matchState(doc, rows, q)
+    if ms.doc == doc and ms.rows == rows and ms.q == q and ms.f == filter and ms.t == tag then return ms end
+    ms.doc, ms.rows, ms.q, ms.f, ms.t = doc, rows, q, filter, tag
+    local set, qset, n = {}, {}, 0
+    for _, r in ipairs(rows.list) do
+      local ok = WPN.rowMatches(r, doc, q)
+      set[r] = ok
+      qset[r] = WPN.queryMatches(r, q)
+      if ok and r.cell ~= nil and not isMystery(r) and (r.kind ~= "utility" or filter == "utilities") then n = n + 1 end
+    end
+    ms.set, ms.qset, ms.n = set, qset, n
+    return ms
+  end
+
+  -- The rows of the Crate surprises strip (mysteries and crate-only items), per row list.
+  local stripFor, stripList = nil, {}
+  local function stripItems(rows)
+    if stripFor ~= rows then
+      stripFor, stripList = rows, {}
+      for _, r in ipairs(rows.list) do
+        if isMystery(r) or r.cell == nil then stripList[#stripList + 1] = r end
+      end
+    end
+    return stripList
+  end
+
+  -- The stepper rows of a cell: Ammo spans the cell; Delay takes all of the row below, or its left half while the
+  -- crate weights show (Crate the right half). Returns lx, rx, ammo y0, y1, delay y0, y1, delay x1, crate x0.
+  local function stepRects(x0, y0, x1, y1, s)
+    local pad, rh = 6 * s, 25 * s
+    local ay0 = y0 + 52 * s
+    local dy0 = ay0 + rh + 4 * s
+    local half = (x1 - x0 - 2 * pad - 4 * s) / 2
+    local dx1 = showCrate and (x0 + pad + half) or (x1 - pad)
+    return x0 + pad, x1 - pad, ay0, ay0 + rh, dy0, dy0 + rh, dx1, x0 + pad + half + 4 * s
+  end
+
+  local frameNo = 0
+
+  -- Where a row's stepper was drawn in the last frame: x0, y0, x1, y1, or nil. field: "a" ammo, "d" delay, "c" crate.
+  function WPN.stepperRect(key, field)
+    local row = ST.weaponRows().byKey[key]
+    local i = row and rowInfo[row]
+    local r = i and i.rect
+    if not r or r.frame ~= frameNo then return nil end
+    if r.strip then
+      if field ~= "c" then return nil end
+      return r[1], r[2], r[3], r[4]
+    end
+    local lx, rx, ay0, ay1, dy0, dy1, dx1, cx0 = stepRects(r[1], r[2], r[3], r[4], r.s)
+    if field == "a" then return lx, ay0, rx, ay1 end
+    if field == "d" then return lx, dy0, dx1, dy1 end
+    if field == "c" and r.crate then return cx0, dy0, rx, dy1 end
+    return nil
   end
 
   ---------------------------------------------------------------- drawing: a cell
 
-  local function cloneChip(row, x, y, s, maxW)
-    local clones = type(row.clones) == "table" and row.clones or {}
-    if #clones == 0 then return end
-    local text = "+ " .. tostring(clones[1].title or clones[1].name) .. (#clones > 1 and (" +" .. (#clones - 1)) or "")
-      .. " (shares)"
-    SKIN.text(x, y, text, 11 * s, C.seek, {maxWidth = maxW})
-  end
+  local O_NAME = {kind = "display"}
+  local O_CHIP = {}
 
-  local function drawCell(row, x0, y0, x1, y1, ctx, doc, dim)
+  local function drawCell(row, x0, y0, x1, y1, ro, isNew, doc, dim)
     local s = SKIN.s
-    local ro = ctx.readonly
+    local inf = info(row)
     local base = SKIN.alpha
     if dim then SKIN.alpha = base * 0.3 end
     local ammo, crate, delay = WPN.effective(doc, row)
+    local b = row.base
+    local changed = b ~= nil and ((ammo ~= nil and ammo ~= b.ammo) or (crate ~= nil and crate ~= b.crate)
+      or (delay ~= nil and delay ~= b.delay))
     local off = ammo == 0
-    local rid = "wpn.cell." .. row.key
     local cy0, cy1 = clamp(y0, y1)
-    if cy1 > cy0 then W.region(rid, x0, cy0, x1, cy1, "hand") end
+    local shown = cy1 > cy0
+    local click = nil
+    if shown then
+      W.region(inf.rid, x0, cy0, x1, cy1, "hand")
+      click = W.clicked(inf.rid)
+    end
+    local rect = inf.rect
+    rect[1], rect[2], rect[3], rect[4] = x0, y0, x1, y1
+    rect.s, rect.frame, rect.crate, rect.strip = s, frameNo, showCrate, false
     local selected = sel == row.key
-    local st = (cy1 > cy0) and W.state(rid, x0, cy0, x1, cy1, true) or "normal"
+    local st = shown and W.state(inf.rid, x0, cy0, x1, cy1, true) or "normal"
     SKIN.nine(selected and "btn_press" or (st == "hover" and "btn_hover" or "panel_dark"), x0, y0, x1, y1)
-    local pad = 6 * s
-    local isz = 44 * s
+    local pad, isz = 6 * s, 44 * s
     local ix0, iy0 = x0 + pad, y0 + pad
-    if not iconIn(row.key, ix0, iy0, ix0 + isz, iy0 + isz, off) and not row.hasIcon then
-      -- weaponIcon already drew the initials for a missing icon; nothing more to do
-    end
+    iconIn(row.key, ix0, iy0, ix0 + isz, iy0 + isz, off)
     local tx = ix0 + isz + 6 * s
-    local nameCol = off and C.offText or C.title
-    SKIN.text(tx, y0 + pad - 2 * s, row.name or row.key, 16 * s, nameCol, {kind = "display", maxWidth = x1 - tx - pad})
-    local chipY = y0 + pad + 20 * s
-    if row.takenBy then
-      SKIN.text(tx, chipY, "slot: " .. tostring(row.takenBy), 11 * s, C.offText, {maxWidth = x1 - tx - pad})
-    else
-      cloneChip(row, tx, chipY, s, x1 - tx - pad)
+    local tw = x1 - tx - pad
+    O_NAME.maxWidth = tw
+    SKIN.text(tx, y0 + pad - 2 * s, inf.name, 16 * s, off and C.offText or C.title, O_NAME)
+    if inf.chip then
+      O_CHIP.maxWidth = tw
+      SKIN.text(tx, y0 + pad + 20 * s, inf.chip, 11 * s, inf.taken and C.offText or C.seek, O_CHIP)
     end
-    -- the steppers
-    local rh = 25 * s
-    local ay0 = y0 + 52 * s
-    SKIN.nine(ro and "btn_off" or "btn", x0 + pad, ay0, x1 - pad, ay0 + 2 * rh + 4 * s)
-    local newA = ctx.isNew("weapons." .. row.key .. ".ammo")
-    local d = stepper("wpn." .. row.key .. ".a", x0 + pad, ay0, x1 - pad, ay0 + rh,
-      ammo == -1 and "Ammo" or ("Ammo " .. WPN.ammoText(ammo)),
-      {enabled = not ro, canDown = ammo ~= 0, canUp = ammo ~= -1, infinite = ammo == -1, size = 13 * s,
-       rgb = newA and C.title or (off and C.offText or (WPN.isChanged(doc, row) and C.gold or nil))})
-    if d then sel = row.key WPN.step(row, "ammo", d) end
-    local dy0 = ay0 + rh + 4 * s
-    local half = (x1 - x0 - 2 * pad - 4 * s) / 2
-    local dx1 = showCrate and (x0 + pad + half) or (x1 - pad)
-    local newD = ctx.isNew("weapons." .. row.key .. ".delay")
-    d = stepper("wpn." .. row.key .. ".d", x0 + pad, dy0, dx1, dy0 + rh, WPN.delayText(delay),
-      {enabled = not ro, canDown = (delay or 0) > 0, canUp = (delay or 0) < DELAY_MAX, size = 13 * s,
-       rgb = newD and C.title or ((delay or 0) > 0 and C.gold or nil)})
-    if d then sel = row.key WPN.step(row, "delay", d) end
+    -- the steppers, in one well
+    local lx, rx, ay0, ay1, dy0, dy1, dx1, cx0 = stepRects(x0, y0, x1, y1, s)
+    SKIN.nine(ro and "btn_off" or "btn", lx, ay0, rx, dy1 + 4 * s)
+    local en = not ro
+    local size = 13 * s
+    local rgb = (ro and isNew(inf.pa)) and C.title or (off and C.offText or (changed and C.gold or nil))
+    local da = stepper(lx, ay0, rx, ay1, ammo == -1 and "Ammo" or label(AMMO_LABEL, ammo, ammoLabel), en,
+      ammo ~= 0, ammo ~= -1, ammo == -1, size, rgb, click)
+    rgb = (ro and isNew(inf.pd)) and C.title or ((delay or 0) > 0 and C.gold or nil)
+    local dd = stepper(lx, dy0, dx1, dy1, label(DELAY_LABEL, delay, ST.delayText), en, (delay or 0) > 0,
+      (delay or 0) < DELAY_MAX, false, size, rgb, click)
+    local dc = nil
     if showCrate then
-      local newC = ctx.isNew("weapons." .. row.key .. ".crate")
-      d = stepper("wpn." .. row.key .. ".c", x0 + pad + half + 4 * s, dy0, x1 - pad, dy0 + rh, WPN.crateText(crate),
-        {enabled = not ro, canDown = (crate or 0) > 0, canUp = (crate or 0) < CRATE_MAX, size = 13 * s,
-         rgb = newC and C.title or nil})
-      if d then sel = row.key WPN.step(row, "crate", d) end
+      rgb = (ro and isNew(inf.pc)) and C.title or nil
+      dc = stepper(cx0, dy0, rx, dy1, label(CRATE_LABEL, crate, crateLabel), en, (crate or 0) > 0,
+        (crate or 0) < CRATE_MAX, false, size, rgb, click)
     end
     if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
     SKIN.alpha = base
-    if cy1 > cy0 and st == "hover" then
-      local tip = row.help or ""
-      if row.name and row.vanillaName and row.name ~= row.vanillaName then
-        tip = row.vanillaName .. (tip ~= "" and (": " .. tip) or "")
+    if shown and st == "hover" then SHELL.setTip(inf.tip, x0, math.min(y1 + 6 * s, viewBot - 60 * s)) end
+    if click then
+      if da then
+        sel = row.key
+        WPN.step(row, "ammo", da)
+      elseif dd then
+        sel = row.key
+        WPN.step(row, "delay", dd)
+      elseif dc then
+        sel = row.key
+        WPN.step(row, "crate", dc)
+      else
+        WPN.select(row.key)
       end
-      SHELL.setTip(tip, x0, math.min(y1 + 6 * s, viewBot - 60 * s))
     end
-    if cy1 > cy0 and W.clicked(rid) then WPN.select(row.key) end
   end
 
   -- A panel cell that only a clone sits in: its icon, the clone's title and who it shares with.
@@ -3030,8 +3167,8 @@ do
     local pad, isz = 6 * s, 44 * s
     iconIn(c.name, x0 + pad, y0 + pad, x0 + pad + isz, y0 + pad + isz, false)
     local tx = x0 + pad + isz + 6 * s
-    SKIN.text(tx, y0 + pad - 2 * s, tostring(c.title or c.name), 16 * s, C.title,
-      {kind = "display", maxWidth = x1 - tx - pad})
+    O_NAME.maxWidth = x1 - tx - pad
+    SKIN.text(tx, y0 + pad - 2 * s, tostring(c.title or c.name), 16 * s, C.title, O_NAME)
     local bname = c.base and (c.base.name or c.base.key) or "?"
     for i, ln in ipairs(SKIN.wrap("shares " .. bname .. "'s settings", 12 * s, "body", x1 - tx - pad, 3)) do
       SKIN.text(tx, y0 + pad + 20 * s + (i - 1) * 14 * s, ln, 12 * s, C.cream)
@@ -3047,18 +3184,12 @@ do
 
   ---------------------------------------------------------------- drawing: the strip of crate weights
 
-  local function stripItems()
-    local out = {}
-    for _, r in ipairs(ST.weaponRows().list) do
-      if isMystery(r) or r.cell == nil then out[#out + 1] = r end
-    end
-    return out
-  end
+  local O_STRIP = {}
 
-  local function drawStrip(items, x0, y0, x1, ctx, doc, q, s)
+  local function drawStrip(items, x0, y0, x1, ro, isNew, doc, m, s)
     SKIN.text(x0, y0, "CRATE SURPRISES", 17 * s, C.title, {kind = "display"})
-    SKIN.text(x0 + 200 * s, y0 + 3 * s, "How often each kind of crate content comes up (weight 0 to 100).", 13 * s, C.offText,
-      {maxWidth = x1 - x0 - 210 * s})
+    SKIN.text(x0 + 200 * s, y0 + 3 * s, "How often each kind of crate content comes up (weight 0 to 100).", 13 * s,
+      C.offText, {maxWidth = x1 - x0 - 210 * s})
     local ncol = 4
     local cw = (x1 - x0 - (ncol - 1) * 10 * s) / ncol
     local rh = 32 * s
@@ -3068,17 +3199,27 @@ do
       local ix0 = x0 + col * (cw + 10 * s)
       local iy0 = top + rw * (rh + 6 * s)
       if iy0 + rh > viewTop and iy0 < viewBot then
-        local dim = not WPN.rowMatches(r, doc, q)
+        local inf = info(r)
         local base = SKIN.alpha
-        if dim then SKIN.alpha = base * 0.3 end
+        if not m.set[r] then SKIN.alpha = base * 0.3 end
         SKIN.nine("panel_dark", ix0, iy0, ix0 + cw, iy0 + rh)
-        SKIN.text(ix0 + 8 * s, iy0, r.name or r.key, 14 * s, C.cream, {vcenter = rh, maxWidth = cw * 0.5})
+        O_STRIP.vcenter, O_STRIP.maxWidth = rh, cw * 0.5
+        SKIN.text(ix0 + 8 * s, iy0, inf.name, 14 * s, C.cream, O_STRIP)
         local crate = WPN.value(doc, r, "crate")
-        local newC = ctx.isNew("weapons." .. r.key .. ".crate")
-        local d = stepper("wpn." .. r.key .. ".c", ix0 + cw * 0.52, iy0 + 3 * s, ix0 + cw - 6 * s, iy0 + rh - 3 * s,
-          tostring(crate or "?"), {enabled = not ctx.readonly, canDown = (crate or 0) > 0,
-            canUp = (crate or 0) < CRATE_MAX, size = 14 * s,
-            rgb = newC and C.title or (WPN.isChanged(doc, r) and C.gold or nil)})
+        local sx0, sy0, sx1, sy1 = ix0 + cw * 0.52, iy0 + 3 * s, ix0 + cw - 6 * s, iy0 + rh - 3 * s
+        local rect = inf.rect
+        rect[1], rect[2], rect[3], rect[4] = sx0, sy0, sx1, sy1
+        rect.s, rect.frame, rect.strip = s, frameNo, true
+        local cy0, cy1 = clamp(sy0, sy1)
+        local click = nil
+        if cy1 > cy0 + (sy1 - sy0) * 0.5 then
+          W.region(inf.sid, sx0, cy0, sx1, cy1)
+          click = W.clicked(inf.sid)
+        end
+        local b = r.base
+        local rgb = (ro and isNew(inf.pc)) and C.title or ((b and crate ~= nil and crate ~= b.crate) and C.gold or nil)
+        local d = stepper(sx0, sy0, sx1, sy1, label(NUM_LABEL, crate, numLabel), not ro, (crate or 0) > 0,
+          (crate or 0) < CRATE_MAX, false, 14 * s, rgb, click)
         if d then WPN.step(r, "crate", d) end
         SKIN.alpha = base
       end
@@ -3128,6 +3269,65 @@ do
 
   ---------------------------------------------------------------- drawing: the tab
 
+  -- The filter and tag chips: {id, label, value, isTag}, then their layout (text chips in one well per line, flowing
+  -- over as many lines as they need), laid out again only when the width or the scale changes.
+  local CHIPS = {}
+  for _, f in ipairs(WPN.FILTERS) do CHIPS[#CHIPS + 1] = {"wpn.f." .. f[1], f[2], f[1], false} end
+  for _, t in ipairs(WPN.TAGS) do CHIPS[#CHIPS + 1] = {"wpn.t." .. t, t:sub(1, 1):upper() .. t:sub(2), t, true} end
+  local chipLayout = {}
+
+  local function layoutChips(x0, x1, s)
+    local L = chipLayout
+    if L.x0 == x0 and L.x1 == x1 and L.s == s then return L end
+    L.x0, L.x1, L.s = x0, x1, s
+    local pad, chH = PAD * s, 30 * s
+    local x, y = x0 + pad, 8 * s       -- y relative to the body's top
+    local limit = x1 - pad
+    local lines, line = {}, nil
+    for i, it in ipairs(CHIPS) do
+      local w = SKIN.measure(it[2], 15 * s, "display") + 22 * s
+      if i == #WPN.FILTERS + 1 then x = x + 10 * s end
+      if not line or x + w > limit then
+        if line then y = y + chH + 6 * s end
+        x = x0 + pad
+        line = {x = x, y = y, items = {}}
+        lines[#lines + 1] = line
+      end
+      line.items[#line.items + 1] = {it = it, x = x, w = w}
+      line.x1 = x + w
+      x = x + w + 2 * s
+    end
+    L.lines, L.bottom = lines, y + chH
+    return L
+  end
+
+  local O_CHIPTEXT = {kind = "display", align = "center"}
+
+  local function drawChips(x0, y0, x1, s)
+    local chH = 30 * s
+    local L = layoutChips(x0, x1, s)
+    for _, ln in ipairs(L.lines) do
+      local ly = y0 + ln.y
+      SKIN.nine("well", ln.x, ly, ln.x1, ly + chH)
+      for _, c in ipairs(ln.items) do
+        local it = c.it
+        local cx0, cx1 = c.x, c.x + c.w
+        local on = (it[4] and tag == it[3]) or (not it[4] and filter == it[3])
+        W.region(it[1], cx0, ly, cx1, ly + chH)
+        local st = W.state(it[1], cx0, ly, cx1, ly + chH, true)
+        if on then SKIN.nine("btn_press", cx0, ly, cx1, ly + chH) end
+        SKIN.text((cx0 + cx1) / 2, ly + (chH - 15 * s * 1.15) / 2, it[2], 15 * s,
+          (on or st == "hover") and C.title or C.cream, O_CHIPTEXT)
+        if W.clicked(it[1]) then
+          if it[4] then WPN.setTag(it[3]) else filter = it[3] end
+        end
+      end
+    end
+    return y0 + L.bottom
+  end
+
+  local function noNew() return false end
+
   local function drawBody(x0, y0, x1, y1, ctx)
     local s = SKIN.s
     local doc = ST.view()
@@ -3137,63 +3337,26 @@ do
       SKIN.text((x0 + x1) / 2, y0 + 40 * s, msg, 20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 32 * s})
       return
     end
+    frameNo = frameNo + 1
     if not sel or not rows.byKey[sel] then
       local f = firstRow()
       sel = f and f.key or nil
     end
-    local q = ctx.query
+    local q = ctx.query or ""
     local ro = ctx.readonly
+    local isNew = ro and ctx.isNew or noNew
+    local m = matchState(doc, rows, q)
     local pad = PAD * s
     local chH = 30 * s
-    -- filter chips: text chips in one strip per line (the chosen one gets a pill), flowing over as many lines as they
-    -- need. Layout first, then one well per line, then the chips.
-    local x, y = x0 + pad, y0 + 8 * s
-    local limit = x1 - pad
-    local items, lines = {}, {}
-    for _, f in ipairs(WPN.FILTERS) do items[#items + 1] = {"wpn.f." .. f[1], f[2], filter == f[1], f[1], false} end
-    for _, t in ipairs(WPN.TAGS) do
-      items[#items + 1] = {"wpn.t." .. t, t:sub(1, 1):upper() .. t:sub(2), tag == t, t, true}
-    end
-    local line = nil
-    for i, it in ipairs(items) do
-      local w = SKIN.measure(it[2], 15 * s, "display") + 22 * s
-      if i == #WPN.FILTERS + 1 then x = x + 10 * s end
-      if not line or x + w > limit then
-        if line then y = y + chH + 6 * s end
-        x = x0 + pad
-        line = {x = x, y = y, items = {}}
-        lines[#lines + 1] = line
-      end
-      it.x, it.w = x, w
-      line.items[#line.items + 1] = it
-      line.x1 = x + w
-      x = x + w + 2 * s
-    end
-    for _, ln in ipairs(lines) do
-      SKIN.nine("well", ln.x, ln.y, ln.x1, ln.y + chH)
-      for _, it in ipairs(ln.items) do
-        local cx0, cx1 = it.x, it.x + it.w
-        W.region(it[1], cx0, ln.y, cx1, ln.y + chH)
-        local st = W.state(it[1], cx0, ln.y, cx1, ln.y + chH, true)
-        if it[3] then SKIN.nine("btn_press", cx0, ln.y, cx1, ln.y + chH) end
-        SKIN.text((cx0 + cx1) / 2, ln.y + (chH - 15 * s * 1.15) / 2, it[2], 15 * s,
-          it[3] and C.title or (st == "hover" and C.title or C.cream), {kind = "display", align = "center"})
-        if W.clicked(it[1]) then
-          if it[5] then WPN.setTag(it[4]) else filter = it[4] end
-        end
-      end
-    end
-    x = x0 + pad
-    -- the bulk bar
-    y = y + chH + 8 * s
-    x = x0 + pad
-    local nTargets = #WPN.targets(doc, q)
+    -- the filter chips, then the bulk bar
+    local y = drawChips(x0, y0, x1, s) + 8 * s
+    local x = x0 + pad
     local function bulkBtn(id, label, enabled, w)
       local hit = W.button(id, x, y, x + w, y + chH, label, {size = 15 * s, enabled = enabled})
       x = x + w + 6 * s
       return hit
     end
-    local can = not ro and nTargets > 0
+    local can = not ro and m.n > 0
     if bulkBtn("wpn.b.inf", "All Inf", can, 96 * s) then WPN.bulk("inf", nil, q) end
     if bulkBtn("wpn.b.off", "All off", can, 96 * s) then WPN.bulk("off", nil, q) end
     if bulkBtn("wpn.b.delay", "Delay all +1", can, 140 * s) then WPN.bulk("delay+1", nil, q) end
@@ -3202,15 +3365,16 @@ do
     if bulkBtn("wpn.b.copy", "Copy from mode...", not ro, 190 * s) then
       local items = {}
       local cur = ST.modeId()
-      for _, m in ipairs(ST.modes()) do
-        if m.id ~= cur then items[#items + 1] = {label = m.title or m.id, value = m.id} end
+      for _, md in ipairs(ST.modes()) do
+        if md.id ~= cur then items[#items + 1] = {label = md.title or md.id, value = md.id} end
       end
       W.togglePopover("wpn.copy", cx0, y, cx0 + 190 * s, y + chH, items, function(id) WPN.bulk("copy", id, q) end,
         "Copy weapons from")
     end
     W.isOpen("wpn.copy")
-    SKIN.text(x + 6 * s, y, (filter ~= "all" or tag or q ~= "") and (nTargets .. " shown") or "", 14 * s, C.offText,
-      {vcenter = chH})
+    if filter ~= "all" or tag or q ~= "" then
+      SKIN.text(x + 6 * s, y, m.n .. " shown", 14 * s, C.offText, {vcenter = chH})
+    end
     local cw0 = x1 - pad - 190 * s
     if W.button("wpn.crate", cw0, y, x1 - pad, y + chH, "Crate weights", {size = 15 * s, on = showCrate}) then
       showCrate = not showCrate
@@ -3224,7 +3388,7 @@ do
     local cw = (gw - (COLS - 1) * gap) / COLS
     local chh = CELL_H * s
     local gridH = ROWS * (chh + gap)
-    local items = stripItems()
+    local items = stripItems(rows)
     local stripRows = math.ceil(#items / 4)
     local stripH = (#items > 0) and (38 * s + stripRows * (32 * s + 6 * s) + 12 * s) or 0
     local total = gridH + stripH
@@ -3249,19 +3413,19 @@ do
       if cy0 + chh > viewTop and cy0 < viewBot then
         for c = 0, COLS - 1 do
           local cell = r * COLS + c
-          local cx0 = x0 + pad + c * (cw + gap)
+          local cx = x0 + pad + c * (cw + gap)
           local row = rows.byCell[cell]
           if row then
             n = n + 1
-            drawCell(row, cx0, cy0, cx0 + cw, cy0 + chh, ctx, doc, not WPN.rowMatches(row, doc, q))
+            drawCell(row, cx, cy0, cx + cw, cy0 + chh, ro, isNew, doc, not m.set[row])
           elseif rows.clones[cell] then
             n = n + 1
             local cl = rows.clones[cell]
-            drawGhost(cl, cx0, cy0, cx0 + cw, cy0 + chh, not WPN.queryMatches(cl[1].base, q))
+            drawGhost(cl, cx, cy0, cx + cw, cy0 + chh, not (cl[1].base and m.qset[cl[1].base]))
           else
             local base = SKIN.alpha
             SKIN.alpha = base * 0.25
-            SKIN.nine("panel_dark", cx0, cy0, cx0 + cw, cy0 + chh)
+            SKIN.nine("panel_dark", cx, cy0, cx + cw, cy0 + chh)
             SKIN.alpha = base
           end
         end
@@ -3270,7 +3434,7 @@ do
     seenCells = n
     if stripH > 0 then
       local sy = gy + gridH + 6 * s
-      if sy + stripH > viewTop and sy < viewBot then drawStrip(items, x0 + pad, sy, x1 - pad, ctx, doc, q, s) end
+      if sy + stripH > viewTop and sy < viewBot then drawStrip(items, x0 + pad, sy, x1 - pad, ro, isNew, doc, m, s) end
     end
     SKIN.clipEnd()
     if maxScroll > 0 then
@@ -3351,7 +3515,7 @@ do
 
   local function recompute()
     local d = LOBBY.doc()
-    if newFor == d and newFor ~= nil then return end
+    if newFor == d and (d ~= nil or next(newSet) == nil) then return end
     newFor, newSet = d, {}
     if d and baseline then
       local list = ST.changes(d, baseline)

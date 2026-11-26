@@ -99,13 +99,21 @@ do
     return x ~= nil and x >= x0 and x < x1 and y >= y0 and y < y1
   end
 
+  local cursorOpts = {}         -- cursor name -> the region options table (one per cursor, not one per call)
+
   -- Claims a rect for this frame (it must be renewed every frame while it shows). false while inactive, and while
   -- there is no cursor: in a match without pointer mode the game keeps the mouse at the centre of the window, so a
   -- region there (the setup panel) would take the fire button.
   function W.region(id, x0, y0, x1, y1, cursor)
     if not W.active or W.mx == nil or x1 <= x0 or y1 <= y0 then return false end
     claimed[id] = true
-    local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, {cursor = cursor or "hand"})
+    cursor = cursor or "hand"
+    local o = cursorOpts[cursor]
+    if not o then
+      o = {cursor = cursor}
+      cursorOpts[cursor] = o
+    end
+    local ok, got = pcall(wum.input.region, id, x0, y0, x1, y1, o)
     return ok and got == true
   end
 
