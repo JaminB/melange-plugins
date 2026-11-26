@@ -168,8 +168,9 @@ do
     return r, why
   end
 
-  -- Queue pages ("q1".., "mq1"..) are bulk: about one leaves per second. Every other message goes out before them.
-  local BULK = "^m?q%d"
+  -- Queue pages ("q1".., "sq1".. (the staging queue), "mq1"..) are bulk: about one leaves per second. Every other
+  -- message goes out before them.
+  local BULK = "^[ms]?q%d"
   local function bulk(key) return key ~= nil and key:find(BULK) ~= nil end
 
   -- Queues a reliable message to one member, paced per destination. A message with a key replaces a queued one with

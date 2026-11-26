@@ -5,6 +5,12 @@
 -- why, count, title; peer: the host answered an add), "party.addSent" (title; peer: a pick went to the host).
 -- Members add to the queue with "add" -> the host checks it (QUEUE.addFor) and answers "addr"; "cap" tells a member
 -- what the host accepts, "rm" removes an item the member added. All are ignored by Holo 1.0.x.
+-- Shared control (Holo 1.3, design 4; party protocol "pv" 2, said in "hi" and "cap"): the host's whoRemoves setting
+-- lets members remove anyone's items ("anyone", the default), their own ("own") or nothing ("host"); removing the
+-- playing item is a skip. Removing someone else's item is announced to every pv-2 member ("rmn", bus "party.notice")
+-- and can be undone for 20 s by its adder ("un") or the host. Refusals go back as "rmr" (bus "party.removeResult"
+-- (w, why, undo)). The host can lock a member's edits (cap.lock). Before Start the host's queue is the staging queue:
+-- members see it ("sq" pages) and add to it. Holo 1.2 members get none of it and keep 1.2's own-only removes.
 do
   local PLAY_LEAD = 300              -- ms: play and resume are scheduled this far ahead so peers start together
   local HEARTBEAT = 1000             -- ms between unreliable "st" while playing
@@ -21,6 +27,10 @@ do
   local ADD_RETRY = 1000             -- peer: an add the host refused for the rate goes again (once) after this
   local ADD_WAIT = 45000             -- peer: how long it waits for the host's "addr" before giving up
   local REPLY_BACKLOG = 16           -- host: no more "addr" to a member while this many unkeyed messages wait for it
+  local RMO_EVERY, RMO_BURST = 3000, 2   -- host: removes of others' items: a token per member per 3 s, 2 saved
+  local RMO_WINDOW, RMO_MAX, RMO_LOCK = 60000, 12, 60000   -- 12 of those in 60 s pause the member's removes 60 s
+  local UNDO_FOR, UNDO_RING, UNDO_EVERY = 20000, 10, 1000  -- an undo: within 20 s, of the last 10, one a second
+  local PV = 2                       -- the party protocol of this Holo: shared control and the staging queue
   local SPEEDS = {0.5, 0.75, 1, 1.25, 1.5, 2}
   local QUALITIES = {[360] = true, [480] = true, [720] = true, [1080] = true}
   PARTY.SPEEDS = SPEEDS
@@ -45,6 +55,11 @@ do
   local musicFailAt, musicWarned = nil, false
   local scrubAt = nil                -- host: the last keyframes seek; the scrub position stays local (design 2.5)
   local applied = {}                 -- the volume and mute last sent to the player
+  -- shared control, host side: members that speak pv 2, locked members, remove rates, the undo ring (design 4)
+  local pvOf, locks, rates, ring = {}, {}, {}, {}
+  local actor = nil                  -- host: the member whose remove is being applied (nil: this machine)
+  local notice = nil                 -- the last removal notice {w, id, text, un, at} (host and member)
+  local lastUndoAt = -1e9            -- member: undo pace
 
   ---------------------------------------------------------------- small reads
 
@@ -74,26 +89,81 @@ do
   function PARTY.hostCaps() return hostCaps end
   -- True once the lobby owner's Holo answered this machine's "hi" (any version).
   function PARTY.hostAcked() return acked end
+  PARTY.PV = PV
+
+  -- Host: the lobby owner keeps its queue before Start (the staging queue): members see it and add to it.
+  local function staging() return role == "none" and NET.inSession() and NET.isHost() end
+  -- Host: members' adds and removes go into the queue now (the party runs, or the queue is staging).
+  function PARTY.takesEdits() return role == "host" or staging() end
+  PARTY.takesAdds = PARTY.takesEdits
+
+  -- Member: the lobby owner's Holo 1.3 shows its queue before Start ("sq"), which members may add to.
+  function PARTY.stagingHere()
+    return role == "none" and NET.inSession() and not NET.isHost() and not PARTY.partyRunning()
+      and hostCaps ~= nil and hostCaps.pv == true and hostCaps.pre == true
+  end
+
+  -- Member: the host locked this machine's adds and removes (for this lobby).
+  function PARTY.lockedHere() return hostCaps ~= nil and hostCaps.lock == true end
 
   -- True if this machine may add to the video queue now: it controls the party, or the lobby owner runs a 1.1 party
-  -- that accepts adds.
+  -- that accepts adds, or a 1.3 owner stages its queue (members' adds wait in it until Start).
   function PARTY.canAdd()
     if PARTY.canControl() then return true end
     if not NET.inSession() or NET.isHost() then return false end
-    return hostCaps ~= nil and hostCaps.add == true and (role == "peer" or PARTY.partyRunning())
-      and NET.reachable(NET.hostId())
+    if hostCaps == nil or hostCaps.lock == true or not NET.reachable(NET.hostId()) then return false end
+    if hostCaps.add == true and (role == "peer" or PARTY.partyRunning()) then return true end
+    return PARTY.stagingHere() and hostCaps.madd == true      -- madd: whoAdds is "anyone"
   end
 
-  -- Why a member cannot add: "not-running" | "old-host" | "host-only" | "no-host" | nil (it can, or no lobby).
+  -- Why a member cannot add: "locked" | "not-running" | "old-host" | "host-only" | "no-host" | nil (it can, or no
+  -- lobby).
   function PARTY.addWhyNot()
     if PARTY.canAdd() then return nil end
     if not NET.inSession() then return nil end
-    if not (PARTY.partyRunning() or role == "peer") then return "not-running" end
+    if PARTY.lockedHere() then return "locked" end
+    local pre = PARTY.stagingHere()
+    if not (PARTY.partyRunning() or role == "peer" or pre) then return "not-running" end
     if not NET.reachable(NET.hostId()) then return "no-host" end
     if acked and not hostCaps then return "old-host" end
-    if hostCaps and hostCaps.add == false then return "host-only" end
+    if hostCaps and ((pre and hostCaps.madd == false) or (not pre and hostCaps.add == false)) then
+      return "host-only"
+    end
     return "no-host"
   end
+
+  -- Why this machine may not remove item `it` from queue w ("v" videos, "m" music), or nil. The host may remove
+  -- anything; a member follows the host's cap (pv 2: rm / mrm and lock); with a host without pv (Holo 1.1/1.2) a
+  -- member removes only its own items, as in 1.2.
+  function PARTY.removeWhyNot(w, it)
+    if it == nil then return "not-yours" end
+    if NET.isHost() then return nil end
+    local me, caps = NET.me(), hostCaps
+    if caps and caps.pv then
+      if caps.lock then return "locked" end
+      local pol = w == "m" and caps.mrm or caps.rm
+      if pol == "host" then return "host-only" end
+      if pol == "own" and (me == nil or it.byId ~= me) then return "not-yours" end
+      return nil
+    end
+    if me == nil or it.byId == nil or it.byId ~= me then return "not-yours" end
+    return nil
+  end
+
+  -- What the panels say when a remove or an undo cannot go (local reasons and the host's "rmr").
+  PARTY.RM_WHY = {
+    rate = "Wait a moment before removing again",
+    ["not-running"] = "The host's party has ended; only the host changes the queue now",
+    ["old-host"] = "The host's Holo is older than 1.1; ask them to update",
+    ["no-host"] = "The host is not reachable",
+    locked = "The host locked your edits",
+    ["host-only"] = "Only the host removes items in this party",
+    ["own-only"] = "You can remove only what you added",
+    ["not-yours"] = "You can remove only what you added",
+    unknown = "That is no longer there to change",
+    full = "The queue is full",
+    dup = "That is already back in the queue",
+  }
 
   function PARTY.hostName()
     if not NET.inSession() or NET.isHost() then return "you" end
@@ -274,30 +344,44 @@ do
     end
   end
 
-  -- What the host tells members it accepts: video adds (a running party with whoAdds "anyone"), the music lane, and
-  -- music adds (whoAdds "anyone", with or without a video party).
-  local function capMsg()
-    local anyone = CFG.get("whoAdds") == "anyone"
-    return {t = "cap", add = role == "host" and anyone, music = true, madd = anyone}
+  -- What the host tells member `id` it accepts: video adds (a running party with whoAdds "anyone"), the music lane,
+  -- music adds (whoAdds "anyone", with or without a video party); for Holo 1.3 members also pv, the remove policy of
+  -- each queue (whoRemoves), pre (adds and removes before Start go into the staging queue), mmd (non-Spotify music
+  -- items: not yet) and lock. A locked member is told add = madd = false too, so a Holo 1.2 member stops offering.
+  local function capMsg(id)
+    local open = CFG.get("whoAdds") == "anyone" and not locks[id]
+    local pol = CFG.get("whoRemoves")
+    return {t = "cap", add = role == "host" and open, music = true, madd = open, pv = PV, rm = pol, mrm = pol,
+      pre = true, mmd = false, lock = locks[id] == true}
   end
 
   local function broadcastCaps()
-    if inSession() and NET.isHost() then NET.postAll(capMsg(), "cap") end
+    if not (inSession() and NET.isHost()) then return end
+    for _, id in ipairs(NET.peers()) do NET.post(id, capMsg(id), "cap") end
   end
 
   -- Posts the queue pages to `id` (asked: hi, need) or to every member whose copy is older. A member whose outbox
   -- still holds pages gets them first: replacing them with a newer version would restart its download, and steady
   -- edits would then never let one finish. The queue stays dirty and goes out once those pages left.
+  -- kind "sq": the staging queue before Start, the same pages as "sq" messages, to pv-2 members only.
   local qSent = {}                   -- host: member -> the queue version last posted to it
-  local function sendQueue(id)
+  local function sendQueue(id, kind)
+    local sq = kind == "sq"
     local pages, wait, qv = nil, false, QUEUE.version()
     for _, p in ipairs(id and {id} or NET.peers()) do
-      if id or qSent[p] ~= qv then
-        if NET.holds(p, "^q%d") then
+      if (not sq or pvOf[p]) and (id or qSent[p] ~= qv) then
+        if NET.holds(p, "^s?q%d") then
           if qSent[p] ~= qv then wait = true end
         else
-          pages = pages or QUEUE.pages()
-          for _, page in ipairs(pages) do NET.post(p, page, "q" .. page.page) end
+          if not pages then
+            pages = QUEUE.pages()
+            if sq then
+              for i, page in ipairs(pages) do
+                pages[i] = {t = "sq", qv = page.qv, page = page.page, pages = page.pages, items = page.items}
+              end
+            end
+          end
+          for _, page in ipairs(pages) do NET.post(p, page, (sq and "sq" or "q") .. page.page) end
           qSent[p] = qv
         end
       end
@@ -362,6 +446,7 @@ do
     info, qSent = {}, {}
     applyMusic()
     if inSession() then
+      for _, p in ipairs(NET.peers()) do NET.drop(p, "^sq%d") end   -- the party's "q" pages replace the staging ones
       NET.postAll({t = "ack", party = true, qv = QUEUE.version()}, "ack")
       broadcastCaps()
       sendQueue()
@@ -535,22 +620,200 @@ do
     return true, "sent"
   end
 
-  -- Peer: asks the host to remove an item this machine added. true, or nil and a reason.
+  -- Peer: asks the host to remove an item (PARTY.removeWhyNot says which); the playing one is a skip. true, or nil
+  -- and a reason.
   function PARTY.requestRemove(id)
     local now = U.now()
-    local me = NET.me()
-    local it = QUEUE.find(id)
-    if not it or me == nil or it.byId ~= me then return nil, "not-yours" end
+    local why = PARTY.removeWhyNot("v", QUEUE.find(id))
+    if why then return nil, why end
     local host = NET.hostId()
     if not host or not NET.reachable(host) then return nil, "no-host" end
     if not hostCaps then return nil, "old-host" end
-    -- the host only takes removes while its party runs; later it would ignore this one without a word
-    if not (role == "peer" or PARTY.partyRunning()) then return nil, "not-running" end
+    -- a 1.2 host only takes removes while its party runs (later it would ignore this one without a word); a 1.3 host
+    -- also before Start (the staging queue)
+    if not (role == "peer" or PARTY.partyRunning() or PARTY.stagingHere()) then return nil, "not-running" end
     if now - lastRmAt < RM_PACE then return nil, "rate" end
     lastRmAt = now
     NET.post(host, {t = "rm", id = id})
     return true
   end
+
+  ---------------------------------------------------------------- shared control (design 4)
+
+  local function quoted(t) return "\"" .. U.trim(t, 60) .. "\"" end
+
+  -- The line a removal notice shows. n = {ti, by, of, bi, sk, ud}; mine: this machine added the item.
+  local function noticeText(n, mine)
+    local who = (n.bi ~= nil and n.bi == NET.me()) and "You" or n.by
+    if n.ud then return who .. " put back " .. quoted(n.ti) end
+    return who .. (n.sk and " skipped " or " removed ") .. quoted(n.ti) .. " (added by " .. (mine and "you" or n.of)
+      .. ")"
+  end
+
+  local function setNotice(w, id, text, un)
+    notice = {w = w, id = id, text = text, un = un == true, at = U.now()}
+    toast(text)
+    U.emit("party.notice", notice)
+  end
+
+  -- The last removal notice while it is fresh (20 s): {w, id, text, un (this machine may undo it), at}, or nil.
+  function PARTY.notice()
+    if notice and U.now() - notice.at < UNDO_FOR then return notice end
+    return nil
+  end
+
+  -- Seconds left to undo the last notice's removal, or nil when this machine cannot undo it (now).
+  function PARTY.undoLeft()
+    local n = PARTY.notice()
+    if not (n and n.un) then return nil end
+    return math.max(1, math.ceil((UNDO_FOR - (U.now() - n.at)) / 1000))
+  end
+
+  local function rateOf(id)
+    local r = rates[id]
+    if not r then
+      r = {own = {}, oth = RMO_BURST, othAt = U.now(), log = {}, lockUntil = -1e9, undoAt = -1e9}
+      rates[id] = r
+    end
+    return r
+  end
+
+  -- Host: may member `from` remove item `it` of queue w ("v" videos, "m" music)? true, or nil and the refusal:
+  -- "locked", "unknown", "host-only", "own-only" or "rate". Takes the member's tokens: own items 3 (one per 0.4 s),
+  -- others' items 2 (one per 3 s), and 12 of those within 60 s pause all its removes for 60 s (the host is told).
+  function PARTY.checkRemove(from, w, it)
+    if locks[from] then return nil, "locked" end
+    if not it then return nil, "unknown" end
+    local pol = CFG.get("whoRemoves")
+    local own = it.byId ~= nil and it.byId == from
+    if pol == "host" then return nil, "host-only" end
+    if pol == "own" and not own then return nil, "own-only" end
+    local now, r = U.now(), rateOf(from)
+    if now < r.lockUntil then return nil, "rate" end
+    if own then
+      local b = r.own[w] or {t = RM_BURST, at = now}
+      r.own[w] = b
+      b.t = math.min(RM_BURST, b.t + (now - b.at) / RM_EVERY)
+      b.at = now
+      if b.t < 1 then return nil, "rate" end
+      b.t = b.t - 1
+      return true
+    end
+    r.oth = math.min(RMO_BURST, r.oth + (now - r.othAt) / RMO_EVERY)
+    r.othAt = now
+    if r.oth < 1 then return nil, "rate" end
+    r.oth = r.oth - 1
+    local log = r.log
+    while log[1] and now - log[1] >= RMO_WINDOW do table.remove(log, 1) end
+    log[#log + 1] = now
+    if #log >= RMO_MAX then
+      r.lockUntil, r.log = now + RMO_LOCK, {}
+      toast(NET.name(from) .. " removed " .. RMO_MAX .. " items in a minute; their removes are paused for a minute",
+        "warn")
+    end
+    return true
+  end
+
+  -- Host: tells a Holo 1.3 member why its remove (or undo) was refused. Replies carry no key, so a member that floods
+  -- gets no more once REPLY_BACKLOG of them wait for it.
+  function PARTY.refuseRemove(to, w, id, why, undo)
+    if not pvOf[to] or NET.pending(to, true) >= REPLY_BACKLOG then return end
+    NET.post(to, {t = "rmr", w = w, id = math.type(id) == "integer" and id or nil, ok = false, why = why,
+      u = undo or nil})
+  end
+
+  -- Host: item `it` left queue w at `index`, removed by member `by` (nil: this machine); skipped: it was playing.
+  -- Removing someone else's item is announced to every pv-2 member ("rmn"; un for its adder) and on this machine,
+  -- and stays in the undo ring for 20 s.
+  function PARTY.removed(w, it, index, by, skipped)
+    if not inSession() then return end
+    local me = NET.me()
+    by = by or me
+    local adder = it.byId or me                    -- an item without an adder is the host's own
+    if by == nil or by == adder then return end
+    local n = {ti = U.trim(it.title, 60), by = U.trim(NET.name(by), 32), of = U.trim(NET.name(adder), 32), bi = by,
+      sk = skipped == true}
+    ring[#ring + 1] = {w = w, id = it.id, item = U.copy(it), index = index, at = U.now(), adder = adder, n = n}
+    while #ring > UNDO_RING do table.remove(ring, 1) end
+    for _, p in ipairs(NET.peers()) do
+      if pvOf[p] then
+        NET.post(p, {t = "rmn", w = w, id = it.id, ti = n.ti, by = n.by, of = n.of, bi = by, un = p == adder or nil,
+          sk = n.sk or nil})
+      end
+    end
+    setNotice(w, it.id, noticeText(n, adder == me), true)   -- the host can always undo
+  end
+
+  local function findRemoval(w, id)
+    local now = U.now()
+    for i = #ring, 1, -1 do
+      local r = ring[i]
+      if r.w == w and r.id == id then
+        if now - r.at > UNDO_FOR then return nil end
+        return r, i
+      end
+    end
+  end
+
+  -- Host: puts a removal of the ring back at its old index, for `who` (a member, or this machine).
+  local function putBack(r, i, who)
+    local n, why
+    if r.w == "m" then n, why = MUSIC.reinsert(r.item, r.index) else n, why = QUEUE.reinsert(r.item, r.index) end
+    if not n then return nil, why end
+    table.remove(ring, i)
+    local me = NET.me()
+    who = who or me
+    local u = {ti = r.n.ti, by = U.trim(NET.name(who), 32), bi = who, ud = true}
+    for _, p in ipairs(NET.peers()) do
+      if pvOf[p] then
+        NET.post(p, {t = "rmn", w = r.w, id = r.id, ti = u.ti, by = u.by, of = r.n.of, bi = who, ud = true})
+      end
+    end
+    setNotice(r.w, r.id, noticeText(u), false)
+    return true
+  end
+
+  -- Undoes the removal of item `id` from queue w within 20 s: the host puts it back at once; a member asks the host
+  -- ("un"), which allows it only for the item's adder. true (a member: "sent"), or nil and a reason.
+  function PARTY.undo(w, id)
+    if w ~= "v" and w ~= "m" then return nil, "unknown" end
+    if NET.isHost() then
+      local r, i = findRemoval(w, id)
+      if not r then return nil, "unknown" end
+      return putBack(r, i, nil)
+    end
+    if not (hostCaps and hostCaps.pv) then return nil, "old-host" end
+    if hostCaps.lock then return nil, "locked" end
+    local host = NET.hostId()
+    if not host or not NET.reachable(host) then return nil, "no-host" end
+    local now = U.now()
+    if now - lastUndoAt < UNDO_EVERY then return nil, "rate" end
+    lastUndoAt = now
+    NET.post(host, {t = "un", w = w, id = id})
+    return true, "sent"
+  end
+
+  -- Undoes the last notice's removal (the panels' Undo link).
+  function PARTY.undoLast()
+    local n = PARTY.notice()
+    if not (n and n.un) then return nil, "unknown" end
+    local ok, why = PARTY.undo(n.w, n.id)
+    if ok then n.un = false end
+    return ok, why
+  end
+
+  -- Host: locks (or unlocks) a member's adds and removes for this lobby; a new owner starts with no locks.
+  function PARTY.setLock(id, on)
+    if not (inSession() and NET.isHost()) or id == NET.me() or not NET.member(id) then return nil, "not-host" end
+    locks[id] = on == true or nil
+    NET.post(id, capMsg(id), "cap")
+    toast(NET.name(id) .. (on and " can no longer add or remove" or " can add and remove again"))
+    U.emit("party.changed")
+    return true
+  end
+  function PARTY.locked(id) return locks[id] == true end
+  -- Host: true if member `id` said hi with the party protocol of Holo 1.3 (pv 2).
+  function PARTY.memberPv(id) return pvOf[id] == true end
 
   local function packReady()
     local pk = wum.media.pack()
@@ -714,8 +977,26 @@ do
       local c = it and wum.media.classify(it.url)
       if c and c.infohash == m.ih then QUEUE.setFile(m.id, m.f) end
     elseif t == "cap" then
-      hostCaps = {add = m.add == true, music = m.music == true, madd = m.madd == true}
+      -- pv 2 (Holo 1.3): the shared-control fields; without it this machine keeps 1.2's own-only removes
+      local pv = math.type(m.pv) == "integer" and m.pv >= PV
+      local function pol(x) return (x == "anyone" or x == "own" or x == "host") and x or "own" end
+      hostCaps = {add = m.add == true, music = m.music == true, madd = m.madd == true, pv = pv,
+        rm = pv and pol(m.rm) or nil, mrm = pv and pol(m.mrm) or nil, pre = pv and m.pre == true,
+        mmd = pv and m.mmd == true, lock = pv and m.lock == true}
       U.emit("party.changed")
+    elseif t == "sq" then
+      -- the host's staging queue before Start: a party's "q" pages own the mirror once one runs
+      if role ~= "none" or hostParty then return end
+      if QUEUE.acceptPage(m) then U.emit("party.changed") end
+    elseif t == "rmn" then
+      if (m.w ~= "v" and m.w ~= "m") or math.type(m.id) ~= "integer" then return end
+      local n = {ti = U.trim(m.ti, 60), by = U.trim(m.by, 32), of = U.trim(m.of, 32),
+        bi = type(m.bi) == "string" and #m.bi <= 32 and m.bi or nil, sk = m.sk == true, ud = m.ud == true}
+      if n.by == "" then n.by = "Someone" end
+      setNotice(m.w, m.id, noticeText(n, m.un == true), m.un == true and not n.ud)
+    elseif t == "rmr" then
+      if m.ok ~= false or type(m.why) ~= "string" then return end
+      U.emit("party.removeResult", m.w == "m" and "m" or "v", U.trim(m.why, 24), m.u == true)
     elseif t == "addr" then
       local p = pendingAdds[m.n]
       if not p or p.sendAt then return end
@@ -751,14 +1032,17 @@ do
       if now - mi.hiAt < HI_ACCEPT then return end
       mi.hiAt = now
       mi.holo = U.trim(m.holo, 16)
+      pvOf[from] = (math.type(m.pv) == "integer" and m.pv >= PV) or nil
       NET.post(from, {t = "ack", party = role == "host", qv = QUEUE.version()}, "ack")
-      NET.post(from, capMsg(), "cap")
+      NET.post(from, capMsg(from), "cap")
       if role == "host" then
         sendQueue(from)
         if hs then NET.post(from, stMsg(hs), "st") end
         sendTorrentInfo(from)
+      elseif staging() and pvOf[from] then
+        sendQueue(from, "sq")
       end
-      U.emit("party.memberHi", from, mi.holo)
+      U.emit("party.memberHi", from, mi.holo, pvOf[from] == true)
     elseif t == "add" then
       local n = m.n
       if math.type(n) ~= "integer" or n < 1 or n > 2147483647 then return end
@@ -770,7 +1054,8 @@ do
       end
       if now - (mi.addAt or -1e9) < ADD_ACCEPT then return reply(false, "rate") end
       mi.addAt = now
-      if role ~= "host" then return reply(false, "not-running") end
+      if not PARTY.takesEdits() then return reply(false, "not-running") end
+      if locks[from] then return reply(false, "locked") end
       if CFG.get("whoAdds") ~= "anyone" then return reply(false, "host-only") end
       if type(m.u) ~= "string" or #m.u > 4096 then return reply(false, "unsupported-url") end
       local c = wum.media.classify(m.u)
@@ -786,13 +1071,25 @@ do
         end
       end)
     elseif t == "rm" then
-      if role ~= "host" or math.type(m.id) ~= "integer" then return end
-      -- a token bucket, so removes that arrive together (a resent packet, a slow frame) still go in
-      mi.rmTokens = math.min(RM_BURST, (mi.rmTokens or RM_BURST) + (now - (mi.rmAt or now)) / RM_EVERY)
-      mi.rmAt = now
-      if mi.rmTokens < 1 then return end
-      mi.rmTokens = mi.rmTokens - 1
-      QUEUE.removeFor(m.id, from)
+      if not PARTY.takesEdits() or math.type(m.id) ~= "integer" then return end
+      -- the policy, the lock and token buckets (removes that arrive together, a resent packet or a slow frame, still
+      -- go in); the playing item is a skip (the "queue.removed" listener)
+      local ok, why = PARTY.checkRemove(from, "v", QUEUE.find(m.id))
+      if not ok then return PARTY.refuseRemove(from, "v", m.id, why) end
+      actor = from
+      QUEUE.remove(m.id)
+      actor = nil
+    elseif t == "un" then
+      if (m.w ~= "v" and m.w ~= "m") or math.type(m.id) ~= "integer" then return end
+      local r8 = rateOf(from)
+      if now - r8.undoAt < UNDO_EVERY then return PARTY.refuseRemove(from, m.w, m.id, "rate", true) end
+      r8.undoAt = now
+      if locks[from] then return PARTY.refuseRemove(from, m.w, m.id, "locked", true) end
+      local r, i = findRemoval(m.w, m.id)
+      if not r then return PARTY.refuseRemove(from, m.w, m.id, "unknown", true) end
+      if r.adder ~= from then return PARTY.refuseRemove(from, m.w, m.id, "own-only", true) end
+      local ok, why = putBack(r, i, from)
+      if not ok then PARTY.refuseRemove(from, m.w, m.id, why, true) end
     elseif t == "need" then
       if role ~= "host" or now - mi.needAt < NEED_ACCEPT then return end
       mi.needAt = now
@@ -833,6 +1130,8 @@ do
     lastHi, wantOpen = -1e9, nil
     hostCaps, pendingAdds = nil, {}
     info, qSent = {}, {}
+    -- locks and the undo ring are this host's, for this lobby (design 4.6)
+    pvOf, locks, rates, ring, notice = {}, {}, {}, {}, nil
     if role == "none" then hs = nil end
     -- A peer forgets the host's queue version, so the next host's pages are taken whatever their number. An owner
     -- keeps its own counter (a peer's mirror never shares it after this reset).
@@ -849,6 +1148,9 @@ do
       toast("The host left; the watch party ended", "warn")
     end
     resetPeerSide()
+    -- a new owner takes the queue it mirrored (a staging queue too) as its own: new ids from its own counter, with the
+    -- attribution kept
+    if isHost and QUEUE.count() > 0 then QUEUE.load(QUEUE.snapshot()) end
     if had and isHost then
       U.emit("party.continuePrompt", PARTY.hostName())
     elseif not isHost then
@@ -877,22 +1179,33 @@ do
 
   U.on("queue.changed", function(kind)
     if PARTY.canControl() then U.setPref("lastQueue", QUEUE.snapshot(true)) end
-    if role ~= "host" or kind == "current" then return end   -- peers take the current item from st.i
+    if kind == "current" then return end                      -- peers take the current item from st.i
+    if role ~= "host" and not staging() then return end       -- the staging queue goes out as "sq"
     queueDirtyAt = queueDirtyAt or U.now()
-    if ended and QUEUE.step(1) then advance() end
+    if role == "host" and ended and QUEUE.step(1) then advance() end
   end)
 
-  -- The host removed the item that is playing: the next one at its place plays, an empty queue ends the party.
+  -- The host removed an item (its own remove, or a member's: `actor`). Someone else's item is announced; the playing
+  -- one is a skip: the next one at its place plays, past the end the party waits for the next add, an empty queue
+  -- ends the party.
   U.on("queue.removed", function(it, index)
-    if role ~= "host" or it.id ~= openedId then return end
+    local playing = role == "host" and it.id == openedId
+    PARTY.removed("v", it, index, actor, playing)
     local items = QUEUE.items()
+    -- (a party that waits past the end of its queue ends too when the queue empties)
+    if not (playing or (role == "host" and ended and #items == 0)) then return end
     if #items == 0 then
       if inSession() then NET.postAll({t = "end", why = "empty"}) end
       endLocal()
       return
     end
-    local nxt = items[index] or items[#items]
-    playItem(nxt, 0)
+    local nxt = items[index]
+    if nxt then return playItem(nxt, 0) end
+    ended, pendingPlayAt, autoplay = true, nil, false
+    if player then player:pause() end
+    QUEUE.setCurrent(items[#items].id)                        -- the next add plays after the last item
+    setState("pause", curPos())
+    presence()
   end)
 
   U.on("layout.size", function(w, h)
@@ -902,7 +1215,7 @@ do
   U.on("cfg.changed", function(key, v)
     if key == "musicOff" then
       applyMusic()
-    elseif key == "whoAdds" then
+    elseif key == "whoAdds" or key == "whoRemoves" then
       broadcastCaps()
     elseif key == "volume" then
       U.setPref("volume", v)
@@ -1061,7 +1374,7 @@ do
       local host = NET.hostId()
       if not acked and now - lastHi >= HI_EVERY and NET.reachable(host) then
         lastHi = now
-        NET.send(host, {t = "hi", v = 1, pack = NET.myPresence().pack or "missing", holo = VERSION})
+        NET.send(host, {t = "hi", v = 1, pack = NET.myPresence().pack or "missing", holo = VERSION, pv = PV})
       end
       for n, p in pairs(pendingAdds) do
         if now - p.at >= ADD_WAIT then
@@ -1085,6 +1398,9 @@ do
           openWanted()
         end
       end
+    elseif staging() and queueDirtyAt and now - queueDirtyAt >= 300 then
+      queueDirtyAt = nil
+      sendQueue(nil, "sq")
     end
 
     applyMusic()

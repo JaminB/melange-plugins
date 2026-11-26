@@ -11,6 +11,7 @@ do
     bigOnOthers = {"bool", true},
     musicOff = {"bool", true},
     whoAdds = {"enum", "anyone", {"anyone", "host"}},
+    whoRemoves = {"enum", "anyone", {"anyone", "own", "host"}},
     musicDuringVideo = {"enum", "pause", {"pause", "play"}},
     musicFollow = {"bool", true},
     musicChip = {"bool", true},

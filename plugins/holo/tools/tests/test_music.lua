@@ -471,8 +471,9 @@ do
   check(select(2, B.ns.MUSIC.add(songs(400, 400))) == "host-only", "B's add refused locally")
   r = madd({wire(500)})
   check(r.ok == false and r.why == "host-only", "a raw madd refused")
-  -- mrm: only the member's own songs
+  -- mrm with whoRemoves = "own" (Holo 1.2's rule): only the member's own songs
   A.wum.config.set("whoAdds", "anyone")
+  A.wum.config.set("whoRemoves", "own")
   step(ms, 40)
   local mine, hosts = nil, nil
   for _, it in ipairs(A.ns.MUSIC.items()) do

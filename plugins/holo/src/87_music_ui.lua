@@ -30,8 +30,12 @@ do
     ["not-host"] = "Only the host controls the music",
     ["not-yours"] = "You can remove only the songs you added",
     busy = "Spotify is still answering; try again in a moment",
+    locked = "The host locked your edits",
   }
   MUI.WHY = WHY
+  -- remove and undo refusals (PARTY's texts, except "host-only", which WHY words for adds)
+  local RM_WHY = setmetatable({["host-only"] = "Only the host removes songs in this party",
+    ["not-yours"] = WHY["not-yours"]}, {__index = PARTY.RM_WHY})
   local LIB_WHY = {
     ["not-found"] = "Spotify does not let apps read this playlist",
     rate = "Spotify asks to slow down; open this again in a moment",
@@ -53,6 +57,12 @@ do
     else
       say(whyText(why), "error")
     end
+  end)
+
+  -- The host refused a remove or an undo of a song (Holo 1.3 hosts say why).
+  U.on("party.removeResult", function(w, why, undo)
+    if w ~= "m" then return end
+    say(RM_WHY[why] or (undo and "The host could not put that back" or "The host could not remove that"), "error")
   end)
 
   local function fmtMs(ms) return U.fmtTime((U.num(ms) or 0) / 1000) end
@@ -1070,7 +1080,6 @@ do
 
   local function musicList(x0, y0, x1, y1, s, host)
     local items = MUSIC.items()
-    local me = NET.me()
     local rowH = ROW * s
     W.region("music.list", x0, y0, x1, y1, "arrow")
     SKIN.nine("well", x0, y0, x1, y1)
@@ -1107,19 +1116,22 @@ do
       local vis = ry0 >= iy0 - 1 and ry1 <= iy1 + 1
       local was = W.active
       W.active = was and vis
+      -- the cross, or "Skip" on the playing song (removing it plays the next one)
       if host then
-        right = right - bs
-        if W.iconButton("music.rm." .. it.id, "cross", right, by, bs) then MUSIC.remove(it.id) end
+        local hit
+        hit, right = SETUP.removeButton("music.rm." .. it.id, isCur, right, ry0, rowH, s)
+        if hit then MUSIC.remove(it.id) end
+        right = right - 2 * s
+        if W.iconButton("music.dn." .. it.id, "down", right - bs, by, bs, i < #items) then MUSIC.move(it.id, 1) end
         right = right - bs - 2 * s
-        if W.iconButton("music.dn." .. it.id, "down", right, by, bs, i < #items) then MUSIC.move(it.id, 1) end
-        right = right - bs - 2 * s
-        if W.iconButton("music.up." .. it.id, "up", right, by, bs, i > 1) then MUSIC.move(it.id, -1) end
-        right = right - 8 * s
-      elseif it.byId ~= nil and it.byId == me then
-        right = right - bs
-        if W.iconButton("music.rm." .. it.id, "cross", right, by, bs) then
+        if W.iconButton("music.up." .. it.id, "up", right - bs, by, bs, i > 1) then MUSIC.move(it.id, -1) end
+        right = right - bs - 8 * s
+      elseif PARTY.removeWhyNot("m", it) == nil then
+        local hit
+        hit, right = SETUP.removeButton("music.rm." .. it.id, isCur, right, ry0, rowH, s)
+        if hit then
           local ok, why = MUSIC.requestRemove(it.id)
-          if not ok then say(whyText(why), "error") end
+          if not ok then say(RM_WHY[why] or whyText(why), "error") end
         end
         right = right - 8 * s
       end
@@ -1167,6 +1179,12 @@ do
     local text, kind = status, statusKind
     if text and U.now() - statusAt > 6000 then
       status, text = nil, nil
+    end
+    -- a removal notice newer than the status takes the line (with its Undo link)
+    local n = PARTY.notice()
+    if n and (not text or n.at >= statusAt) and SETUP.noticeLine("music.undo", rx0, y1 - 38 * s, rx1, 24 * s, s,
+      13 * s) then
+      text = nil
     end
     if text then
       -- the Spotify column is narrow: a reason that does not fit one line (a sign-in failure says what to do) takes

@@ -459,8 +459,8 @@ do
       return done(true, nil, 1, "YouTube video")
     end
     local id, why = memberResolve(byId, c.url, function(res)
-      -- the party ended, or members' adds were turned off, while the playlist was looked up
-      if PARTY.role() ~= "host" then return done(false, "not-running", 0) end
+      -- the party ended (or the lobby changed hands), or members' adds were turned off, while the playlist was looked up
+      if not PARTY.takesAdds() then return done(false, "not-running", 0) end
       if CFG.get("whoAdds") ~= "anyone" then return done(false, "host-only", 0) end
       addPlaylist(res, mine, room, done)
     end)
@@ -555,6 +555,19 @@ do
     if not i then return nil, "unknown" end
     if byId == nil or items[i].byId ~= byId then return nil, "not-yours" end
     return removeAt(i)
+  end
+
+  -- Host: puts a removed item back at `index` (an undo, design 4.1) with its attribution and a new id (ids are never
+  -- reused, so a remove by id stays idempotent). Returns the new item, or nil and "full" | "not-host".
+  function QUEUE.reinsert(it, index)
+    if not canEdit() then return nil, "not-host" end
+    if #items >= MAX_ITEMS then return nil, "full" end
+    local n = {kind = it.kind, url = it.url, file = it.file, title = it.title, duration = it.duration, live = it.live,
+      by = it.by, byId = it.byId, id = nextId}
+    nextId = nextId + 1
+    table.insert(items, U.clamp(math.tointeger(index) or #items + 1, 1, #items + 1), n)
+    changed()
+    return n
   end
 
   function QUEUE.move(id, delta)

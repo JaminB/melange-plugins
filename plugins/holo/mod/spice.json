@@ -30,6 +30,7 @@
     {"key": "bigOnOthers", "type": "bool", "default": true, "label": "Half-screen during other players' turns (online)"},
     {"key": "musicOff", "type": "bool", "default": true, "label": "Silence game music during a party"},
     {"key": "whoAdds", "type": "enum", "default": "anyone", "options": ["anyone", "host"], "label": "Who can add to the queue when you host"},
+    {"key": "whoRemoves", "type": "enum", "default": "anyone", "options": ["anyone", "own", "host"], "label": "Who can remove from the queue when you host (own: only what they added)"},
     {"key": "musicDuringVideo", "type": "enum", "default": "pause", "options": ["pause", "play"], "label": "Spotify music while a video plays (when you host)"},
     {"key": "musicFollow", "type": "bool", "default": true, "label": "Play the party's music on my Spotify"},
     {"key": "musicChip", "type": "bool", "default": true, "label": "Show the now-playing music chip"},

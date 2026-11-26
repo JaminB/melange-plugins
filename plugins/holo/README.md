@@ -9,7 +9,7 @@ or later the party can also play Spotify music: each listener hears it on their 
 ## Using it
 
 - **F6** opens the watch party panel on its **Videos** tab: paste a link and press Enter, reorder or remove queue items,
-  then Start. Members can add to the queue and remove what they added (see below); the rest is the host's.
+  then Start. Members can add to the queue and remove from it (see below); the rest is the host's.
 - Between your turns the player is a small corner window. During other players' turns (online) it grows to half the
   screen. It hides while you aim and fire (setting), and **F9** hides or shows it.
 - The mouse is the game's in a match. Press **F7** (or open the panel) to move the mouse to the player; Esc or a click
@@ -17,11 +17,16 @@ or later the party can also play Spotify music: each listener hears it on their 
   audio track, quality, queue and minimise.
 - The host controls play, pause, seek and speed for everyone; **Ctrl+Shift+P** plays or pauses. Everyone controls their
   own volume, mute, subtitles and audio track.
-- While the host's party is running, any member can paste a YouTube link, playlist or magnet link in the setup panel to
-  add it to the queue (it shows who added it) and can remove the items they added while the party runs; the host can
-  turn this off with the "Who can add to the queue" setting. An add the host's Holo asks to slow down is sent again once,
-  and when the host's Holo cannot add a link (too many torrents open, no media pack) the panel says it is the host's to fix.
-  The queue stored for "Restore last queue" does not keep who added what.
+- Any member can paste a YouTube link, playlist or magnet link in the setup panel to add it to the queue (it shows who
+  added it), while the party runs and, with a Holo 1.3 host, before the host presses Start (the adds wait in the queue);
+  the host can turn this off with the "Who can add to the queue" setting. An add the host's Holo asks to slow down is
+  sent again once, and when the host's Holo cannot add a link (too many torrents open, no media pack) the panel says it
+  is the host's to fix. The queue stored for "Restore last queue" does not keep who added what.
+- Anyone in the party can remove anything from the video and music queues (the cross on a row); removing what plays
+  skips to the next one ("Skip" on the playing row). Everyone sees who removed what, and the one who added it (or the
+  host) can **Undo** it for 20 seconds. The host's "Who can remove from the queue" setting narrows this to members' own
+  items or to the host only, and the host can **Lock** a member in the players list (adds and removes, for this lobby).
+  With a host on Holo 1.2 or older, members remove only what they added.
 - Hotkeys, side, size, quality, volume and music silencing are in the plugin's settings.
 
 ## Spotify music (optional, Melange 0.13+)

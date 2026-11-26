@@ -8,6 +8,9 @@
 -- Wire (all ignored by Holo 1.0.x): "mq" queue pages and "ms" state (host -> all), "madd" / "mrm" / "mneed"
 -- (member -> host), "maddr" (host -> member). Bus events: "music.changed", "music.addResult" (ok, why, count),
 -- "music.detached" (the user took over in Spotify; offer "Follow again").
+-- Shared control (Holo 1.3): "mrm" follows the host's whoRemoves through PARTY (the policy, lock, rates, notices and
+-- undo of design 4 are PARTY's); removing the playing song skips to the next. A Holo 1.2 member's "mneed" is answered
+-- only when the queue changed since its last copy, so a song it cannot show never starts a page loop.
 do
   local MAX_ITEMS, MEMBER_MAX = 200, 50
   local TITLE, ARTISTS, BY = 80, 80, 32
@@ -17,7 +20,7 @@ do
   local HEARTBEAT = 5000             -- host: unreliable "ms" while playing
   local MQ_DEBOUNCE = 300
   local MADD_EVERY, MADD_BURST = 400, 3   -- host, per member: a "madd" token per 0.4 s, at most 3 saved
-  local MRM_ACCEPT, MNEED_ACCEPT = 500, 5000                       -- host, per member
+  local MNEED_ACCEPT = 5000          -- host, per member
   local REPLY_BACKLOG = 16           -- host: no more "maddr" to a member while this many unkeyed messages wait for it
   local RATE_TRIES = 5               -- peer: a chunk the host refused for the rate is sent again this many times
   local ADD_TOAST_EVERY = 3000
@@ -648,6 +651,8 @@ do
     return true
   end
 
+  local removeFor
+
   local function removeAt(i)
     local it, nxt = items[i], items[i + 1]
     -- the playing song goes and none follows: stop it while every listener still knows it
@@ -664,12 +669,37 @@ do
     return true
   end
 
+  -- Removes the song at i for `by` (a member's id, or nil: the host) and tells PARTY, which announces a removal of
+  -- someone else's song and keeps it for an undo. The playing song is a skip.
+  function removeFor(i, by)
+    local it = items[i]
+    local skipped = it.id == ms.i and ms.s ~= "stop"
+    removeAt(i)
+    PARTY.removed("m", it, i, by, skipped)
+    return true
+  end
+
   function MUSIC.remove(id)
     local ok, why = hostOnly()
     if not ok then return nil, why end
     local i = MUSIC.indexOf(id)
     if not i then return nil, "unknown" end
-    return removeAt(i)
+    return removeFor(i, nil)
+  end
+
+  -- Host: puts a removed song back at `index` (an undo) with its attribution and a new id. Returns the new item, or
+  -- nil and "full" | "dup" | "not-host".
+  function MUSIC.reinsert(it, index)
+    local ok, why = hostOnly()
+    if not ok then return nil, why end
+    if #items >= MAX_ITEMS then return nil, "full" end
+    if hasUri(it.uri) then return nil, "dup" end
+    local n = {id = nextId, uri = it.uri, title = it.title, artists = it.artists, durationMs = it.durationMs,
+      by = it.by, byId = it.byId}
+    nextId = nextId + 1
+    table.insert(items, U.clamp(math.tointeger(index) or #items + 1, 1, #items + 1), n)
+    queueChanged()
+    return n
   end
 
   function MUSIC.move(id, delta)
@@ -701,16 +731,18 @@ do
   function MUSIC.canAdd()
     if NET.isHost() then return true end
     local caps = PARTY.hostCaps()
-    return caps ~= nil and caps.music == true and caps.madd == true and NET.reachable(NET.hostId())
+    return caps ~= nil and caps.music == true and caps.madd == true and caps.lock ~= true
+      and NET.reachable(NET.hostId())
   end
 
-  -- Why a member cannot add: "no-host" | "old-host" | "host-only" | nil.
+  -- Why a member cannot add: "no-host" | "old-host" | "locked" | "host-only" | nil.
   function MUSIC.addWhyNot()
     if MUSIC.canAdd() then return nil end
     if not NET.inSession() then return nil end
     if not NET.reachable(NET.hostId()) then return "no-host" end
     local caps = PARTY.hostCaps()
     if not caps then return PARTY.hostAcked() and "old-host" or "no-host" end
+    if caps.lock == true then return "locked" end
     if caps.music ~= true then return "old-host" end
     if caps.madd ~= true then return "host-only" end
     return "no-host"
@@ -742,12 +774,18 @@ do
     return true, "sent"
   end
 
-  -- Member: asks the host to remove a song this machine added.
+  -- Member: asks the host to remove a song (PARTY.removeWhyNot says which: with a Holo 1.2 host only its own); the
+  -- playing one is a skip.
   function MUSIC.requestRemove(id)
     if NET.isHost() then return MUSIC.remove(id) end
-    local it = MUSIC.find(id)
-    if not it or it.byId == nil or it.byId ~= NET.me() then return nil, "not-yours" end
-    if not MUSIC.canAdd() then return nil, MUSIC.addWhyNot() or "no-host" end
+    local why = PARTY.removeWhyNot("m", MUSIC.find(id))
+    if why then return nil, why end
+    local caps = PARTY.hostCaps()
+    if caps and caps.pv then
+      if not NET.reachable(NET.hostId()) then return nil, "no-host" end
+    elseif not MUSIC.canAdd() then
+      return nil, MUSIC.addWhyNot() or "no-host"
+    end
     NET.post(NET.hostId(), {t = "mrm", id = id})
     return true
   end
@@ -786,6 +824,7 @@ do
       end
       local mi = member(from)
       if not takeAdd(mi, now) then return reply(false, "rate") end
+      if PARTY.locked(from) then return reply(false, "locked") end
       if CFG.get("whoAdds") ~= "anyone" then return reply(false, "host-only") end
       if type(m.items) ~= "table" or #m.items < 1 then return reply(false, "invalid") end
       if #m.items > ADD_CHUNK then return reply(false, "too-many") end
@@ -805,14 +844,17 @@ do
         toast(name .. " added " .. (c > 1 and (c .. " songs") or U.trim(clean[1].title, 60)))
       end
     elseif t == "mrm" then
-      local mi = member(from)
-      if math.type(m.id) ~= "integer" or now - mi.rmAt < MRM_ACCEPT then return end
-      mi.rmAt = now
+      if math.type(m.id) ~= "integer" then return end
       local i = MUSIC.indexOf(m.id)
-      if i and items[i].byId == from then removeAt(i) end
+      local ok, why = PARTY.checkRemove(from, "m", i and items[i])
+      if not ok then return PARTY.refuseRemove(from, "m", m.id, why) end
+      removeFor(i, from)
     elseif t == "mneed" then
       local mi = member(from)
       if now - mi.needAt < MNEED_ACCEPT then return end
+      -- a Holo 1.2 member asks every 3 s while the playing song is not in its copy (a song it cannot show): it gets
+      -- the pages again only when the queue changed since its last copy (design 4.4)
+      if not mi.pv and mi.mv == mv then return end
       mi.needAt = now
       sendAll(from)
     end
@@ -877,9 +919,10 @@ do
     a, b = tonumber(a), tonumber(b)
     return a ~= nil and (a > 1 or (a == 1 and b >= 1))
   end
-  U.on("party.memberHi", function(id, holo)
+  U.on("party.memberHi", function(id, holo, pv)
     if not (NET.isHost() and NET.inSession()) then return end
     member(id).music = MUSIC.hasLane(holo)
+    member(id).pv = pv == true
     greet(id)
   end)
   U.on("net.peer", function(id, up)
