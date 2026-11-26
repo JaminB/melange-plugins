@@ -2628,7 +2628,7 @@ function BRK.trailUpdate()
                             fr.acc = fr.acc - TR.STEP
                             if sandy and fr.dx then
                                 local bx, bz = x - fr.dx * 3, z - fr.dz * 3
-                                BRK.piece(bx, y, bz, math.atan(fr.dx, fr.dz), U.rand(5.0, 6.0), U.rand(6.5, 7.5), U.rand(0.8, 0.95))
+                                BRK.piece(bx, y, bz, math.atan(fr.dx, fr.dz), U.rand(7.0, 8.0), U.rand(6.5, 7.5), U.rand(0.8, 0.95))
                             end
                         end
                     elseif fr.speed < 4 then
