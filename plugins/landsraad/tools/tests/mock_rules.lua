@@ -30,13 +30,37 @@ local DEFAULTS = {
 }
 
 local FIELDS = {
-  TurnTime = {type = "int", min = 5000, max = 300000, unit = "ms", label = "Turn time"},
-  WormHealth = {type = "int", min = 1, max = 1000, label = "Worm health"},
-  RoundTime = {type = "int", min = 0, max = 3600000, unit = "ms", label = "Round time"},
-  SuddenDeath = {type = "enum", min = 0, max = 2, label = "Sudden death",
+  TurnTime = {type = "int", min = 5000, max = 300000, step = 1000, unit = "ms", group = "time", label = "Turn time",
+    help = "Time a worm has to act."},
+  WormHealth = {type = "int", min = 1, max = 1000, step = 1, unit = "hp", group = "worms", label = "Worm health",
+    help = "Starting health of every worm."},
+  RoundTime = {type = "int", min = 60000, max = 3600000, step = 1000, unit = "ms", group = "time", label = "Round time",
+    help = "When it runs out, sudden death starts."},
+  SuddenDeath = {type = "enum", min = 0, max = 2, step = 1, group = "suddendeath", label = "Sudden death",
+    help = "What happens when the round time runs out.",
     options = {{value = 0, label = "1 health"}, {value = 1, label = "Raise water"}, {value = 2, label = "Draw round"}}},
-  Wins = {type = "int", min = 1, max = 9, label = "Rounds to win"},
+  Wins = {type = "int", min = 1, max = 9, step = 1, group = "match", label = "Rounds to win", earlyRead = true,
+    help = "Rounds a team must win."},
+  Objects = {type = "enum", min = 0, max = 3, step = 1, group = "objects", label = "Mines and oil drums",
+    help = "Land objects.",
+    options = {{value = 0, label = "None"}, {value = 1, label = "Mines"}, {value = 2, label = "Oil drums"}, {value = 3, label = "Full"}}},
+  MineFactoryOn = {type = "bool", min = 0, max = 1, step = 1, group = "objects", label = "Mine factory", help = "Mines appear over time."},
+  AssistedShotLevel = {type = "strenum", min = 0, max = 2, step = 1, group = "match", label = "Assisted shot",
+    options = {{value = 0, key = "AssistedShot.Beginner", label = "Beginner"}, {value = 1, key = "AssistedShot.Intermediate", label = "Standard"},
+      {value = 2, key = "AssistedShot.Pro", label = "Pro"}}},
+  HealthInCrates = {type = "int", min = 0, max = 500, step = 1, unit = "hp", group = "crates", label = "Health per crate"},
+  RandomCrateChancePerTurn = {type = "int", min = 0, max = 100, step = 1, unit = "%", group = "crates", label = "Crate chance per turn"},
+  MineFuse = {type = "int", min = -1, max = 10, step = 1, unit = "s", group = "objects", label = "Mine fuse"},
+  LandTime = {type = "int", min = 0, max = 20000, step = 1000, unit = "ms", group = "time", label = "Land time"},
+  RopeTime = {type = "int", min = 0, max = 20000, step = 1000, unit = "ms", group = "time", label = "Rope time"},
+  HotSeat = {type = "int", min = 0, max = 30000, step = 1000, unit = "ms", group = "time", label = "Hot seat time"},
+  Special = {type = "int", min = 0, max = 0, step = 1, group = "special", label = "Special"},
 }
+local FIELD_ORDER = {"AssistedShotLevel", "Wins", "WormHealth", "RoundTime", "TurnTime", "Objects", "RandomCrateChancePerTurn",
+  "HealthInCrates", "SuddenDeath", "MineFuse", "MineFactoryOn", "LandTime", "RopeTime", "HotSeat", "Special"}
+-- values every mode has beyond DEFAULTS
+local BASE = {Objects = 3, MineFactoryOn = false, AssistedShotLevel = "AssistedShot.Intermediate", HealthInCrates = 25,
+  RandomCrateChancePerTurn = 30, MineFuse = 3, Special = 0, LandTime = 3000, RopeTime = 5000, HotSeat = 5000}
 
 function M.dump(v)
   if type(v) ~= "table" then return tostring(v) end
@@ -62,15 +86,18 @@ function M.install(mock, wum)
     {id = "vanilla/FE.Scheme.Standard", title = "Standard", blurb = "The standard game style.", kind = "vanilla"},
     {id = "vanilla/FE.Scheme.Pro", title = "Pro", blurb = "Short turns.", kind = "vanilla"},
     {id = "kanly/kanly", title = "Kanly", kind = "declared", mod = "kanly", lock = {Wins = 1}, hasCard = true,
+      featured = {{field = "TurnTime", label = "Turn clock"}},
       blurb = "Five minutes, then water. A long blurb that goes past two lines of the card on purpose."},
     {id = "sandtide/sandworms", title = "Sandworms", blurb = "The sand curse.", kind = "declared", mod = "sandtide",
-      lock = {SuddenDeath = 1}, settings = {{key = "teamClockMs", type = "int", unit = "ms", default = 180000, label = "Team clock"}},
+      lock = {SuddenDeath = 1}, featured = {{field = "SuddenDeath"}, {field = "WormHealth"}},
+      settings = {{key = "teamClockMs", type = "int", unit = "ms", default = 180000, label = "Team clock"}},
       presets = {{id = "quick", label = "Quick sands", values = {teamClockMs = 90000}}}},
   }
   local fields = {}
-  for _, k in ipairs{"TurnTime", "WormHealth", "RoundTime", "SuddenDeath", "Wins"} do
+  for _, k in ipairs(FIELD_ORDER) do
     local f = copy(FIELDS[k])
     f.name = k
+    f.editable = true
     fields[#fields + 1] = f
   end
   local registry = {modes = modes, fields = fields, mods = {
@@ -89,6 +116,7 @@ function M.install(mock, wum)
   local function flat(doc)
     local d = DEFAULTS[doc.mode]
     local out = {}
+    for k, v in pairs(BASE) do out["scheme." .. k] = v end
     for k, v in pairs(d.scheme) do out["scheme." .. k] = v end
     for mod, t in pairs(d.mods or {}) do
       for k, v in pairs(t) do out["mods." .. mod .. "." .. k] = v end
@@ -142,6 +170,10 @@ function M.install(mock, wum)
       local f = FIELDS[k]
       if not f then problems[#problems + 1] = {path = "scheme." .. k, code = "unknown_field", message = "unknown field"}
       elseif lock[k] then problems[#problems + 1] = {path = "scheme." .. k, code = "locked", message = "locked by the mode"}
+      elseif f.type == "bool" then
+        if type(v) ~= "boolean" then problems[#problems + 1] = {path = "scheme." .. k, code = "type", message = "must be true or false"} end
+      elseif f.type == "strenum" then
+        if type(v) ~= "string" then problems[#problems + 1] = {path = "scheme." .. k, code = "type", message = "must be a string"} end
       elseif type(v) ~= "number" or v < f.min or v > f.max then
         problems[#problems + 1] = {path = "scheme." .. k, code = "range", message = "out of range"}
       end
@@ -155,6 +187,18 @@ function M.install(mock, wum)
     end
     if #problems > 0 then return false, problems end
     return true, {}
+  end
+
+  -- the resolved document: every scheme value
+  function api.resolve(doc)
+    local ok, problems = api.validate(doc)
+    if not ok then return nil, "invalid", problems end
+    local out = {format = "melange-rules-1", resolved = 1, mode = doc.mode, scheme = {}}
+    for path, v in pairs(flat(doc)) do
+      local k = path:match("^scheme%.(.+)$")
+      if k then out.scheme[k] = v end
+    end
+    return out, "0123456789abcdef"
   end
 
   function api.draft()

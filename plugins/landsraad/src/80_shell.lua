@@ -23,6 +23,11 @@ do
 
   function SHELL.isOpen() return open end
 
+  -- A tooltip for this frame (the tab bodies call it while the cursor is over a row): drawn last, over everything.
+  function SHELL.setTip(text, x, y)
+    tip = {text = text, x = x, y = y}
+  end
+
   function SHELL.setOpen(on)
     on = on and true or false
     if on == open then return open end
