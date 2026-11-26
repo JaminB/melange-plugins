@@ -102,6 +102,19 @@ do
   check(has(mock, "187.52") and has(mock, "NVDA"), "W shows NVDA's price")
   check(has(mock, "\u{25BC}4.3"), "ANT's drop is shown with a down triangle")
   check(p2.status and p2.status.src == "yahoo-chart", "the status names the source")
+  -- FX pairs quote to 4 decimals (3 for JPY), the flash tints a row when the price moves
+  MODEL.putQuote("EURUSD=X", {last = 1.09769, prev = 1.0971}, "yahoo", os.time())
+  MODEL.putQuote("USDJPY=X", {last = 159.2134, prev = 159.1}, "yahoo", os.time())
+  mock.frames(2, 0.016)
+  check(has(mock, "1.0977") and has(mock, "159.213"), "FX rows show 4 and 3 decimals")
+  MODEL.putQuote(nv.sym, {last = 190.01}, "yahoo", os.time())
+  mock.frame(0.016)
+  local tinted = false
+  for _, c in ipairs(mock.drawOf("hudRect")) do
+    local color = c.args[5]
+    if type(color) == "number" and (color >> 8) == 0x38D94A and (color & 255) > 60 and (color & 255) < 110 then tinted = true end
+  end
+  check(tinted, "a rising price tints its cell green")
   -- ADD and DEL by command
   SHELL.exec("W ADD AMD US Equity", 2)
   mock.frame()

@@ -229,7 +229,7 @@ do
   local function prepare(s)
     stats.prepares = stats.prepares + 1
     local src = {t = s.t or {}, o = s.o or {}, h = s.h or {}, l = s.l or {}, c = s.c or {}, v = s.v or {}}
-    local p = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, xs = {}, n = 0, hasVol = false}
+    local p = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, xs = {}, n = 0, hasVol = false, dec = s.dec}
     local num = U.num
     for i = 1, #src.t do
       local t, c = num(src.t[i]), num(src.c[i])
@@ -838,7 +838,7 @@ do
   function CHART.barInfo(p, i)
     if not p or i < 1 or i > p.n then return nil end
     local prev = i > 1 and p.c[i - 1] or nil
-    local info = {i = i, t = p.t[i], o = p.o[i], h = p.h[i], l = p.l[i], c = p.c[i], v = p.v[i], prev = prev}
+    local info = {i = i, t = p.t[i], o = p.o[i], h = p.h[i], l = p.l[i], c = p.c[i], v = p.v[i], prev = prev, dec = p.dec}
     if prev then
       info.chg = p.c[i] - prev
       info.chgPct = prev ~= 0 and info.chg / prev * 100 or nil
@@ -854,9 +854,12 @@ do
   -- The formatted readout fields, the same strings HP shows for that day: {date, open, high, low, close, volume,
   -- change, pct}.
   function CHART.fields(info)
+    -- series.dec (set by the caller for FX: 4 decimals) overrides the default price format
+    local dec = info.dec
+    local function px(v) return dec and U.fmtNum(v, dec) or U.fmtPrice(v) end
     return {
-      date = info.date, open = U.fmtPrice(info.o), high = U.fmtPrice(info.h), low = U.fmtPrice(info.l),
-      close = U.fmtPrice(info.c), volume = info.v and info.v > 0 and U.fmtCompact(info.v) or "-",
+      date = info.date, open = px(info.o), high = px(info.h), low = px(info.l),
+      close = px(info.c), volume = info.v and info.v > 0 and U.fmtCompact(info.v) or "-",
       change = U.fmtChg(info.chg), pct = U.fmtPct(info.chgPct),
     }
   end
@@ -973,7 +976,7 @@ do
     -- the last price tag: an amber box with an arrow on the axis
     if g.tag then
       D.tris(g.tag)
-      text(g.px1 + 8, g.tagY + 3, U.fmtPrice(g.last), P.ink, fs, "left", am, true)
+      text(g.px1 + 8, g.tagY + 3, ch.p.dec and U.fmtNum(g.last, ch.p.dec) or U.fmtPrice(g.last), P.ink, fs, "left", am, true)
     end
   end
 

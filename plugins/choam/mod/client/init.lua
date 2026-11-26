@@ -4053,7 +4053,7 @@ do
   local function prepare(s)
     stats.prepares = stats.prepares + 1
     local src = {t = s.t or {}, o = s.o or {}, h = s.h or {}, l = s.l or {}, c = s.c or {}, v = s.v or {}}
-    local p = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, xs = {}, n = 0, hasVol = false}
+    local p = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, xs = {}, n = 0, hasVol = false, dec = s.dec}
     local num = U.num
     for i = 1, #src.t do
       local t, c = num(src.t[i]), num(src.c[i])
@@ -4662,7 +4662,7 @@ do
   function CHART.barInfo(p, i)
     if not p or i < 1 or i > p.n then return nil end
     local prev = i > 1 and p.c[i - 1] or nil
-    local info = {i = i, t = p.t[i], o = p.o[i], h = p.h[i], l = p.l[i], c = p.c[i], v = p.v[i], prev = prev}
+    local info = {i = i, t = p.t[i], o = p.o[i], h = p.h[i], l = p.l[i], c = p.c[i], v = p.v[i], prev = prev, dec = p.dec}
     if prev then
       info.chg = p.c[i] - prev
       info.chgPct = prev ~= 0 and info.chg / prev * 100 or nil
@@ -4678,9 +4678,12 @@ do
   -- The formatted readout fields, the same strings HP shows for that day: {date, open, high, low, close, volume,
   -- change, pct}.
   function CHART.fields(info)
+    -- series.dec (set by the caller for FX: 4 decimals) overrides the default price format
+    local dec = info.dec
+    local function px(v) return dec and U.fmtNum(v, dec) or U.fmtPrice(v) end
     return {
-      date = info.date, open = U.fmtPrice(info.o), high = U.fmtPrice(info.h), low = U.fmtPrice(info.l),
-      close = U.fmtPrice(info.c), volume = info.v and info.v > 0 and U.fmtCompact(info.v) or "-",
+      date = info.date, open = px(info.o), high = px(info.h), low = px(info.l),
+      close = px(info.c), volume = info.v and info.v > 0 and U.fmtCompact(info.v) or "-",
       change = U.fmtChg(info.chg), pct = U.fmtPct(info.chgPct),
     }
   end
@@ -4797,7 +4800,7 @@ do
     -- the last price tag: an amber box with an arrow on the axis
     if g.tag then
       D.tris(g.tag)
-      text(g.px1 + 8, g.tagY + 3, U.fmtPrice(g.last), P.ink, fs, "left", am, true)
+      text(g.px1 + 8, g.tagY + 3, ch.p.dec and U.fmtNum(g.last, ch.p.dec) or U.fmtPrice(g.last), P.ink, fs, "left", am, true)
     end
   end
 
@@ -8393,11 +8396,19 @@ do
   -- The strings of a quote, formatted once per revision of the quote (a grid draws them every frame; string.format
   -- and the thousands separators were a visible part of the frame). Weak keys: a dropped quote takes its entry along.
   local fxCache = setmetatable({}, {__mode = "k"})
+  -- FX pairs (Yahoo symbols end in =X) quote to 4 decimals, 3 when the rate is 10 or more (JPY): 1.0977, 159.213.
+  local function isFx(sym) return type(sym) == "string" and sym:sub(-2) == "=X" end
+  local function fxDec(v) return (v and v >= 10) and 3 or 4 end
+  local function fmtPx(sym, v)
+    if v and isFx(sym) then return U.fmtNum(v, fxDec(v)) end
+    return U.fmtPrice(v)
+  end
+  EQ.fmtPx = fmtPx
   local function fx(q)
     local c = fxCache[q]
     if c and c.rev == q.rev then return c end
     local pct = q.chgPct
-    c = {rev = q.rev, price = U.fmtPrice(q.last), chg = q.chg and U.fmtChg(q.chg) or "-",
+    c = {rev = q.rev, price = fmtPx(q.sym, q.last), chg = q.chg and U.fmtChg(q.chg) or "-",
       pct = pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", rgbChg = dirRgb(q.chg or pct),
       rgbPct = dirRgb(pct)}
     c.both = (pct and c.pct or "") .. "  " .. (q.chg and c.chg or "")
@@ -8543,7 +8554,7 @@ do
     local a = s.agg
     if a and a.srcRev == s.rev and a.n == s.n then return a.series end
     local out = {key = s.key .. "|d", sym = s.sym, interval = "1d", t = {}, o = {}, h = {}, l = {}, c = {}, v = {},
-      rev = s.rev, session = s.session, src = s.src, fetchedAt = s.fetchedAt, gran = 86400}
+      rev = s.rev, session = s.session, src = s.src, fetchedAt = s.fetchedAt, gran = 86400, dec = s.dec}
     local utc = sec and sec.key == "CRYPTO"
     local offWeek, off = nil, 0
     local lastDay, m = nil, 0
@@ -8575,6 +8586,7 @@ do
     local s = MODEL.series(NET.seriesKeyOf(sec, range, interval))
     if not s or s.n == 0 then return nil end
     if s.session == nil then s.session = sessionOf(sec) end
+    if s.dec == nil and isFx(s.sym) then s.dec = fxDec(s.c[s.n]) end
     local iv = CHART.intervalSec(s.interval) or 86400
     if s.gran and s.gran < 80000 and iv >= 86400 then return aggregateDaily(s, sec) end
     return s
@@ -9124,7 +9136,7 @@ do
   end
 
   -- A low-high bar with a marker at `v`.
-  local function rangeBar(x0, y, x1, lo, hi, v, label)
+  local function rangeBar(x0, y, x1, lo, hi, v, label, sym)
     local s = SKIN.s
     SKIN.text(x0, y, label, 11 * s, C.off, {kind = "mono_s"})
     local by = y + 16 * s
@@ -9133,8 +9145,8 @@ do
       local mx = x0 + (x1 - x0) * U.clamp((v - lo) / (hi - lo), 0, 1)
       SKIN.rect(mx - 2 * s, by, mx + 2 * s, by + 11 * s, C.amber, 1)
     end
-    SKIN.text(x0, by + 12 * s, lo and U.fmtPrice(lo) or "-", 12 * s, C.white, {kind = "mono_s"})
-    SKIN.text(x1, by + 12 * s, hi and U.fmtPrice(hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
+    SKIN.text(x0, by + 12 * s, lo and EQ.fmtPx(sym, lo) or "-", 12 * s, C.white, {kind = "mono_s"})
+    SKIN.text(x1, by + 12 * s, hi and EQ.fmtPx(sym, hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
     return by + 30 * s
   end
 
@@ -9174,10 +9186,10 @@ do
     local cw = (x1 - x0) / cols
     if not f.cells then
       f.cells = {
-        {"OPEN", q.open and U.fmtPrice(q.open)}, {"PREV CLOSE", q.prev and U.fmtPrice(q.prev)},
-        {"DAY HIGH", q.high and U.fmtPrice(q.high)}, {"DAY LOW", q.low and U.fmtPrice(q.low)},
+        {"OPEN", q.open and fmtPx(q.sym, q.open)}, {"PREV CLOSE", q.prev and fmtPx(q.sym, q.prev)},
+        {"DAY HIGH", q.high and fmtPx(q.sym, q.high)}, {"DAY LOW", q.low and fmtPx(q.sym, q.low)},
         {"VOLUME", q.vol and q.vol > 0 and U.fmtCompact(q.vol)}, {"MARKET CAP", q.mcap and U.fmtCompact(q.mcap)},
-        {"52W HIGH", q.hi52 and U.fmtPrice(q.hi52)}, {"52W LOW", q.lo52 and U.fmtPrice(q.lo52)},
+        {"52W HIGH", q.hi52 and fmtPx(q.sym, q.hi52)}, {"52W LOW", q.lo52 and fmtPx(q.sym, q.lo52)},
       }
     end
     local cells = f.cells
@@ -9187,9 +9199,9 @@ do
     end
     y = y + math.ceil(#cells / cols) * 38 * s + 4 * s
     if y + 60 * s < y1 then
-      y = rangeBar(x0 + 2 * s, y, x1 - 6 * s, q.low, q.high, q.last, "DAY RANGE")
+      y = rangeBar(x0 + 2 * s, y, x1 - 6 * s, q.low, q.high, q.last, "DAY RANGE", q.sym)
       if q.hi52 and q.lo52 and y + 40 * s < y1 then
-        y = rangeBar(x0 + 2 * s, y, x1 - 6 * s, q.lo52, q.hi52, q.last, "52 WEEK RANGE")
+        y = rangeBar(x0 + 2 * s, y, x1 - 6 * s, q.lo52, q.hi52, q.last, "52 WEEK RANGE", q.sym)
       end
     end
     setStatus(panel, q.src, q.fetchedAt, sec, q.time and ("last trade " .. U.nyFormat(q.time, "%d %b %H:%M") .. " NY") or nil)
