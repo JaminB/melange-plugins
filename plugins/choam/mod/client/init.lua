@@ -1925,7 +1925,7 @@ end
 -- MODEL (src/40_model.lua): what the adapters learned, in the shapes the panels read.
 --
 --   Quote   {sym, name, last, chg, chgPct, open, high, low, prev, vol, cur, time, hi52, lo52, exch, src, fetchedAt,
---            rev, stale, flash = {dir, at}}
+--            firstAt, rev, stale, flash = {dir, at}}
 --   Series  {key, sym, range, interval, gran, t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, n, tz, cur, src,
 --            fetchedAt, rev}      parallel arrays, ascending in time, one entry per bar
 --   Spark   a plain array of closes per symbol (for the little graphs)
@@ -1996,6 +1996,7 @@ do
     end
     q.src = src or q.src
     q.fetchedAt = now or os.time()
+    q.firstAt = q.firstAt or q.fetchedAt
     q.stale = nil
     if oldLast and q.last and q.last ~= oldLast then
       q.flash = {dir = q.last > oldLast and 1 or -1, at = MODEL.clock()}
@@ -3117,6 +3118,7 @@ do
   -- Debug hook for the data layer before the terminal exists: CHOAM.debugQuotes() subscribes NVDA, ANT, SPX and BTC
   -- (polled while subscribed, even with the terminal closed) and returns one line per security: what the cell would
   -- say, the last price, the change and the age of the data. CHOAM.debugQuotes(false) unsubscribes.
+  local dbgAt
   function CHOAM.debugQuotes(on)
     if on == false then
       NET.unsubscribe("debug")
@@ -3129,6 +3131,7 @@ do
         if r and r.sec then secs[#secs + 1] = r.sec end
       end
       NET.subscribe("debug", {kind = "quote", secs = secs, always = true, every = 30})
+      dbgAt = os.time()
       NET.tick(os.time())
     end
     local now, lines = os.time(), {}
@@ -3139,6 +3142,7 @@ do
       if q and q.last then
         row = row .. " " .. U.fmtPrice(q.last) .. " " .. U.fmtPct(q.chgPct) .. " " .. U.fmtAge(now - (q.fetchedAt or now))
           .. " via " .. tostring(q.src)
+        if dbgAt and q.firstAt then row = row .. " (first data " .. (q.firstAt - dbgAt) .. " s after subscribe)" end
       elseif text then
         row = row .. " " .. text
       end

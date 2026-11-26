@@ -1,7 +1,7 @@
 -- MODEL (src/40_model.lua): what the adapters learned, in the shapes the panels read.
 --
 --   Quote   {sym, name, last, chg, chgPct, open, high, low, prev, vol, cur, time, hi52, lo52, exch, src, fetchedAt,
---            rev, stale, flash = {dir, at}}
+--            firstAt, rev, stale, flash = {dir, at}}
 --   Series  {key, sym, range, interval, gran, t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, n, tz, cur, src,
 --            fetchedAt, rev}      parallel arrays, ascending in time, one entry per bar
 --   Spark   a plain array of closes per symbol (for the little graphs)
@@ -72,6 +72,7 @@ do
     end
     q.src = src or q.src
     q.fetchedAt = now or os.time()
+    q.firstAt = q.firstAt or q.fetchedAt
     q.stale = nil
     if oldLast and q.last and q.last ~= oldLast then
       q.flash = {dir = q.last > oldLast and 1 or -1, at = MODEL.clock()}
