@@ -55,6 +55,9 @@ do
     if not ok then U.log("warn", "could not save the panels", err) end
   end
 
+  -- Saves the panels' commands (a function that changed its own options in place calls it).
+  function SHELL.save() savePanels() end
+
   -- Runs a parsed command in a panel (no history entry): the panel leaves its old function and joins the new one.
   local function apply(p, res)
     FN.detach(p)

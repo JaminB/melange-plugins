@@ -69,7 +69,7 @@ do
   check(SHELL.panel().fn == "HELP", "HELP <GO> runs HELP in the active panel (" .. tostring(SHELL.panel().fn) .. ")")
   check(SHELL.panel().line.text == "", "the line clears after GO")
   local txt = texts(mock)
-  check(txt:find("Price graph", 1, true) and txt:find("Watchlist", 1, true), "HELP lists the functions")
+  check(txt:find("Company filings", 1, true) and txt:find("Commodities monitor", 1, true), "HELP lists the functions")
   check(txt:find("Not investment advice", 1, true), "HELP has the footer")
   -- Esc with text clears and keeps the keyboard; Esc on an empty line closes
   typeLine(mock, "nvda")
