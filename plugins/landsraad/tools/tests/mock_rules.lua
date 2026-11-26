@@ -33,7 +33,8 @@ local FIELDS = {
   TurnTime = {type = "int", min = 5000, max = 300000, unit = "ms", label = "Turn time"},
   WormHealth = {type = "int", min = 1, max = 1000, label = "Worm health"},
   RoundTime = {type = "int", min = 0, max = 3600000, unit = "ms", label = "Round time"},
-  SuddenDeath = {type = "int", min = 0, max = 3, label = "Sudden death"},
+  SuddenDeath = {type = "enum", min = 0, max = 2, label = "Sudden death",
+    options = {{value = 0, label = "1 health"}, {value = 1, label = "Raise water"}, {value = 2, label = "Draw round"}}},
   Wins = {type = "int", min = 1, max = 9, label = "Rounds to win"},
 }
 

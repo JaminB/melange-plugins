@@ -436,6 +436,12 @@ do
       return tostring(v)
     elseif c.kind == "scheme" then
       local f = ST.field(c.key)
+      -- an enum shows its option's label ("Raise water"), not the number or key behind it
+      for _, o in ipairs(f and type(f.options) == "table" and f.options or {}) do
+        if type(o) == "table" and (o.value == v or (o.key ~= nil and o.key == v)) and o.label and o.label ~= "" then
+          return tostring(o.label)
+        end
+      end
       return unitText(v, f and f.unit)
     elseif c.kind == "setting" then
       local s = ST.setting(c.mod, c.key)

@@ -671,6 +671,12 @@ do
       return tostring(v)
     elseif c.kind == "scheme" then
       local f = ST.field(c.key)
+      -- an enum shows its option's label ("Raise water"), not the number or key behind it
+      for _, o in ipairs(f and type(f.options) == "table" and f.options or {}) do
+        if type(o) == "table" and (o.value == v or (o.key ~= nil and o.key == v)) and o.label and o.label ~= "" then
+          return tostring(o.label)
+        end
+      end
       return unitText(v, f and f.unit)
     elseif c.kind == "setting" then
       local s = ST.setting(c.mod, c.key)
@@ -2406,7 +2412,13 @@ do
     local list, n
     if prev then list, n = ST.changes(cur, prev) else list, n = ST.changes(cur) end
     local text
-    if n == 0 or not list[1] then
+    if prev and cur.mode ~= prev.mode then
+      -- a new mode changes most values through its defaults: say what the host picked, not each value it moved
+      local m = ST.mode(cur.mode)
+      local _, own = ST.changes(cur)
+      text = string.format("Host switched to %s (%s)", m and m.title or tostring(cur.mode),
+        own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
+    elseif n == 0 or not list[1] then
       text = "Host changed the rules"
     else
       local parts = {}

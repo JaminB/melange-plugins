@@ -153,6 +153,19 @@ do
   open(mock)
   check(not ns.LOBBY.isNew("scheme.TurnTime"), "seen changes are not new on the next look")
   check(H.drawn(mock, "Agreed 2/2"), "still agreed")
+  -- the host switches the mode: the toast names the mode and the host's own changes, not every value it moved
+  key(mock, "ESCAPE")
+  local doc3 = {format = FORMAT, mode = "kanly/kanly", scheme = {TurnTime = 20000, WormHealth = 150}}
+  mock.rules.lobby(false, doc3, MEMBERS)
+  local switched
+  for _ = 1, 150 do
+    mock.frame()
+    for _, t in ipairs(ns.MAIN.toasts()) do
+      if t.text:find("Host switched", 1, true) then switched = t end
+    end
+    if switched then break end
+  end
+  check(switched and switched.text == "Host switched to Kanly (2 changes)", "a mode switch toast: " .. tostring(switched and switched.text))
   H.noErrors(mock, "peer")
 end
 

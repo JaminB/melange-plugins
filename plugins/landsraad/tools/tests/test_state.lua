@@ -149,6 +149,8 @@ do
   check(ST.valueText({kind = "weapon", field = "delay"}, 3) == "Turn 3" and ST.valueText({kind = "weapon", field = "delay"}, 0) == "Now", "delay")
   check(ST.changeText({kind = "scheme", key = "TurnTime", to = 30000}) == "Turn time 30 s", "a change text")
   check(ST.valueText({kind = "setting", mod = "sandtide", key = "teamClockMs"}, 90000) == "1:30", "a setting with a time unit")
+  check(ST.valueText({kind = "scheme", key = "SuddenDeath"}, 1) == "Raise water", "an enum shows its option's label: "
+    .. tostring(ST.valueText({kind = "scheme", key = "SuddenDeath"}, 1)))
 end
 
 H.finish("test_state")
