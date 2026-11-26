@@ -182,6 +182,20 @@ function M.install(mock, wum)
     return copy(r.matchDoc), "0123456789abcdef", "draft"
   end
   function api.weapons() return {} end
+  -- a texture id for a mode with a card (what the core hands the calling mod); nil, reason otherwise
+  r.cardTextures = {}
+  function api.cardTexture(id)
+    for _, m in ipairs(modes) do
+      if m.id == id and m.hasCard then
+        if not r.cardTextures[id] then
+          r.nextTexture = (r.nextTexture or 900) + 1
+          r.cardTextures[id] = r.nextTexture
+        end
+        return r.cardTextures[id]
+      end
+    end
+    return nil, "no-card"
+  end
 
   -- the scene follows the turn (a match when a turn exists); mock.scene forces one ("menu" with a demo behind it)
   function wum.game.scene()

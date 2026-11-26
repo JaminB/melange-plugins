@@ -128,6 +128,26 @@ do
   noErrors(mock, "refocus")
 end
 
+-- 7. a mode's card art keeps its 2:1 shape: the strip shows its middle band, not a squashed picture
+do
+  local wum, mock, ns = load()
+  mock.hotkey("F8"); mock.frame()
+  local tex = mock.rules.cardTextures["kanly/kanly"]
+  check(tex ~= nil, "the Kanly card asked the core for its texture")
+  local art
+  for _, c in ipairs(mock.drawOf("hudImageUV")) do
+    if c.args[5] == tex then art = c.args end
+  end
+  check(art ~= nil, "the card art is drawn")
+  if art then
+    local w, h = art[3] - art[1], art[4] - art[2]
+    local du, dv = art[8] - art[6], art[9] - art[7]
+    check(art[7] > 0 and art[9] < 1 and near(art[7], 1 - art[9], 1e-6), "a wide strip crops the art's top and bottom alike")
+    check(near((w / h) * dv / du, 2, 0.01), "the shown part of the art is 2:1 like the strip: " .. (w / h) * dv / du)
+  end
+  noErrors(mock, "card art")
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " check(s) failed\n")
   os.exit(1)

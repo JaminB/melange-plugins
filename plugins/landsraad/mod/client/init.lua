@@ -1678,6 +1678,7 @@ do
   local DESIGN_W, DESIGN_H = 1280, 800
   local MAX_FRACTION = 0.92
   local CARD_W, CARD_H, CARD_GAP = 180, 96, 12
+  local CARD_ART_ASPECT = 2         -- a mode's card PNG is 2:1 (at most 512x256)
 
   local open = false
   local cardOpen = false            -- the in-match card (F8 in a match)
@@ -1936,7 +1937,17 @@ do
     local ax0, ay0, ax1, ay1 = x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y0 + 44 * s
     local tex = m and textureOf(m) or nil
     if tex then
-      wum.draw.hudImageUV(ax0, ay0, ax1, ay1, tex, 0, 0, 1, 1, SKIN.col(0xFFFFFF, 1))
+      -- a card is 2:1 (at most 512x256): show its middle band at the strip's shape instead of squashing it
+      local box = (ax1 - ax0) / math.max(1, ay1 - ay0)
+      local u0, v0, u1, v1 = 0, 0, 1, 1
+      if box > CARD_ART_ASPECT then
+        v0 = (1 - CARD_ART_ASPECT / box) / 2
+        v1 = 1 - v0
+      else
+        u0 = (1 - box / CARD_ART_ASPECT) / 2
+        u1 = 1 - u0
+      end
+      wum.draw.hudImageUV(ax0, ay0, ax1, ay1, tex, u0, v0, u1, v1, SKIN.col(0xFFFFFF, 1))
     else
       sigil(c.classic and "classic" or m.id, c.classic and "C" or (m.title or m.id), ax0, ay0, ax1, ay1)
     end
@@ -2531,6 +2542,8 @@ do
   local function toast(t)
     t.at = U.now()
     t.text = U.trim(t.text, 160)
+    -- one log line per toast: the session log says what the player was told and when
+    U.log("info", "toast", t.id or "-", t.text)
     for i, o in ipairs(toasts) do
       if (t.id and o.id == t.id) or (not t.id and o.text == t.text) then
         toasts[i] = t

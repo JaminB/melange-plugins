@@ -22,6 +22,8 @@ do
   local function toast(t)
     t.at = U.now()
     t.text = U.trim(t.text, 160)
+    -- one log line per toast: the session log says what the player was told and when
+    U.log("info", "toast", t.id or "-", t.text)
     for i, o in ipairs(toasts) do
       if (t.id and o.id == t.id) or (not t.id and o.text == t.text) then
         toasts[i] = t
