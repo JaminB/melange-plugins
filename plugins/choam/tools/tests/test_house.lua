@@ -132,9 +132,13 @@ do
   setup(mock)
   mock.setTurn({index = 1, team = 1, worm = 2, mine = false, ai = true})
   mock.hotkey(HOTKEY); mock.frame()
+  for i = 2, 4 do ns.FN.detach(ns.SHELL.panel(i)) end -- the default panels (WEI and friends) fetch; HOUSE must not
+  ns.SHELL.setTapeList({}) -- the quote tape is not HOUSE
+  mock.frames(2, 0.3)
+  mock.net.requests = {}
   env.CHOAM.exec("HOUSE", 1)
   mock.frames(5, 0.3)
-  check(#mock.net.requests == 0, "HOUSE makes no network request")
+  check(#mock.net.requests == 0, "HOUSE makes no network request: " .. (mock.net.requests[1] and tostring(mock.net.requests[1].url or mock.net.requests[1].source or mock.net.requests[1].id) or ""))
 end
 
 T.finish("test_house")

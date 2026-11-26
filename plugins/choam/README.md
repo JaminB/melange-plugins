@@ -22,31 +22,64 @@ Delayed public data, for information only. Not investment advice.
     bonds, mortgages, munis and preferreds have no free data source, so those keys are grey.
 - Up and Down walk your command history. A mistyped function or symbol suggests the closest match.
 
-## What it contacts
+## Sources and terms
 
-CHOAM never opens a connection itself. Melange does the fetching, only from the sources this plugin lists in its
-manifest (`network.sources`), and only with your consent the first time. The hosts see your IP address and the
-symbols asked for; no game data, Steam name or save information is sent.
+CHOAM never opens a connection itself. Melange does the fetching, only from the sources listed in this plugin's
+manifest (`network.sources`), and only after you allow each one (the first time, and under Melange's network
+settings). The hosts see your IP address and the symbols asked for; no game data, Steam name or save information is
+sent. With `[NetFeeds] Enabled=0` in Melange's ini nothing is fetched and the functions say so.
 
-- Prices: Yahoo Finance (an unofficial endpoint, high risk, **off until you enable it**) or Twelve Data with your own
-  free key
-- Crypto: Coinbase (public prices), Kraken (fallback), CoinGecko (attributed)
-- Company data: SEC EDGAR (needs a contact address you type in once; it goes only to sec.gov), Wikipedia summaries
-- Rates and currencies: US Treasury, NY Fed, ECB, Frankfurter, FRED
-- News: GDELT, Hacker News (Algolia), Federal Reserve, SEC, CNBC and MarketWatch headlines
+| Source (id) | Host | Used for | Risk | Setup |
+|---|---|---|---|---|
+| Yahoo Finance (`yahoo-chart`) | query1.finance.yahoo.com | stock, index, FX and futures prices, charts, MOST | high | off until you allow it |
+| Twelve Data (`twelvedata`) | api.twelvedata.com | the alternative equity source | medium | your own free key |
+| SEC EDGAR (`sec-data`, `sec-files`) | data.sec.gov, www.sec.gov | DES, FA, CF, PEER, RV | low | your contact address |
+| US Treasury (`treasury-rates`, `treasury-fiscal`) | home.treasury.gov, api.fiscaldata.treasury.gov | yield curve, rates | low | none |
+| Frankfurter, ECB (`frankfurter`, `ecb-data`) | api.frankfurter.dev, data-api.ecb.europa.eu | FX rates, euro curve | low | none |
+| NY Fed (`nyfed-rates`) | markets.newyorkfed.org | SOFR, EFFR | low | none |
+| FRED (`fred-graph`, `fred-api`) | fred.stlouisfed.org, api.stlouisfed.org | ECO and rates series | medium / low | the API source needs a free key |
+| Coinbase, Kraken (`coinbase`, `kraken`) | api.exchange.coinbase.com, api.kraken.com | crypto prices | low | none |
+| CoinGecko (`coingecko`) | api.coingecko.com | CRYPTO screen | medium | none; credit shown |
+| GDELT (`gdelt-doc`) | api.gdeltproject.org | company and world news | low | none; it limits requests per IP |
+| Hacker News (`hn-algolia`) | hn.algolia.com | tech news | low | none |
+| Wikipedia (`wikipedia-summary`) | en.wikipedia.org | company summaries | low | none |
+| Press feeds (`rss-fed`, `rss-sec`, `rss-cnbc`, `rss-marketwatch`) | federalreserve.gov, sec.gov, cnbc.com, dowjones.io | headlines | low / medium | none |
 
-Each source's attribution and terms are listed in the terminal's `SRC` screen.
+The hosts and risk levels mirror the Store's `policy/network-sources.json`. Each source's attribution and terms are
+on the terminal's `SRC` screen.
+
+### Risk notes
+
+- **Yahoo Finance** has no official API and its terms are for personal use. The endpoint can change or stop without
+  notice. That is why it is off until you turn it on; a Twelve Data key is the alternative (8 requests a minute on the
+  free plan, which CHOAM paces itself to).
+- **SEC EDGAR** refuses requests that do not name who is asking. Without a contact address the SEC functions show
+  "SEC needs a contact address".
+- **CoinGecko**, **FRED graph** and the **CNBC and MarketWatch** feeds are public but have terms that limit heavy or
+  commercial use; CHOAM polls them rarely and only for panels you can see.
+- Prices are delayed and may be wrong. This is not investment advice.
+
+### Setup for keys and contact
+
+Both are done on the terminal's `SRC` screen (type `SRC`).
+
+- **Prices**: in the plugin's settings pick the equity price source. Yahoo needs you to allow the `yahoo-chart` source.
+  For Twelve Data, copy your key, then press **Paste key** on its `SRC` row; Melange stores it, CHOAM never sees it.
+- **SEC contact**: press the contact button on the SEC row; Melange opens its own window where you type a contact
+  address once. It is sent only to sec.gov, as the SEC asks. Nothing is sent before you set it.
+- **FRED**: the graph source needs nothing; for exact release dates in `ECO`, paste a free FRED API key the same way.
 
 ## Settings
 
 Open key, size, the CHOAM chip, the ticker tape in matches, the equity price source, the refresh interval, sounds,
 value flashes, how many panels open, and **Debug hooks** (extra log lines).
 
-## Status
+## Functions
 
-This is the scaffold: the manifest, the build, the settings, the command parser with symbol mapping, autocomplete and
-history, New York time (with daylight saving and market hours), number and date formats, and the bundled security
-universe. The panels, charts and data functions arrive in the next steps.
+`HELP` lists every function and `GP HELP` explains one. Price and company: `W`, `GP`, `GIP`, `GPO`, `GPC`, `HP`,
+`COMP`, `DES`, `MOST`, `FA`, `CF`, `PEER`, `RV`. Markets: `WEI`, `ECO`, `FXC`, `FX`, `GC`, `CRVF`, `MMKT`, `CMDTY`,
+`CRYPTO`, `IMAP`. News: `N`, `CN`, `TOP`. In a match: `HOUSE` shows each team's total health as a ticker (a game
+board, not market data, and it needs no network). `SRC` shows sources, terms and consent.
 
 ## For developers
 
