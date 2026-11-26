@@ -279,6 +279,13 @@ do
   check(itemOf(A, SC) == nil, "a failed check removes the song")
   local e = lastEvent(A, "music.addResult")
   check(e and e[2] == false and e[3] == "network", "the host is told why its song left")
+  -- a lookup that only timed out keeps the track, unchecked, with its hints (the player learns its length)
+  MUSIC.addMediaRows({{url = BC, title = "Hint BC"}})
+  A.mock.frame()
+  finish(A, BC, {error = "timeout"})
+  local bc = itemOf(A, BC)
+  check(bc and not bc.checking and bc.title == "Hint BC" and bc.durationMs == 0, "a timed-out check keeps the track")
+  MUSIC.remove(bc.id)
   -- a set expands into at most 50 songs, each classified again; foreign kinds and duplicates are skipped
   local r1, r2 = MUSIC.addLink(SC_SET)
   check(r1 == 0 and r2 == "listing", "a set waits for its listing: " .. tostring(r1) .. " " .. tostring(r2))

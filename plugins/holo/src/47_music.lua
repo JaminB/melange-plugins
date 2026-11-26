@@ -972,6 +972,16 @@ do
     dropVerify(v)
     if v.own then verifyOwn = math.max(0, verifyOwn - 1) end
     if v.gen ~= gen or not NET.isHost() then return end          -- the lobby changed hands meanwhile
+    -- A lookup that only ran out of time (yt-dlp can take longer than the helper's 30 s on a busy PC) says nothing
+    -- against the link: a track stays, classified and canonical, with the hints; its length is learnt by playing it.
+    if type(res) == "table" and res.error == "timeout" and not v.list and v.k ~= "rd" then
+      local it = MUSIC.find(v.id)
+      if it and it.checking then
+        it.checking = nil
+        queueChanged()
+      end
+      return
+    end
     if type(res) ~= "table" or res.error ~= nil or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then
       local e = type(res) == "table" and type(res.error) == "string" and U.trim(res.error, 24) or nil
       return verifyFail(v, e or "unplayable")
