@@ -19,6 +19,22 @@ do
   local function glyph(v) return (v and v > 0) and UP or (v and v < 0) and DOWN or "" end
   local function quoteOf(sec) return sec and sec.sym and MODEL.quote(sec.sym) or nil end
 
+  -- The strings of a quote, formatted once per revision of the quote (a grid draws them every frame; string.format
+  -- and the thousands separators were a visible part of the frame). Weak keys: a dropped quote takes its entry along.
+  local fxCache = setmetatable({}, {__mode = "k"})
+  local function fx(q)
+    local c = fxCache[q]
+    if c and c.rev == q.rev then return c end
+    local pct = q.chgPct
+    c = {rev = q.rev, price = U.fmtPrice(q.last), chg = q.chg and U.fmtChg(q.chg) or "-",
+      pct = pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", rgbChg = dirRgb(q.chg or pct),
+      rgbPct = dirRgb(pct)}
+    c.both = (pct and c.pct or "") .. "  " .. (q.chg and c.chg or "")
+    fxCache[q] = c
+    return c
+  end
+  EQ.fx = fx
+
   -- A tint behind a cell for the 1.2 s after a price changed.
   local function flashBox(sym, x0, y0, x1, y1)
     local f = MODEL.flashOf(sym)
@@ -120,12 +136,11 @@ do
     local right = x1
     if q and q.last then
       flashBox(sec.sym, x1 - 230 * s, y0 + 2 * s, x1, y0 + h - 2 * s)
-      local pct = q.chgPct
-      local chg = (pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "") .. "  " .. (q.chg and U.fmtChg(q.chg) or "")
-      local cw = SKIN.measure(chg, 13 * s, "mono_s")
-      SKIN.text(x1 - 4 * s, y0, chg, 13 * s, dirRgb(pct or q.chg), {kind = "mono_s", align = "right", vcenter = h})
-      SKIN.text(x1 - 12 * s - cw, y0, U.fmtPrice(q.last), 18 * s, C.white, {kind = "tag", align = "right", vcenter = h})
-      right = x1 - 24 * s - cw - SKIN.measure(U.fmtPrice(q.last), 18 * s, "tag")
+      local f = fx(q)
+      local cw = SKIN.measure(f.both, 13 * s, "mono_s")
+      SKIN.text(x1 - 4 * s, y0, f.both, 13 * s, f.rgbChg, {kind = "mono_s", align = "right", vcenter = h})
+      SKIN.text(x1 - 12 * s - cw, y0, f.price, 18 * s, C.white, {kind = "tag", align = "right", vcenter = h})
+      right = x1 - 24 * s - cw - SKIN.measure(f.price, 18 * s, "tag")
     else
       local text = stateText(sec)
       if text then
@@ -445,12 +460,24 @@ do
     FN.sub(panel, "", {kind = "series", sec = sec, range = hpRange(panel), interval = intervalOf(panel)})
   end
 
-  -- name, title, width, align, priority (what is dropped first in a narrow panel: 3, then 2)
+  -- key, title, width in characters (the font is monospaced: a row is a few strings, not one text call per cell), the
+  -- group it draws with (d date, c close, x change columns in the change colour, n plain numbers) and the priority (what
+  -- is dropped first in a narrow panel: 3, then 2).
   local HP_COLS = {
-    {"date", "DATE", 150, "left", 1}, {"close", "CLOSE", 86, "right", 1}, {"pct", "CHG%", 80, "right", 1},
-    {"change", "CHG", 76, "right", 2}, {"volume", "VOLUME", 80, "right", 2}, {"open", "OPEN", 86, "right", 3},
-    {"high", "HIGH", 86, "right", 3}, {"low", "LOW", 86, "right", 3},
+    {"date", "DATE", 17, "d", 1}, {"close", "CLOSE", 11, "c", 1}, {"pct", "CHG%", 10, "x", 1},
+    {"change", "CHG", 9, "x", 2}, {"volume", "VOLUME", 9, "n", 2}, {"open", "OPEN", 11, "n", 3},
+    {"high", "HIGH", 11, "n", 3}, {"low", "LOW", 11, "n", 3},
   }
+  local function padLeft(text, n)
+    local len = utf8.len(text) or #text
+    if len >= n then return text end
+    return string.rep(" ", n - len) .. text
+  end
+  local function padRight(text, n)
+    local len = utf8.len(text) or #text
+    if len >= n then return text end
+    return text .. string.rep(" ", n - len)
+  end
 
   local function drawHp(panel, x0, y0, x1, y1)
     if not needSec(panel, x0, y0, x1, y1) then return end
@@ -497,31 +524,38 @@ do
     end
     local p = vs.p
     setStatus(panel, series.src, series.fetchedAt, sec)
-    -- the columns that fit, by priority
+    -- the columns that fit, by priority; the groups are drawn as one string each
+    local cw = SKIN.measure("0", 13 * s, "mono_s")
     local width = x1 - x0 - 14 * s
     local keep, used = {}, 0
     for pri = 1, 3 do
       for _, c in ipairs(HP_COLS) do
-        if c[5] == pri and used + c[3] * s <= width then
+        if c[5] == pri and used + c[3] * cw <= width then
           keep[c] = true
-          used = used + c[3] * s
+          used = used + c[3] * cw
         end
       end
     end
-    local order, cx = {}, {}
-    local x = x0
+    local order, groups = {}, {}
+    local col = 0
     for _, c in ipairs(HP_COLS) do
       if keep[c] then
         order[#order + 1] = c
-        cx[c] = {x, x + c[3] * s}
-        x = x + c[3] * s
+        local g = groups[#groups]
+        if not g or g.cls ~= c[4] then
+          g = {cls = c[4], col = col, cols = {}}
+          groups[#groups + 1] = g
+        end
+        g.cols[#g.cols + 1] = c
+        col = col + c[3]
       end
     end
+    local sig = #order .. ":" .. col
+    if vs.sig ~= sig then vs.sig, vs.rows = sig, {} end
     local rowH = 20 * s
-    for _, c in ipairs(order) do
-      local b = cx[c]
-      SKIN.text(c[4] == "left" and b[1] + 2 * s or b[2] - 6 * s, y, c[2], 12 * s, C.cyan, {kind = "mono_s", align = c[4]})
-    end
+    local head = {}
+    for _, c in ipairs(order) do head[#head + 1] = c[4] == "d" and padRight(c[2], c[3]) or padLeft(c[2], c[3]) end
+    SKIN.text(x0 + 2 * s, y, table.concat(head), 13 * s, C.cyan, {kind = "mono_s"})
     y = y + 18 * s
     local n = p.n
     local first = FN.list(panel, "hp." .. panel.i, x0, y, x1, y1 - 40 * s, n, rowH, function(i, rx0, ry0, rx1, ry1)
@@ -529,24 +563,30 @@ do
       local row = vs.rows[idx]
       if not row then
         local info = CHART.barInfo(p, idx)
-        row = {info = info, f = CHART.fields(info)}
+        local pct = info.chgPct
+        row = {info = info, f = CHART.fields(info), pctText = pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or nil,
+          rgb = dirRgb(info.chg)}
         vs.rows[idx] = row
       end
-      local f, info = row.f, row.info
       if i % 2 == 0 then SKIN.rect(rx0, ry0, rx1, ry1, C.well, 0.5) end
-      local pct = info.chgPct
-      for _, c in ipairs(order) do
-        local b = cx[c]
-        local k = c[1]
-        local rgb, text = C.white, f[k]
-        if k == "pct" or k == "change" then
-          rgb = dirRgb(info.chg)
-          if k == "pct" and pct then text = glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%" end
-        elseif k == "date" then
-          rgb = C.amber
+      local strs = row.strs
+      if not strs then
+        strs = {}
+        local f = row.f
+        for gi, g in ipairs(groups) do
+          local parts = {}
+          for _, c in ipairs(g.cols) do
+            local text = f[c[1]] or "-"
+            if c[1] == "pct" and row.pctText then text = row.pctText end
+            parts[#parts + 1] = c[4] == "d" and padRight(text, c[3]) or padLeft(text, c[3])
+          end
+          strs[gi] = table.concat(parts)
         end
-        SKIN.text(c[4] == "left" and b[1] + 2 * s or b[2] - 6 * s, ry0, text or "-", 13 * s, rgb,
-          {kind = "mono_s", align = c[4], vcenter = rowH, maxWidth = b[2] - b[1] - 6 * s})
+        row.strs = strs
+      end
+      for gi, g in ipairs(groups) do
+        local rgb = g.cls == "d" and C.amber or g.cls == "x" and row.rgb or C.white
+        SKIN.text(rx0 + 2 * s + g.col * cw, ry0, strs[gi], 13 * s, rgb, {kind = "mono_s", vcenter = rowH})
       end
     end)
     local last = min(n, first + (panel.page or 10) - 1)
@@ -753,21 +793,23 @@ do
     end
     local bigH = 38 * s
     flashBox(sec.sym, x0, y, x0 + 260 * s, y + bigH)
-    SKIN.text(x0 + 4 * s, y, U.fmtPrice(q.last), 32 * s, C.white, {kind = "display", vcenter = bigH})
-    local bw = SKIN.measure(U.fmtPrice(q.last), 32 * s, "display")
-    local pct = q.chgPct
-    local ctext = (pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "") .. "  " .. (q.chg and U.fmtChg(q.chg) or "")
-    SKIN.text(x0 + 16 * s + bw, y, ctext, 18 * s, dirRgb(pct or q.chg), {kind = "tag", vcenter = bigH,
+    local f = fx(q)
+    SKIN.text(x0 + 4 * s, y, f.price, 32 * s, C.white, {kind = "display", vcenter = bigH})
+    local bw = SKIN.measure(f.price, 32 * s, "display")
+    SKIN.text(x0 + 16 * s + bw, y, f.both, 18 * s, f.rgbChg, {kind = "tag", vcenter = bigH,
       maxWidth = x1 - x0 - bw - 20 * s})
     y = y + bigH + 8 * s
     local cols = max(2, min(4, floor((x1 - x0) / (130 * s))))
     local cw = (x1 - x0) / cols
-    local cells = {
-      {"OPEN", q.open and U.fmtPrice(q.open)}, {"PREV CLOSE", q.prev and U.fmtPrice(q.prev)},
-      {"DAY HIGH", q.high and U.fmtPrice(q.high)}, {"DAY LOW", q.low and U.fmtPrice(q.low)},
-      {"VOLUME", q.vol and q.vol > 0 and U.fmtCompact(q.vol)}, {"MARKET CAP", q.mcap and U.fmtCompact(q.mcap)},
-      {"52W HIGH", q.hi52 and U.fmtPrice(q.hi52)}, {"52W LOW", q.lo52 and U.fmtPrice(q.lo52)},
-    }
+    if not f.cells then
+      f.cells = {
+        {"OPEN", q.open and U.fmtPrice(q.open)}, {"PREV CLOSE", q.prev and U.fmtPrice(q.prev)},
+        {"DAY HIGH", q.high and U.fmtPrice(q.high)}, {"DAY LOW", q.low and U.fmtPrice(q.low)},
+        {"VOLUME", q.vol and q.vol > 0 and U.fmtCompact(q.vol)}, {"MARKET CAP", q.mcap and U.fmtCompact(q.mcap)},
+        {"52W HIGH", q.hi52 and U.fmtPrice(q.hi52)}, {"52W LOW", q.lo52 and U.fmtPrice(q.lo52)},
+      }
+    end
+    local cells = f.cells
     for k, c in ipairs(cells) do
       local col, row = (k - 1) % cols, (k - 1) // cols
       stat(x0 + col * cw + 2 * s, y + row * 38 * s, cw - 8 * s, c[1], c[2])
@@ -1037,12 +1079,10 @@ do
           {kind = "mono_s", vcenter = rowH, maxWidth = cLast - 110 * s - nx})
       end
       if q and q.last then
-        local pct = q.chgPct
-        SKIN.text(cLast, ry0, U.fmtPrice(q.last), 15 * s, C.white, {kind = "mono_s", align = "right", vcenter = rowH})
-        SKIN.text(cChg, ry0, q.chg and U.fmtChg(q.chg) or "-", 14 * s, dirRgb(q.chg or pct),
-          {kind = "mono_s", align = "right", vcenter = rowH})
-        SKIN.text(cPct, ry0, pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", 14 * s, dirRgb(pct),
-          {kind = "mono_s", align = "right", vcenter = rowH})
+        local f = fx(q)
+        SKIN.text(cLast, ry0, f.price, 15 * s, C.white, {kind = "mono_s", align = "right", vcenter = rowH})
+        SKIN.text(cChg, ry0, f.chg, 14 * s, f.rgbChg, {kind = "mono_s", align = "right", vcenter = rowH})
+        SKIN.text(cPct, ry0, f.pct, 14 * s, f.rgbPct, {kind = "mono_s", align = "right", vcenter = rowH})
       else
         local text = stateText(sec) or "loading"
         SKIN.text(cPct, ry0, text, 12 * s, C.off, {kind = "mono_s", align = "right", vcenter = rowH,
@@ -1227,16 +1267,20 @@ do
       if r.name and nameR - nx > 40 * s then
         SKIN.text(nx, ry0, r.name, 12 * s, C.off, {kind = "mono_s", vcenter = rowH, maxWidth = nameR - nx})
       end
-      if showVol then
-        SKIN.text(cVol, ry0, r.vol and r.vol > 0 and U.fmtCompact(r.vol) or "-", 13 * s, C.white,
-          {kind = "mono_s", align = "right", vcenter = rowH})
+      local f = fxCache[r]
+      if not f then
+        local pct = r.chgPct
+        f = {price = U.fmtPrice(r.last), chg = r.chg and U.fmtChg(r.chg) or "-",
+          pct = pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", rgbChg = dirRgb(r.chg or pct),
+          rgbPct = dirRgb(pct), vol = r.vol and r.vol > 0 and U.fmtCompact(r.vol) or "-"}
+        fxCache[r] = f
       end
-      SKIN.text(cLast, ry0, U.fmtPrice(r.last), 14 * s, C.white, {kind = "mono_s", align = "right", vcenter = rowH})
-      SKIN.text(cChg, ry0, r.chg and U.fmtChg(r.chg) or "-", 13 * s, dirRgb(r.chg or r.chgPct),
-        {kind = "mono_s", align = "right", vcenter = rowH})
-      local pct = r.chgPct
-      SKIN.text(cPct, ry0, pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", 13 * s, dirRgb(pct),
-        {kind = "mono_s", align = "right", vcenter = rowH})
+      if showVol then
+        SKIN.text(cVol, ry0, f.vol, 13 * s, C.white, {kind = "mono_s", align = "right", vcenter = rowH})
+      end
+      SKIN.text(cLast, ry0, f.price, 14 * s, C.white, {kind = "mono_s", align = "right", vcenter = rowH})
+      SKIN.text(cChg, ry0, f.chg, 13 * s, f.rgbChg, {kind = "mono_s", align = "right", vcenter = rowH})
+      SKIN.text(cPct, ry0, f.pct, 13 * s, f.rgbPct, {kind = "mono_s", align = "right", vcenter = rowH})
       if W.clicked(id) then U.emit("shell.load", panel, r.sym .. " US Equity GP", true) end
     end)
     FN.footer(x0, y1, x1)
