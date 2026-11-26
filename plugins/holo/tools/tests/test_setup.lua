@@ -303,6 +303,11 @@ do
   step(ms, 2)
   check(hasText(B, "hasn't started yet: your adds wait in the queue"), "before the party: the staging banner")
   check(regions(B)["setup.link"], "before the party: the link box takes staging adds")
+  -- the host's players list: B's Holo version as a chip (this tree is Holo 1.2.x: amber, with the note), and the name
+  -- first (the round-trip time goes on a narrow column)
+  check(hasText(A, "1.2") and hasText(A, "can't see radio"), "the host sees B's version chip and the 1.2 note")
+  check(exactText(A, "NB"), "B's name is not shortened")
+  check(not hasText(B, "The host hasn't started yet"), "the staging banner is not repeated under the link box")
   A.ns.QUEUE.add(VID1)
   check(A.ns.PARTY.start() == true, "party started")
   A.ns.PARTY.setSetup(true)

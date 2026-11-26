@@ -1975,7 +1975,8 @@ do
         elseif m.pack and m.pack ~= "ready" then state = "nopack"
         elseif mi.err then state = "error"
         elseif mi.buf then state = "buffering" end
-        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt}
+        -- holo: the member's Holo version from its "hi" (the host hears every member's)
+        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt, holo = mi.holo}
       end
     end
     return out
@@ -7401,7 +7402,7 @@ do
     for _, p in ipairs(PARTY.peers()) do
       local m = ms[p.id] or {}
       rows[#rows + 1] = {id = p.id, name = p.name, host = p.host, state = p.state, rtt = p.rtt,
-        progress = m.pack == "downloading" and m.progress, holo = type(m.holo) == "string" and m.holo or nil}
+        progress = m.pack == "downloading" and m.progress, holo = type(p.holo) == "string" and p.holo or nil}
     end
     -- the host locks a member's adds and removes for this lobby (shared control, design 4.1)
     local lockable = NET.isHost() and NET.inSession()
@@ -7416,30 +7417,45 @@ do
       SKIN.icon(icon, x, y + (rowH - 22 * s) / 2, 22 * s, r.state == "noholo" and "off" or "normal")
       x = x + 28 * s
       local info = r.progress and ("downloading " .. r.progress .. "%") or PEER_TEXT[r.state] or ""
-      if r.rtt then info = info .. ", " .. r.rtt .. " ms" end
       local ix1 = x1
+      local locked = false
       if lockable and r.id and r.state ~= "noholo" then
-        local locked = PARTY.locked(r.id)
+        locked = PARTY.locked(r.id)
         local label = locked and "Unlock" or "Lock"
         local lw, lh = SKIN.measure(label, 13 * s, "body")
         if W.link("setup.lock." .. r.id, x1, y + (rowH - lh) / 2, label, 13 * s, {align = "right"}) then
           PARTY.setLock(r.id, not locked)
         end
         ix1 = x1 - lw - 10 * s
-        if locked then info = info ~= "" and (info .. ", locked") or "locked" end
       end
-      SKIN.text(ix1, y, info, 13 * s, r.state == "ready" and C.cream or C.offText, {align = "right", vcenter = rowH})
-      local iw = SKIN.measure(info, 13 * s, "body")
-      local nameMax = ix1 - x - iw - 10 * s
       -- the member's Holo version: a chip, amber before 1.3 (it cannot see radio and the other non-Spotify songs)
       local maj, min = tostring(r.holo or ""):match("^(%d+)%.(%d+)")
+      local chip, isOld = nil, false
       if maj and r.state ~= "noholo" then
-        local isOld = tonumber(maj) < 1 or (tonumber(maj) == 1 and tonumber(min) < 3)
+        isOld = tonumber(maj) < 1 or (tonumber(maj) == 1 and tonumber(min) < 3)
         old = old or isOld
-        local label = "Holo " .. maj .. "." .. min
-        local cw = SKIN.badgeW(label, 11 * s)
-        local cx = ix1 - iw - 10 * s - cw
-        SKIN.badge(cx, y + (rowH - 11 * 1.6 * s) / 2, label, 11 * s, isOld and C.warn or C.ok)
+        chip = "Holo " .. maj .. "." .. min
+      end
+      -- the name comes first: on a narrow column the round-trip time goes, then the chip's "Holo"
+      local function infoText(rtt)
+        local t = info
+        if rtt and r.rtt then t = t .. ", " .. r.rtt .. " ms" end
+        if locked then t = t ~= "" and (t .. ", locked") or "locked" end
+        return t
+      end
+      local want = math.min(SKIN.measure(r.name, 16 * s, "body"), 110 * s)
+      local function room(t, c)
+        return ix1 - x - SKIN.measure(t, 13 * s, "body") - 10 * s - (c and (SKIN.badgeW(c, 11 * s) + 6 * s) or 0)
+      end
+      local text = infoText(true)
+      if room(text, chip) < want then text = infoText(false) end
+      if chip and room(text, chip) < want then chip = maj .. "." .. min end
+      SKIN.text(ix1, y, text, 13 * s, r.state == "ready" and C.cream or C.offText, {align = "right", vcenter = rowH})
+      local iw = SKIN.measure(text, 13 * s, "body")
+      local nameMax = ix1 - x - iw - 10 * s
+      if chip then
+        local cx = ix1 - iw - 10 * s - SKIN.badgeW(chip, 11 * s)
+        SKIN.badge(cx, y + (rowH - 11 * 1.6 * s) / 2, chip, 11 * s, isOld and C.warn or C.ok)
         nameMax = cx - x - 6 * s
       end
       SKIN.text(x, y, r.name, 16 * s, C.cream, {vcenter = rowH, maxWidth = nameMax})
@@ -7716,9 +7732,6 @@ do
       {enabled = mayAdd and c ~= nil and c ~= false, icon = "add", size = 19 * s})
     if mayAdd and (r == "submit" or addHit) then submit() end
     local hint, hc = classText(c)
-    if c == nil and canAdd and not canEdit and PARTY.stagingHere() then
-      hint, hc = "The host hasn't started yet: your adds wait in the queue", C.warn
-    end
     SKIN.text(lx0 + 6 * s, ly + boxH + 4 * s, hint, 13 * s, hc, {maxWidth = lx1 - lx0})
 
     local qy = ly + boxH + 30 * s

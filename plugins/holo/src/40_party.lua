@@ -1328,7 +1328,8 @@ do
         elseif m.pack and m.pack ~= "ready" then state = "nopack"
         elseif mi.err then state = "error"
         elseif mi.buf then state = "buffering" end
-        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt}
+        -- holo: the member's Holo version from its "hi" (the host hears every member's)
+        out[#out + 1] = {id = m.id, name = m.name, state = state, host = m.host, rtt = m.rtt, holo = mi.holo}
       end
     end
     return out
