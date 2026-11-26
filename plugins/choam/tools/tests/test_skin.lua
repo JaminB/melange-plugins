@@ -120,10 +120,13 @@ do
   check(#mock.drawOf("hudNine") > 20 and #mock.drawOf("hudText") > 20, "the swatch draws panels and text")
   check(count(mock.fonts) == 4, "the swatch loads exactly four fonts")
   for _, c in ipairs(mock.drawOf("hudText")) do check(c.args[6] and c.args[6].font, "swatch text uses a baked font") end
-  check(env.debugSwatch() == false, "toggle off")
+  check(env.debugSwatch() == true, "no argument only reports")
+  check(env.debugSwatch(false) == false, "off")
   mock.frame()
   check(#mock.drawCalls() == 0, "nothing drawn once hidden")
-  check(env.debugSwatch() == true, "toggle on")
+  check(env.debugSwatch() == false, "no argument reports it is off")
+  check(env.debugSwatch(true) == true, "on again")
+  mock.frame()
   check(mock.instructionCount < 150000, "the swatch stays under 150k instructions (" .. mock.instructionCount .. ")")
 end
 

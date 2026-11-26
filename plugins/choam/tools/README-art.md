@@ -98,4 +98,4 @@ RMS under -18 dBFS. Played with `wum.audio`.
 
 `CHOAM.debugSwatch(true)` draws one sheet of every piece at (40, 40): the four fonts in amber, green, red, cyan and white,
 every keycap in every state, all icons, the cursor, and the frame, well, tabs, chip, toast, tooltip, scrollbar and tape.
-`CHOAM.debugSwatch(false)` hides it. From the harness: `lua.eval @choam CHOAM.debugSwatch(true)` then `mt.grab <name>`.
+`CHOAM.debugSwatch(false)` hides it; with no argument it only reports whether it is shown. From the harness: `lua.eval @choam CHOAM.debugSwatch(true)` then `mt.grab <name>`.

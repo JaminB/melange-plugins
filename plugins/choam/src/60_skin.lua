@@ -260,7 +260,7 @@ do
     local x0, y0 = 40 * s, 40 * s
     local x1, y1 = (40 + 1060) * s, (40 + 680) * s
     SKIN.nine("frame_title", x0, y0, x1, y1)
-    SKIN.text(x0 + 18 * s, y0, "CHOAM art swatch", 22 * s, C.white, {kind = "tag", vcenter = SKIN.titleBar(s)})
+    SKIN.text(x0 + 18 * s, y0, "CHOAM art swatch", 20 * s, C.white, {kind = "tag", vcenter = SKIN.titleBar(s)})
     local cx = x0 + 20 * s
     local y = y0 + SKIN.titleBar(s) + 14 * s
     -- fonts
@@ -333,9 +333,9 @@ do
     end
   end
 
-  -- CHOAM.debugSwatch(true) shows the sheet, (false) hides it, () toggles; returns whether it is shown.
+  -- CHOAM.debugSwatch(true) shows the sheet, (false) hides it, () only reports; returns whether it is shown.
   function SKIN.debugSwatch(on)
-    if on == nil then on = swatchHandle == nil end
+    if on == nil then return swatchHandle ~= nil end
     if on and not swatchHandle then
       if not (wum.draw and wum.draw.on) then return false end
       swatchHandle = wum.draw.on("screen", U.guard("swatch", drawSwatch))
