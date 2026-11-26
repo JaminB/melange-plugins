@@ -467,6 +467,7 @@ function AU.stop(key)
     if not l then return end
     if l.v and wum.audio and wum.audio.stop then pcall(wum.audio.stop, l.v) end
     AU.loops[key] = nil
+    U.log("sandtide: sound loop " .. tostring(key) .. " off")
 end
 function AU.stopLoops()
     for k in pairs(AU.loops) do AU.stop(k) end
@@ -2581,11 +2582,11 @@ function BRK.groundAt(x, y, z)
     return y, { 0, 1, 0 }
 end
 
-function BRK.piece(x, y, z, yaw, w, l, a)
+function BRK.piece(x, y, z, yaw, w, l, a, pool)
     local TR = BRK.TR
     TR.head = TR.head % TR.N + 1
     local gy, up = BRK.groundAt(x, y, z)
-    TR.ring[TR.head] = { x = x, y = gy, z = z, yaw = yaw, w = w, l = l, a = a, at = G.now, up = up, m = {} }
+    TR.ring[TR.head] = { x = x, y = gy, z = z, yaw = yaw, w = w, l = l, a = a, at = G.now, up = up, m = {}, pool = pool }
 end
 
 -- Every frame: each freed worm's trail (a piece every STEP units while it walks on the ground; a pool once it has stood
@@ -2619,7 +2620,7 @@ function BRK.trailUpdate()
                     if fr.speed > 4 and abs(vy) < 25 then
                         fr.still = 0
                         if fr.pool then
-                            if fr.pool.r > 1 then BRK.piece(fr.pool.x, fr.pool.y - 0.35, fr.pool.z, 0, fr.pool.r * 2, fr.pool.r * 2, 0.5) end
+                            if fr.pool.r > 1 then BRK.piece(fr.pool.x, fr.pool.y - 0.35, fr.pool.z, 0, fr.pool.r * 2, fr.pool.r * 2, 0.5, true) end
                             fr.pool = nil
                         end
                         fr.acc = (fr.acc or 0) + d
@@ -2627,7 +2628,7 @@ function BRK.trailUpdate()
                             fr.acc = fr.acc - TR.STEP
                             if sandy and fr.dx then
                                 local bx, bz = x - fr.dx * 3, z - fr.dz * 3
-                                BRK.piece(bx, y, bz, math.atan(fr.dx, fr.dz), U.rand(2.1, 3.0), U.rand(4.2, 5.2), U.rand(0.55, 0.75))
+                                BRK.piece(bx, y, bz, math.atan(fr.dx, fr.dz), U.rand(5.0, 6.0), U.rand(6.5, 7.5), U.rand(0.8, 0.95))
                             end
                         end
                     elseif fr.speed < 4 then
@@ -2682,6 +2683,9 @@ function BRK.drawTrail()
     end
     local mesh, tex = BRK.quad(), TX.get("dust_puff")
     if not (mesh and tex) then return end
+    -- the furrow piece: a dark groove between two pale ridges (shading in the texture's grey), so it reads on sand and
+    -- stone alike; overlapping pieces (6.5 to 7.5 long, one every 3 units) join into one stripe
+    local drag = TX.get("sand_drag") or tex
     local opts = { lit = true, ambient = 0.7, cull = false, depthWrite = false, blend = "alpha" }
     for i = 1, TR.N do
         local p = TR.ring[i]
@@ -2689,12 +2693,10 @@ function BRK.drawTrail()
             local age = G.now - p.at
             if age >= TR.FADE then TR.ring[i] = nil
             else
-                local a = U.sat(p.a * 1.25) * (1 - age / TR.FADE) ^ 1.3 * U.sat(age * 4)
-                -- a dark drag furrow with a pale spill of sand along it, so the streak reads on sand-coloured ground too
-                local m = CU.matrix(p.m, p.x, p.y + 0.3, p.z, p.up, p.yaw, p.w * 1.35, 1, p.l * 1.1)
-                pcall(wum.draw.mesh, mesh, tex, m, { 0.42, 0.30, 0.17, a * 0.8 }, opts)
-                p.m2 = CU.matrix(p.m2 or {}, p.x, p.y + 0.45, p.z, p.up, p.yaw, p.w * 0.55, 1, p.l * 0.85)
-                pcall(wum.draw.mesh, mesh, tex, p.m2, { 1.0, 0.94, 0.74, a }, opts)
+                local a = U.sat(p.a * 1.1) * (1 - age / TR.FADE) ^ 1.3 * U.sat(age * 4)
+                local m = CU.matrix(p.m, p.x, p.y + 0.3, p.z, p.up, p.yaw, p.w, 1, p.l)
+                if p.pool then pcall(wum.draw.mesh, mesh, tex, m, { 0.90, 0.77, 0.55, a }, opts)
+                else pcall(wum.draw.mesh, mesh, drag, m, { 0.86, 0.72, 0.50, a }, opts) end
             end
         end
     end
@@ -3638,9 +3640,10 @@ function BRK.abort(b, why)
     end
     BRK.finish(b, "abort")
     BRK.rel.why = "abort " .. tostring(why)
-    local n = 0
-    for _ in pairs(AU.loops) do n = n + 1 end
-    BRK.log("abort id=%d (%s): break-out loop stopped=%s, loops still playing=%d", b.id, tostring(why), tostring(AU.loops.trickle == nil), n)
+    local n, keys = 0, {}
+    for k in pairs(AU.loops) do n, keys[#keys + 1] = n + 1, tostring(k) end
+    BRK.log("abort id=%d (%s): break-out loop stopped=%s, loops still playing=%d (%s)", b.id, tostring(why),
+        tostring(AU.loops.trickle == nil), n, table.concat(keys, ","))
     if not b.torn then BRK.freed[b.slot] = nil end
 end
 

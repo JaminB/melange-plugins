@@ -576,7 +576,7 @@ def tear():
 
 
 def sand_trickle_loop():
-    """3.0 s loop: sand running from the torn stump. Sparse fine grains (about 340 a second, 3 to 8 kHz) over a faint
+    """3.0 s loop: sand running from the torn stump. Sparse fine grains (about 340 a second, 3 to 8 kHz) over a soft
     low hush, much thinner than the hourglass's pour."""
     loop, xf = ms(3.0), ms(0.4)
     n = loop + xf
@@ -586,7 +586,7 @@ def sand_trickle_loop():
     hush = noise_band(r, n, "bp", 1400, 0.6)
     wob = slow_noise(r, n, 2.0)
     for i in range(n):
-        x[i] += hush[i] * (0.07 + 0.03 * wob[i])
+        x[i] += hush[i] * (0.12 + 0.03 * wob[i])
     return scaled(loop_close(x, loop, xf), PEAK)
 
 

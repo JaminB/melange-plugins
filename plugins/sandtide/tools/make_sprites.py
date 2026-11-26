@@ -5,10 +5,12 @@
     sand_grain.png   32x32   one grain: a lit sphere (grey shading in RGB) with an anti-aliased edge
     sand_swirl.png  128x128  a spiral wisp of blown sand, broken into streaks and speckled with grains
     sand_band.png   256x64   drifting sand for the sand line: horizontal wisps that tile left to right
+    sand_drag.png    64x128  one piece of the furrow a freed worm's stump drags through the sand (across x, along y)
 
 Like Kindjal's sprites they are meant to be tinted at draw time: RGB is white (sand_grain carries its shading as grey
 in RGB) and the shape lives in alpha, with a clear margin so the quad edge never shows (sand_band is clear at the top
-and bottom only, since it tiles sideways). Original art made by this script; seeded, so the output is deterministic.
+and bottom only, since it tiles sideways). sand_drag also carries its shading as grey in RGB: a dark groove between two
+pale ridges of pushed-up sand, so the furrow reads on sand-coloured ground as well as on stone. Original art made by this script; seeded, so the output is deterministic.
 Needs numpy and Pillow.
 
     python make_sprites.py
@@ -115,9 +117,34 @@ def sand_band():
     return alpha_sprite(alpha)
 
 
+def sand_drag():
+    """A furrow: a dark groove with pale ridges either side, grainy, fading out at both ends so pieces laid every 3
+    units overlap into one stripe. Across the quad is x (64 px), along it is y (128 px)."""
+    w, h = 64, 128
+    rng = np.random.default_rng(53)
+    X, Y = grid(w, h)
+    wob = fbm(X.shape, 3, rng, 3) * 0.10
+    s = (X - w / 2) / (w / 2) + wob                      # -1 .. 1 across, a little wavy
+    t = Y / h                                            # 0 .. 1 along
+    groove = np.exp(-(s / 0.5) ** 2)
+    ridge = np.exp(-((np.abs(s) - 0.76) / 0.12) ** 2)
+    grain = 0.5 + 0.5 * fbm(X.shape, 14, rng, 3)
+    lum = np.clip(1.0 - 0.62 * groove * (0.8 + 0.4 * grain) + 0.05 * ridge, 0, 1)
+    ends = smoothstep(0.0, 0.22, t) * smoothstep(1.0, 0.78, t)
+    a = np.clip(0.95 * groove + 0.8 * ridge * (0.6 + 0.6 * grain), 0, 1) * ends
+    a *= smoothstep(1.0, 0.9, np.abs(s))
+    speck = (rng.random(X.shape) > 0.996).astype(float)
+    speck = np.clip(blur(speck, 0.6 * SS) * 7.0, 0, 1) * smoothstep(1.0, 0.7, np.abs(s)) * ends
+    a = np.clip(a + speck * 0.6, 0, 1)
+    al = down(a)
+    lum_d = down(lum * a) / np.maximum(al, 1e-6)
+    out = np.dstack([np.clip(lum_d, 0, 1)] * 3 + [al])
+    return Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
 def main():
     for name, fn in (("dust_puff", dust_puff), ("sand_grain", sand_grain), ("sand_swirl", sand_swirl),
-                     ("sand_band", sand_band)):
+                     ("sand_band", sand_band), ("sand_drag", sand_drag)):
         save(fn(), OUT / (name + ".png"))
         print("wrote", name + ".png")
 

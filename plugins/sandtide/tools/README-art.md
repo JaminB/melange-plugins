@@ -5,7 +5,7 @@ Generators (run from this folder; the art ones need numpy and Pillow, the sound 
 | Script | Writes |
 | --- | --- |
 | `make_hud.py [--preview PATH]` | `mod/textures/hud/*.png` and `hud_layout.json` (about 2 minutes) |
-| `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png` |
+| `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png`, `sand_drag.png` |
 | `make_textures.py --src DIR` | `mod/textures/sand_albedo.png`, `sand_normal.png`, `cracks.png` from the CC0 ambientCG maps (see the README's Credits) |
 | `make_sounds.py [--check]` | `mod/sounds/*.wav` (about 20 seconds); `--check` compares with the files on disk |
 
@@ -50,6 +50,7 @@ glass_front, crack, frame, plate (+ plate_glow), text. After it: shadow, frame, 
 | `sand_grain.png` | 32 | one grain; grey-shaded sphere, tint it |
 | `sand_swirl.png` | 128 | a spiral wisp of blown sand; spin it slowly, tint it |
 | `sand_band.png` | 256 x 64, tiles in x | drifting sand for the sand line: scroll it sideways along the line |
+| `sand_drag.png` | 64 x 128 | one piece of a freed worm's sand trail: a dark groove between pale ridges (grey shading in RGB), along y; tint it sand-coloured |
 
 ## Sounds
 
