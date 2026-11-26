@@ -31,6 +31,18 @@ do
     ["not-yours"] = "You can remove only the songs you added",
     busy = "Spotify is still answering; try again in a moment",
     locked = "The host locked your edits",
+    pack = "The host needs the media pack to add links",
+    ["pack-update"] = "That needs Melange 0.18 and its media pack update",
+    ["short-link"] = "Paste the full SoundCloud link, not the short one",
+    ["unsupported-url"] = "Holo cannot play that link",
+    unplayable = "That link does not play",
+    empty = "Nothing playable in that list",
+    listing = "Listing the songs",
+    ["host-busy"] = "The host is still checking other songs; try again soon",
+    private = "That list is private",
+    network = "The link could not be reached",
+    timeout = "The link took too long to answer",
+    ytdlp = "The media pack is still getting ready",
   }
   MUI.WHY = WHY
   -- remove and undo refusals (PARTY's texts, except "host-only", which WHY words for adds)
@@ -51,7 +63,9 @@ do
   end
 
   U.on("music.addResult", function(ok, why, c)
-    if ok then
+    if ok and why == "listing" and (c or 0) == 0 then
+      say(WHY.listing, "info")
+    elseif ok then
       say(c and c > 1 and ("Added " .. c .. " songs") or "Added to the music queue", "info")
       if why == "member-full" or why == "full" then say(WHY[why], "warn") end
     else
@@ -860,7 +874,7 @@ do
       return
     end
     if devs.pending then return end
-    local play = MUSIC.audible()
+    local play = MUSIC.spotAudible()
     devs.pending = d.id
     local rid, why = SPOT.transfer(d.id, play, function(res)
       devs.pending = nil
@@ -1203,12 +1217,13 @@ do
 
   local function chipLine(it, st)
     if st.s == "pause" then return "Paused" end
+    if it.k then return TAPE.line(it) end          -- a media song: TAPE's state, not Spotify's
     if not SPOT.has() then return "Listening needs Melange " .. SPOT.NEEDS .. " or later" end
     if not SPOT.connected() then
       return (SPOT.hasSetup() and "Sign in to Spotify" or "Link Spotify") .. " in the watch party panel ("
         .. (CFG.hotkeyKey("setup") or "F6") .. ") to listen"
     end
-    if MUSIC.audible() then
+    if MUSIC.spotAudible() then
       local pb = MUSIC.playback()
       local dev = pb and pb.device and pb.device.name
       if dev and dev ~= "" then return (it.artists ~= "" and (it.artists .. " · ") or "") .. "on " .. dev end

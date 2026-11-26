@@ -380,6 +380,8 @@ do
     end
     return id, why
   end
+  -- The music lane's checks of members' media songs share these slots (design 4.3): title = true for one track.
+  QUEUE.memberResolve = memberResolve
 
   local function lookUpTitle(byId, url)
     local id = memberResolve(byId, url, function(res) fillTitle(url, res) end, true)

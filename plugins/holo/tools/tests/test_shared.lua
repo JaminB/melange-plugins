@@ -186,7 +186,7 @@ do
   local A, B, D = ms[1], ms[2], ms[3]
   local cap = sentOf(A, "cap", "B")
   cap = cap[#cap] and cap[#cap].tbl
-  check(cap and cap.pv == 2 and cap.rm == "anyone" and cap.mrm == "anyone" and cap.pre == true and cap.mmd == false
+  check(cap and cap.pv == 2 and cap.rm == "anyone" and cap.mrm == "anyone" and cap.pre == true and cap.mmd == true
     and cap.lock == false and cap.add == false, "the cap of a 1.3 host before Start")
   check(A.ns.PARTY.memberPv("B") and not A.ns.PARTY.memberPv("D"), "the host knows who speaks pv 2")
   check(B.ns.PARTY.stagingHere() and B.ns.PARTY.canAdd() and not D.ns.PARTY.canAdd(), "B may add before Start, D not")

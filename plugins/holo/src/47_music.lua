@@ -11,6 +11,14 @@
 -- Shared control (Holo 1.3): "mrm" follows the host's whoRemoves through PARTY (the policy, lock, rates, notices and
 -- undo of design 4 are PARTY's); removing the playing song skips to the next. A Holo 1.2 member's "mneed" is answered
 -- only when the queue changed since its last copy, so a song it cannot show never starts a page loop.
+-- Media music (Holo 1.3, design 5): one mixed queue. An item's k is nil for Spotify ("sp" or absent on the wire) or
+-- "yt", "sc", "bc", "ia", "jm", "rd" for a wum.media link (YouTube, SoundCloud, Bandcamp, archive.org, Jamendo, a
+-- Radio Browser station), played by TAPE (48_tape.lua) on every listener with the media pack; lv marks a live item and
+-- d = 0 an unknown length. Holo 1.2's checkWire drops them, which is the intended degradation. The host checks every
+-- media add itself (MUSIC.addMedia: classify, then wum.media.resolve, or the radio search by uuid); sets, albums,
+-- archive.org items and YouTube playlists expand into at most 50 songs, and a failed check removes the item. The clock
+-- gains rp (repeat: 0 off, 1 all, 2 one) and sh (the queue is as the last shuffle left it); "mt" {i, nt} carries a
+-- radio's now-playing title from the host's own player.
 do
   local MAX_ITEMS, MEMBER_MAX = 200, 50
   local TITLE, ARTISTS, BY = 80, 80, 32
@@ -39,12 +47,27 @@ do
   -- Request errors that pass: the request is worth sending again later ("busy" also when Holo's own cap is full).
   local PASSING = {busy = true, rate = true, network = true, timeout = true, server = true}
   MUSIC.MAX_ITEMS, MUSIC.MEMBER_MAX, MUSIC.ADD_CHUNK = MAX_ITEMS, MEMBER_MAX, ADD_CHUNK
+  local KIND_OF = {youtube = "yt", soundcloud = "sc", bandcamp = "bc", archive = "ia", jamendo = "jm", radio = "rd"}
+  local KIND_NAME = {}
+  for name, k in pairs(KIND_OF) do KIND_NAME[k] = name end
+  local KIND_TITLE = {yt = "YouTube video", sc = "SoundCloud track", bc = "Bandcamp track", ia = "Archive track",
+    jm = "Jamendo track", rd = "Radio station"}
+  local URL_MAX = 1024
+  local SET_MAX = 50                 -- a set, album, archive.org item or YouTube playlist adds at most this many songs
+  local VERIFY_OWN = 2               -- host: its own media checks (wum.media.resolve or search) in flight
+  local VERIFY_WAIT = 60000          -- host: a check that found no free lookup for this long fails
+  local MEMBER_SETS = 3              -- host: a member's sets waiting for their listing at once
+  local MT_EVERY = 5000              -- host: the radio's now-playing title ("mt") at most this often
+  MUSIC.KIND_OF, MUSIC.KIND_NAME, MUSIC.KIND_TITLE, MUSIC.SET_MAX = KIND_OF, KIND_NAME, KIND_TITLE, SET_MAX
 
   local items, mv, nextId = {}, 0, 1
   local partial = nil
   local epoch = 0
-  local ms = {e = 0, i = 0, s = "stop", p = 0, a = U.now()}
+  local ms = {e = 0, i = 0, s = "stop", p = 0, a = U.now(), rp = 0}
   local dirtyAt, lastBeat = nil, -1e9
+  local repeatMode, shuffledMv = 0, nil   -- host: rp, and the queue version the last shuffle made
+  local verify, verifyOwn, gen = {}, 0, 0 -- host: media checks waiting or in flight; gen drops answers of a past lobby
+  local nowTitle, mtAt, mtDirty = nil, -1e9, false   -- {i, nt}: the radio's now-playing title
   local members = {}                 -- host: id -> {addAt, rmAt, needAt, toastAt}
   local autoPaused, override, vidWas, vidOffAt = false, nil, false, nil
   -- peer
@@ -112,9 +135,10 @@ do
     local it = MUSIC.current()
     local off = hostOffset()
     local p = off and MUSIC.pos(ms, off) or ms.p
-    if it then p = math.min(p, it.durationMs) end
+    if it and it.durationMs > 0 then p = math.min(p, it.durationMs) end
     return math.max(0, p)
   end
+  MUSIC.hostOffset = hostOffset
 
   ---------------------------------------------------------------- items and their wire form
 
@@ -123,8 +147,69 @@ do
     return type(u) == "string" and #u == 36 and u:match("^spotify:track:[0-9A-Za-z]+$") ~= nil
   end
 
-  -- A checked item {uri, title, artists, durationMs} or nil.
-  function MUSIC.checkItem(u, ti, ar, d)
+  -- True for a Spotify item (k absent), false for a media item.
+  function MUSIC.isSpotify(it) return it ~= nil and it.k == nil end
+
+  -- wum.media.classify with the audio kinds (Melange 0.18); an older Melange ignores the option and knows YouTube and
+  -- magnet links only. Never raises.
+  local function classifyAudio(u)
+    if type(u) ~= "string" or #u > 4096 then return nil, "unsupported-url" end
+    local ok, c, why = pcall(wum.media.classify, u, {audio = true})
+    if not ok then return nil, "unsupported-url" end
+    if type(c) ~= "table" then return nil, type(why) == "string" and why or "unsupported-url" end
+    return c
+  end
+  MUSIC.classify = classifyAudio
+
+  -- Whether this machine's Melange classifies the audio kinds (0.18); probed once with a well-formed station.
+  local knowsAudio = nil
+  local function coreKnowsAudio()
+    if knowsAudio == nil then
+      knowsAudio = classifyAudio("radio:00000000-0000-4000-8000-000000000000") ~= nil
+    end
+    return knowsAudio
+  end
+
+  -- A link of the audio kinds as Melange before 0.18 sees it: the user can be told to update, not "unsupported".
+  local AUDIO_HOSTS = {"^https?://[%w%.]*soundcloud%.com/", "^https?://[%w%-]+%.bandcamp%.com/",
+    "^https?://[%w%.]*archive%.org/details/", "^https?://[%w%.]*jamendo%.com/"}
+  function MUSIC.looksAudio(text)
+    if type(text) ~= "string" then return false end
+    text = text:match("^%s*(.-)%s*$"):lower()
+    for _, pat in ipairs(AUDIO_HOSTS) do
+      if text:match(pat) then return true end
+    end
+    return false
+  end
+
+  -- A checked media item {k, uri, title, artists, durationMs, live} or nil. u must be the canonical form of one
+  -- track (a set, an album or a playlist is listed by the host before it enters the queue). A Melange that does not
+  -- know a kind (before 0.18) keeps a well-formed item for the list but never opens it (TAPE checks the pack first).
+  function MUSIC.checkMedia(k, u, ti, ar, d, lv)
+    local kind = KIND_NAME[k]
+    if not kind or type(u) ~= "string" or #u < 8 or #u > URL_MAX then return nil end
+    if math.type(d) ~= "integer" or d < 0 or d > MAX_DUR then return nil end
+    local c = classifyAudio(u)
+    if c then
+      if c.kind ~= kind or c.url ~= u or c.list == true then return nil end
+      if kind == "youtube" and not c.id then return nil end
+    elseif kind == "youtube" or coreKnowsAudio() then
+      return nil
+    elseif kind == "radio" then
+      if not u:match("^radio:%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
+    elseif not u:match("^https://[%w%.%-]+/[%w%-%._~/%%]+$") then
+      return nil
+    end
+    local title = U.trim(ti, TITLE)
+    if title == "" then title = KIND_TITLE[k] end
+    local live = lv == true or (c ~= nil and c.live == true) or kind == "radio"
+    return {k = k, uri = u, title = title, artists = U.trim(ar, ARTISTS), durationMs = live and 0 or d,
+      live = live or nil}
+  end
+
+  -- A checked item {uri, title, artists, durationMs[, k, live]} or nil: Spotify without k (or "sp"), else media.
+  function MUSIC.checkItem(u, ti, ar, d, k, lv)
+    if k ~= nil and k ~= "sp" then return MUSIC.checkMedia(k, u, ti, ar, d, lv) end
     if not MUSIC.validUri(u) then return nil end
     if math.type(d) ~= "integer" or d < MIN_DUR or d > MAX_DUR then return nil end
     local title = U.trim(ti, TITLE)
@@ -133,14 +218,22 @@ do
   end
 
   local function toWire(it)
-    return {id = it.id, u = it.uri, ti = it.title, ar = it.artists, d = it.durationMs, b = it.by, bi = it.byId}
+    return {id = it.id, u = it.uri, ti = it.title, ar = it.artists, d = it.durationMs, b = it.by, bi = it.byId,
+      k = it.k, lv = it.live or nil, ck = it.checking or nil}
+  end
+
+  -- A copy of an item under a new id (adoption, undo), attribution kept.
+  local function copyItem(x, id)
+    return {id = id, uri = x.uri, title = x.title, artists = x.artists, durationMs = x.durationMs, by = x.by,
+      byId = x.byId, k = x.k, live = x.live}
   end
 
   function MUSIC.checkWire(w)
     if type(w) ~= "table" or math.type(w.id) ~= "integer" or w.id < 1 then return nil end
-    local it = MUSIC.checkItem(w.u, w.ti, w.ar, w.d)
+    local it = MUSIC.checkItem(w.u, w.ti, w.ar, w.d, w.k, w.lv)
     if not it then return nil end
     it.id = w.id
+    if it.k and w.ck == true then it.checking = true end
     local b = U.trim(w.b, BY)
     if b ~= "" then it.by = b end
     if type(w.bi) == "string" and #w.bi > 0 and #w.bi <= 32 then it.byId = w.bi end
@@ -224,7 +317,10 @@ do
 
   ---------------------------------------------------------------- state messages
 
-  local function msMsg(st) return {t = "ms", e = st.e, i = st.i, s = st.s, p = st.p, a = st.a} end
+  local function msMsg(st)
+    return {t = "ms", e = st.e, i = st.i, s = st.s, p = st.p, a = st.a, rp = (st.rp or 0) ~= 0 and st.rp or nil,
+      sh = st.sh or nil}
+  end
 
   local STATES = {play = true, pause = true, stop = true}
   function MUSIC.checkMs(m)
@@ -232,7 +328,8 @@ do
     local e, i, p, a = m.e, m.i, U.num(m.p), U.num(m.a)
     if math.type(e) ~= "integer" or e < 0 or math.type(i) ~= "integer" or i < 0 then return nil end
     if not STATES[m.s] or not p or p < 0 or p > 86400000 or not a then return nil end
-    return {e = e, i = i, s = m.s, p = p, a = a}
+    local rp = (m.rp == 1 or m.rp == 2) and m.rp or 0
+    return {e = e, i = i, s = m.s, p = p, a = a, rp = rp, sh = m.sh == true or nil}
   end
 
   local function newer(a, b)
@@ -270,6 +367,7 @@ do
   local function sendAll(id)
     sendQueue(id)
     NET.post(id, msMsg(ms), "ms")
+    if nowTitle and nowTitle.i == ms.i then NET.post(id, {t = "mt", i = nowTitle.i, nt = nowTitle.nt}, "mt") end
   end
 
   ---------------------------------------------------------------- the follower (every machine, the host too)
@@ -285,15 +383,22 @@ do
 
   -- An account not known as Free (Premium, or not known yet: Melange learns it from the first play) follows.
   local function following()
-    return SPOT.mayPlay() and not notPremium and listenPref() and not detached and MUSIC.current() ~= nil
+    local it = MUSIC.current()
+    return it ~= nil and it.k == nil and SPOT.mayPlay() and not notPremium and listenPref() and not detached
   end
   MUSIC.following = following
 
-  -- True while this machine follows and its device plays the party's track (the game music then stays silent).
-  function MUSIC.audible()
+  -- True while this machine follows and its Spotify device plays the party's track.
+  local function spotAudible()
     if owned == nil or ms.s ~= "play" or not following() then return false end
     if lastPb and lastPb.at >= owned.at and lastPb.playing ~= true then return false end
     return true
+  end
+  MUSIC.spotAudible = spotAudible
+
+  -- True while the party's music plays on this machine, on Spotify or through TAPE (the game music then stays silent).
+  function MUSIC.audible()
+    return spotAudible() or (TAPE.audible ~= nil and TAPE.audible() == true)
   end
 
   -- Sends the pause of wantPause; a passing failure (Holo's request cap full, rate, network...) is sent again from
@@ -395,8 +500,9 @@ do
 
   -- React to the state: a new epoch plays, pauses or stops this machine's device.
   local function onState()
-    -- no song (Clear, or the playing song removed): what Holo started stops, followed or not
-    if MUSIC.current() == nil and ms.s ~= "play" and owned then
+    -- no song (Clear, or the playing song removed), or a media song (TAPE's): what Holo started on Spotify stops
+    local cur = MUSIC.current()
+    if owned and ((cur == nil and ms.s ~= "play") or (cur ~= nil and cur.k ~= nil)) then
       issued = {e = ms.e}
       release()
       return
@@ -519,7 +625,8 @@ do
     epoch = math.max(epoch, ms.e) + 1
     local now = U.now()
     if i ~= ms.i then detached = false end
-    ms = {e = epoch, i = i or 0, s = s, p = math.max(0, math.floor(p or 0)), a = now}
+    ms = {e = epoch, i = i or 0, s = s, p = math.max(0, math.floor(p or 0)), a = now, rp = repeatMode,
+      sh = shuffledMv ~= nil and shuffledMv == mv or nil}
     lastBeat = now
     if NET.inSession() then NET.postAll(msMsg(ms), "ms") end
     onState()
@@ -549,8 +656,9 @@ do
       if hasUri(x.uri) then
         why = why or "dup"
       else
-        items[#items + 1] = {id = nextId, uri = x.uri, title = x.title, artists = x.artists,
-          durationMs = x.durationMs, by = by, byId = byId}
+        local it = copyItem(x, nextId)
+        it.by, it.byId = by, byId
+        items[#items + 1] = it
         nextId = nextId + 1
         c = c + 1
       end
@@ -577,6 +685,14 @@ do
     return c, w
   end
 
+  -- A start position inside an item: a live item has none, one of unknown length (d = 0) only a lower bound.
+  local function within(it, posMs)
+    posMs = math.max(0, U.num(posMs) or 0)
+    if it.live then return 0 end
+    if it.durationMs <= 0 then return posMs end
+    return U.clamp(posMs, 0, math.max(0, it.durationMs - 1000))
+  end
+
   function MUSIC.playItem(id, posMs)
     local ok, why = hostOnly()
     if not ok then return nil, why end
@@ -584,7 +700,7 @@ do
     if not it then return nil, "unknown" end
     autoPaused = false
     if vidNow() then override = PARTY.currentId() end
-    setMs("play", it.id, U.clamp(U.num(posMs) or 0, 0, it.durationMs - 1000))
+    setMs("play", it.id, within(it, posMs))
     return true
   end
 
@@ -619,6 +735,7 @@ do
     if not ok then return nil, why end
     local i = MUSIC.indexOf(ms.i)
     local nxt = i and items[i + 1] or (not i and items[1]) or nil
+    if not nxt and repeatMode == 1 and items[1] then nxt = items[1] end   -- repeat all: round again
     if not nxt then
       autoPaused = false
       setMs("stop", ms.i, 0)
@@ -646,8 +763,58 @@ do
     if not ok then return nil, why end
     local it = MUSIC.current()
     posMs = U.num(posMs)
-    if not it or ms.s == "stop" or not posMs then return nil, "seek" end
-    setMs(ms.s, ms.i, U.clamp(posMs, 0, it.durationMs - 1000))
+    if not it or ms.s == "stop" or not posMs or it.live or it.durationMs <= 0 then return nil, "seek" end
+    setMs(ms.s, ms.i, within(it, posMs))
+    return true
+  end
+
+  -- The current song came to its end on the host's clock (or, for a song of unknown length, on the host's own
+  -- player): repeat one plays it again at a new epoch, else the next song (repeat all wraps round).
+  local function songEnded()
+    if repeatMode == 2 and MUSIC.current() then return setMs("play", ms.i, 0) end
+    return MUSIC.next()
+  end
+
+  -- The same state at a new timestamp (no new epoch): a change of rp or sh reaches the members without a seek.
+  local function restamp()
+    local now = U.now()
+    ms = {e = ms.e, i = ms.i, s = ms.s, p = math.floor(MUSIC.pos(ms, 0)), a = now, rp = repeatMode,
+      sh = shuffledMv ~= nil and shuffledMv == mv or nil}
+    lastBeat = now
+    if NET.inSession() then NET.postAll(msMsg(ms), "ms") end
+    changed()
+  end
+
+  -- Host: repeat 0 (off), 1 (the whole queue) or 2 (the current song).
+  function MUSIC.setRepeat(n)
+    local ok, why = hostOnly()
+    if not ok then return nil, why end
+    if n ~= 0 and n ~= 1 and n ~= 2 then return nil, "invalid" end
+    if repeatMode == n then return true end
+    repeatMode = n
+    restamp()
+    return true
+  end
+  function MUSIC.cycleRepeat() return MUSIC.setRepeat((MUSIC.repeatMode() + 1) % 3) end
+  function MUSIC.repeatMode() return NET.isHost() and repeatMode or (ms.rp or 0) end
+  function MUSIC.shuffled() return ms.sh == true end
+
+  -- Host, one shot (design 4.5): Fisher-Yates over the songs after the current one (all of them when nothing is on),
+  -- as a new queue version, so the wire order stays the play order. rand(n) -> 1..n (math.random by default).
+  function MUSIC.shuffle(rand)
+    local ok, why = hostOnly()
+    if not ok then return nil, why end
+    rand = rand or math.random
+    local i = ms.s ~= "stop" and MUSIC.indexOf(ms.i) or nil
+    local from = (i or 0) + 1
+    if #items - from < 1 then return false end
+    for j = #items, from + 1, -1 do
+      local r = from - 1 + rand(j - from + 1)
+      items[j], items[r] = items[r], items[j]
+    end
+    queueChanged()
+    shuffledMv = mv
+    restamp()
     return true
   end
 
@@ -694,8 +861,7 @@ do
     if not ok then return nil, why end
     if #items >= MAX_ITEMS then return nil, "full" end
     if hasUri(it.uri) then return nil, "dup" end
-    local n = {id = nextId, uri = it.uri, title = it.title, artists = it.artists, durationMs = it.durationMs,
-      by = it.by, byId = it.byId}
+    local n = copyItem(it, nextId)
     nextId = nextId + 1
     table.insert(items, U.clamp(math.tointeger(index) or #items + 1, 1, #items + 1), n)
     queueChanged()
@@ -724,6 +890,241 @@ do
     if ms.i ~= 0 then setMs("stop", 0, 0) end
     return true
   end
+
+  ---------------------------------------------------------------- media songs: the host's check (design 5.3)
+
+  local function toMs(sec)
+    sec = U.num(sec)
+    if not sec or sec <= 0 then return 0 end
+    return math.tointeger(math.floor(math.min(sec * 1000, MAX_DUR))) or 0
+  end
+
+  local function dropVerify(v)
+    for k = #verify, 1, -1 do
+      if verify[k] == v then table.remove(verify, k) end
+    end
+  end
+
+  -- The outcome of a media add that finished after its first answer: the host's own on the bus, a member's as a late
+  -- "maddr" (n = 0, late) that it reports by itself.
+  local function lateResult(v, ok, why, c)
+    if not v.byId then return U.emit("music.addResult", ok, why, c, v.title) end
+    if not (NET.inSession() and NET.reachable(v.byId)) then return end
+    if not ok and NET.pending(v.byId, true) >= REPLY_BACKLOG then return end
+    NET.post(v.byId, {t = "maddr", n = 0, late = true, ok = ok, why = why, c = c, ti = U.trim(v.title, 60)})
+  end
+
+  -- A check failed: its song leaves the queue (a skip if it was already playing) and the adder is told.
+  local function verifyFail(v, why)
+    if v.id then
+      local i = MUSIC.indexOf(v.id)
+      if i then removeAt(i) end
+    end
+    lateResult(v, false, why or "unplayable", 0)
+  end
+
+  -- One track: the listing's title, artist, length and live flag replace the adder's hints.
+  local function verifiedTrack(v, r)
+    local it = MUSIC.find(v.id)
+    if not it then return end
+    local title, ar = U.trim(r.title, TITLE), U.trim(r.artist, ARTISTS)
+    if title ~= "" then it.title = title end
+    if ar ~= "" then it.artists = ar end
+    if r.live == true then it.live, it.durationMs = true, 0 end
+    if not it.live then it.durationMs = toMs(r.duration) end
+    it.checking = nil
+    queueChanged()
+  end
+
+  -- A set, an album, an archive.org item or a YouTube playlist: its tracks (at most SET_MAX, the room the queue and
+  -- the member have) go in at the end, each classified again.
+  local function verifiedSet(v, res)
+    local room = math.min(SET_MAX, MAX_ITEMS - #items)
+    local roomWhy = "full"
+    if v.byId and MEMBER_MAX - countBy(v.byId) < room then room, roomWhy = MEMBER_MAX - countBy(v.byId), "member-full" end
+    local n, why = 0, nil
+    for _, r in ipairs(res.items) do
+      if n >= room then
+        why = why or roomWhy
+        break
+      end
+      local c = type(r) == "table" and classifyAudio(r.url) or nil
+      if c and KIND_OF[c.kind] == v.k and c.list ~= true and (c.kind ~= "youtube" or c.id) then
+        if hasUri(c.url) then
+          why = why or "dup"
+        else
+          local it = MUSIC.checkMedia(v.k, c.url, r.title, r.artist, toMs(r.duration), r.live == true)
+          if it then
+            it.id, it.by, it.byId = nextId, v.by, v.byId
+            nextId = nextId + 1
+            items[#items + 1] = it
+            n = n + 1
+          end
+        end
+      end
+    end
+    if n == 0 then return verifyFail(v, why or "empty") end
+    queueChanged()
+    lateResult(v, true, why, n)
+  end
+
+  local function verified(v, res)
+    dropVerify(v)
+    if v.own then verifyOwn = math.max(0, verifyOwn - 1) end
+    if v.gen ~= gen or not NET.isHost() then return end          -- the lobby changed hands meanwhile
+    if type(res) ~= "table" or res.error ~= nil or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then
+      local e = type(res) == "table" and type(res.error) == "string" and U.trim(res.error, 24) or nil
+      return verifyFail(v, e or "unplayable")
+    end
+    if v.k == "rd" then
+      local r = res.items[1]
+      local it = MUSIC.find(v.id)
+      if not it then return end
+      local title = U.trim(r.title, TITLE)
+      if title ~= "" then it.title = title end
+      local tags = type(r.tags) == "table" and table.concat(r.tags, ", ") or r.tags
+      local ar = U.trim(r.artist, ARTISTS)
+      if ar == "" then ar = U.trim(tags, ARTISTS) end
+      if ar == "" then ar = U.trim(r.country, ARTISTS) end
+      it.artists, it.live, it.durationMs, it.checking = ar, true, 0, nil
+      queueChanged()
+    elseif v.list then
+      verifiedSet(v, res)
+    else
+      verifiedTrack(v, res.items[1])
+    end
+  end
+
+  -- Starts the check of v: a member's through QUEUE's member lookups (they share the 2 slots members have), the
+  -- host's own with at most VERIFY_OWN in flight, a station through wum.media.search by uuid. nil, "wait" while no
+  -- lookup is free.
+  local function startVerify(v)
+    local fn = U.guard("music.verify", function(res) verified(v, res) end)
+    if v.k == "rd" then
+      if verifyOwn >= VERIFY_OWN then return nil, "wait" end
+      local ok, id, why = pcall(wum.media.search, {source = "radio", uuid = v.uuid, limit = 1}, fn)
+      if not ok then return nil, "invalid" end
+      if id then v.own, verifyOwn = true, verifyOwn + 1 end
+      return id, (why == "busy" or why == "rate") and "wait" or why
+    end
+    if v.byId then
+      local id, why = QUEUE.memberResolve(v.byId, v.uri, fn, not v.list)
+      return id, (why == "host-busy" or why == "busy") and "wait" or why
+    end
+    if verifyOwn >= VERIFY_OWN then return nil, "wait" end
+    local ok, id, why = pcall(wum.media.resolve, v.uri, fn)
+    if not ok then return nil, "invalid" end
+    if id then v.own, verifyOwn = true, verifyOwn + 1 end
+    return id, why == "busy" and "wait" or why
+  end
+
+  local function pumpVerify(now)
+    if #verify == 0 then return end
+    for _, v in ipairs({table.unpack(verify)}) do
+      if not v.started then
+        local id, why = startVerify(v)
+        if id then
+          v.started = true
+        elseif why ~= "wait" then
+          dropVerify(v)
+          verifyFail(v, why or "unplayable")
+        elseif now - v.at > VERIFY_WAIT then
+          dropVerify(v)
+          verifyFail(v, "host-busy")
+        end
+      end
+    end
+  end
+
+  -- Host: adds a classified media link (classify{audio = true} kinds) for `by`/`byId` (nil: this machine). A track
+  -- goes in at once, marked checking, with the hint title; a set waits for its listing (SET_MAX tracks). Returns the
+  -- count added now (0 and "listing" for a set), or nil and "pack" | "pack-update" | "full" | "member-full" | "dup" |
+  -- "host-busy" | "unsupported-url" | "invalid" | "not-host". hints: {ti | title, ar | artist}.
+  function MUSIC.addMedia(c, hints, by, byId)
+    local ok, why = hostOnly()
+    if not ok then return nil, why end
+    if type(c) ~= "table" then return nil, "invalid" end
+    local k = KIND_OF[c.kind]
+    if not k then return nil, "unsupported-url" end
+    why = TAPE.kindWhyNot(c.kind)
+    if why then return nil, why end
+    if #items >= MAX_ITEMS then return nil, "full" end
+    if byId and countBy(byId) >= MEMBER_MAX then return nil, "member-full" end
+    hints = type(hints) == "table" and hints or {}
+    local list = c.list == true or (c.kind == "youtube" and not c.id)
+    local v = {k = k, uri = c.url, uuid = c.uuid, list = list or nil, by = by, byId = byId, at = U.now(), gen = gen,
+      title = U.trim(hints.ti or hints.title, TITLE)}
+    if v.title == "" then v.title = KIND_TITLE[k] end
+    if list then
+      if byId then
+        local n = 0
+        for _, x in ipairs(verify) do if x.byId == byId and x.list then n = n + 1 end end
+        if n >= MEMBER_SETS then return nil, "host-busy" end
+      end
+      verify[#verify + 1] = v
+      return 0, "listing"
+    end
+    if hasUri(c.url) then return nil, "dup" end
+    local it = MUSIC.checkMedia(k, c.url, v.title, hints.ar or hints.artist, 0, c.live == true)
+    if not it then return nil, "invalid" end
+    it.id, it.by, it.byId, it.checking = nextId, by, byId, true
+    nextId = nextId + 1
+    items[#items + 1] = it
+    v.id = it.id
+    if k == "rd" and type(wum.media.search) ~= "function" then
+      it.checking = nil                  -- this Melange cannot look stations up: the station stays as added
+    else
+      verify[#verify + 1] = v
+    end
+    queueChanged()
+    return 1
+  end
+
+  -- Host: the length of a song of unknown length (d = 0), learnt from the host's own player or a probe.
+  function MUSIC.setDuration(id, durMs)
+    if not NET.isHost() then return nil, "not-host" end
+    local it = MUSIC.find(id)
+    durMs = math.tointeger(math.floor(U.num(durMs) or 0))
+    if not it or not it.k or it.live or it.durationMs > 0 or not durMs or durMs < MIN_DUR then return false end
+    it.durationMs = math.min(durMs, MAX_DUR)
+    queueChanged()
+    return true
+  end
+
+  -- Host: a song of unknown length came to its end on the host's own player (its clock cannot tell).
+  function MUSIC.mediaEnded(id)
+    if not NET.isHost() or ms.i ~= id or ms.s ~= "play" then return false end
+    local it = MUSIC.current()
+    if not it or not it.k or it.live or it.durationMs > 0 then return false end
+    songEnded()
+    return true
+  end
+
+  -- Host: a song that cannot be played even on the host (its probe or its player failed) leaves the queue.
+  function MUSIC.dropBroken(id)
+    if not NET.isHost() then return false end
+    local i = MUSIC.indexOf(id)
+    if not i then return false end
+    local it = items[i]
+    removeAt(i)
+    toast("Can't play \"" .. U.trim(it.title, 60) .. "\"; it left the music queue", "warn")
+    return true
+  end
+
+  -- The radio's now-playing line (ICY title) for item i, from this machine's player; the host passes it on ("mt").
+  function MUSIC.setIcy(i, text)
+    text = U.trim(text, 80)
+    if text == "" then text = nil end
+    if not text and not NET.isHost() then return end   -- a member keeps the host's "mt" when its own stream says none
+    if (nowTitle and nowTitle.i == i and nowTitle.nt == text) or (not nowTitle and not text) then return end
+    nowTitle = text and {i = i, nt = text} or nil
+    if NET.isHost() then mtDirty = true end
+    changed()
+  end
+  function MUSIC.nowTitle() return nowTitle and nowTitle.i == ms.i and ms.i ~= 0 and nowTitle.nt or nil end
+
+  -- Media checks still waiting or in flight on the host (for the UI and tests).
+  function MUSIC.checking() return #verify end
 
   ---------------------------------------------------------------- members add and remove
 
@@ -772,6 +1173,76 @@ do
       chunks[#chunks + 1] = {items = chunk, tries = 0}
     end
     return true, "sent"
+  end
+
+  -- True if this machine may add media songs: it hosts the lane, or the host's Holo 1.3 takes them (cap mmd).
+  function MUSIC.canAddMedia()
+    if NET.isHost() then return true end
+    local caps = PARTY.hostCaps()
+    return MUSIC.canAdd() and caps ~= nil and caps.mmd == true
+  end
+
+  function MUSIC.mediaWhyNot()
+    if MUSIC.canAddMedia() then return nil end
+    if not MUSIC.canAdd() then return MUSIC.addWhyNot() or "no-host" end
+    return "old-host"
+  end
+
+  -- Adds media songs {url, title, artist, durationMs, live} (search results, a typed link): checked on the host, sent
+  -- to the host in chunks of 20 from a member (the host classifies each again and keeps only the url). Returns a
+  -- count (host; 0 and "listing" while a set is listed), true and "sent" (member), or nil and a reason.
+  function MUSIC.addMediaRows(rows)
+    if type(rows) ~= "table" or #rows == 0 then return nil, "invalid" end
+    local cs, why = {}, nil
+    for _, r in ipairs(rows) do
+      local c, w = nil, "invalid"
+      if type(r) == "table" then c, w = classifyAudio(r.url) end
+      if c and KIND_OF[c.kind] then cs[#cs + 1] = {c = c, r = r} else why = why or w or "unsupported-url" end
+    end
+    if #cs == 0 then return nil, why end
+    if NET.isHost() then
+      local n, listing, last = 0, false, nil
+      for _, x in ipairs(cs) do
+        local got, w = MUSIC.addMedia(x.c, {ti = x.r.title, ar = x.r.artist})
+        if got then
+          n = n + got
+          listing = listing or w == "listing"
+        else
+          last = last or w
+        end
+      end
+      if n == 0 and not listing then return nil, last or "invalid" end
+      return n, listing and n == 0 and "listing" or last
+    end
+    if not MUSIC.canAddMedia() then return nil, MUSIC.mediaWhyNot() end
+    local now = U.now()
+    if now - lastAdd < ADD_EVERY then return nil, "rate" end
+    lastAdd = now
+    local wire = {}
+    for _, x in ipairs(cs) do
+      local d = math.tointeger(math.floor(U.clamp(U.num(x.r.durationMs) or 0, 0, MAX_DUR))) or 0
+      wire[#wire + 1] = {k = KIND_OF[x.c.kind], u = x.c.url, ti = U.trim(x.r.title, TITLE),
+        ar = U.trim(x.r.artist, ARTISTS), d = d, lv = (x.c.live == true or x.r.live == true) or nil}
+    end
+    for i = 1, #wire, ADD_CHUNK do
+      local chunk = {}
+      for j = i, math.min(#wire, i + ADD_CHUNK - 1) do chunk[#chunk + 1] = wire[j] end
+      chunks[#chunks + 1] = {items = chunk, tries = 0}
+    end
+    return true, "sent"
+  end
+
+  -- Adds what the user typed or pasted in the music add bar: a link of any kind classify{audio = true} takes (the
+  -- host then lists sets and albums). "pack-update" for a SoundCloud, Bandcamp, archive.org or Jamendo link that this
+  -- Melange (before 0.18) does not know.
+  function MUSIC.addLink(text)
+    local c, why = classifyAudio(text)
+    if not c then
+      if why ~= "short-link" and MUSIC.looksAudio(text) then why = "pack-update" end
+      return nil, why or "unsupported-url"
+    end
+    if not KIND_OF[c.kind] then return nil, "unsupported-url" end
+    return MUSIC.addMediaRows({{url = c.url}})
   end
 
   -- Member: asks the host to remove a song (PARTY.removeWhyNot says which: with a Holo 1.2 host only its own); the
@@ -828,20 +1299,39 @@ do
       if CFG.get("whoAdds") ~= "anyone" then return reply(false, "host-only") end
       if type(m.items) ~= "table" or #m.items < 1 then return reply(false, "invalid") end
       if #m.items > ADD_CHUNK then return reply(false, "too-many") end
-      local clean, bad = {}, 0
+      -- Spotify songs as before; media songs (k other than "sp") are classified again and checked by the host
+      -- (MUSIC.addMedia): only their url is trusted, the hints are shown until the check is done
+      local clean, media, bad = {}, {}, 0
       for k = 1, #m.items do
         local w = m.items[k]
-        local it = type(w) == "table" and MUSIC.checkItem(w.u, w.ti, w.ar, w.d) or nil
-        if it then clean[#clean + 1] = it else bad = bad + 1 end
+        if type(w) == "table" and w.k ~= nil and w.k ~= "sp" then
+          local c = KIND_NAME[w.k] and type(w.u) == "string" and #w.u <= URL_MAX and classifyAudio(w.u) or nil
+          if c and KIND_OF[c.kind] == w.k then media[#media + 1] = {c = c, w = w} else bad = bad + 1 end
+        else
+          local it = type(w) == "table" and MUSIC.checkItem(w.u, w.ti, w.ar, w.d) or nil
+          if it then clean[#clean + 1] = it else bad = bad + 1 end
+        end
       end
-      if #clean == 0 then return reply(false, "invalid") end
+      if #clean == 0 and #media == 0 then return reply(false, "invalid") end
       local name = U.trim(NET.name(from), BY)
-      local c, why = append(clean, name, from)
+      local c, why = 0, nil
+      if #clean > 0 then c, why = append(clean, name, from) end
+      local listing, first = false, clean[1] and clean[1].title
+      for _, x in ipairs(media) do
+        local got, w = MUSIC.addMedia(x.c, {ti = x.w.ti, ar = x.w.ar}, name, from)
+        if got then
+          c = c + got
+          listing = listing or w == "listing"
+          if got > 0 then first = first or (U.trim(x.w.ti, TITLE) ~= "" and x.w.ti or KIND_TITLE[KIND_OF[x.c.kind]]) end
+        else
+          why = why or w
+        end
+      end
       if c == 0 and not why and bad > 0 then why = "invalid" end
-      reply(c > 0, why, c)
+      reply(c > 0 or listing, (c == 0 and listing) and "listing" or why, c)
       if c > 0 and now - mi.toastAt >= ADD_TOAST_EVERY then
         mi.toastAt = now
-        toast(name .. " added " .. (c > 1 and (c .. " songs") or U.trim(clean[1].title, 60)))
+        toast(name .. " added " .. (c > 1 and (c .. " songs") or U.trim(first, 60)))
       end
     elseif t == "mrm" then
       if math.type(m.id) ~= "integer" then return end
@@ -884,6 +1374,15 @@ do
       needQueue()
       onState()
       changed()
+    elseif t == "mt" then
+      if math.type(m.i) ~= "integer" or m.i < 1 then return end
+      local nt = U.trim(m.nt, 80)
+      nowTitle = nt ~= "" and {i = m.i, nt = nt} or nil
+      changed()
+    elseif t == "maddr" and m.late == true then
+      -- a media add the host finished checking later (a set listed, a link that does not play)
+      U.emit("music.addResult", m.ok == true, type(m.why) == "string" and U.trim(m.why, 24) or nil,
+        math.type(m.c) == "integer" and m.c or nil, type(m.ti) == "string" and U.trim(m.ti, 60) or nil)
     elseif t == "maddr" then
       local p = pendingAdds[m.n]
       if not p then return end
@@ -938,10 +1437,11 @@ do
   -- their number.
   local function resetMirror()
     items, partial, mv = {}, nil, -1
-    ms = {e = 0, i = 0, s = "stop", p = 0, a = U.now()}
+    ms = {e = 0, i = 0, s = "stop", p = 0, a = U.now(), rp = 0}
     pendingAdds, chunks, members = {}, {}, {}
     lastPb, polling, autoPaused, override = nil, false, false, nil
     detached = false
+    verify, gen, nowTitle, mtDirty, repeatMode, shuffledMv = {}, gen + 1, nil, false, 0, nil
   end
 
   -- This machine left the lobby: what Holo started on its device pauses. A host keeps its songs, stopped.
@@ -966,14 +1466,16 @@ do
     local old, e = items, ms.e
     resetMirror()
     if isHost then
-      -- the new owner adopts the songs (new ids, attribution kept), stopped; it does not play them by itself
+      -- the new owner adopts the songs, media ones too (new ids, attribution kept), stopped; it does not play them by
+      -- itself. A song the old host was still checking is left out: nobody vouches for it.
       for _, it in ipairs(old) do
-        items[#items + 1] = {id = nextId, uri = it.uri, title = it.title, artists = it.artists,
-          durationMs = it.durationMs, by = it.by, byId = it.byId}
-        nextId = nextId + 1
+        if not it.checking then
+          items[#items + 1] = copyItem(it, nextId)
+          nextId = nextId + 1
+        end
       end
       epoch = math.max(epoch, e) + 1
-      ms = {e = epoch, i = 0, s = "stop", p = 0, a = U.now()}
+      ms = {e = epoch, i = 0, s = "stop", p = 0, a = U.now(), rp = 0}
       mv = math.max(mv, 0) + 1
     end
     wasHost = isHost == true
@@ -1012,11 +1514,19 @@ do
 
   local function hostTick(now)
     local it = MUSIC.current()
-    -- (a) the song ended: the next one
-    if ms.s == "play" and it and MUSIC.pos(ms, 0) >= it.durationMs - END_SLACK then
-      MUSIC.next()
+    -- (a) the song ended: the next one (repeat one: the same again). A live song or one of unknown length never ends
+    -- by the clock (TAPE reports the end of the latter, MUSIC.mediaEnded).
+    if ms.s == "play" and it and it.durationMs > 0 and not it.live
+      and MUSIC.pos(ms, 0) >= it.durationMs - END_SLACK then
+      songEnded()
     elseif ms.s ~= "stop" and ms.i ~= 0 and not it then
       setMs("stop", 0, 0)
+    end
+    pumpVerify(now)
+    if mtDirty and (not NET.inSession() or not nowTitle) then mtDirty = false end
+    if mtDirty and now - mtAt >= MT_EVERY then
+      mtDirty, mtAt = false, now
+      NET.postAll({t = "mt", i = nowTitle.i, nt = nowTitle.nt}, "mt")
     end
     if NET.inSession() then
       -- (b) heartbeat
@@ -1097,7 +1607,8 @@ do
   -- Test hook: the host's internal flags.
   function MUSIC.debug()
     return {autoPaused = autoPaused, override = override, epoch = epoch, issued = issued, playTry = playTry,
-      wantPause = wantPause}
+      wantPause = wantPause, repeatMode = repeatMode, verify = #verify, verifyOwn = verifyOwn,
+      nowTitle = nowTitle and nowTitle.nt}
   end
 
   wum.timers.every(0, U.guard("music", MUSIC.tick))
