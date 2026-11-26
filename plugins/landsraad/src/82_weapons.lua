@@ -480,9 +480,28 @@ do
     end
   end
 
-  -- [-] value [+] in a rect: one pill, the two glyphs and the value (4 draw calls, 1 region). A click on the left or
-  -- right third steps. Returns -1, +1 or nil. The region is clamped to the scroll viewport. o: {enabled, canDown,
-  -- canUp, infinite (draws the sign after `text`), rgb, size}.
+  -- "-   value   +" as one string whose glyphs sit at the two ends of `width` pixels (spaces fill the gaps; measured
+  -- with the cached text sizes, built once per value and width).
+  local padCache, nPad = {}, 0
+  local function padded(value, width, size, extra)
+    local key = value .. "\0" .. math.floor(width) .. "\0" .. math.floor(size * 2) .. "\0" .. (extra or 0)
+    local hit = padCache[key]
+    if hit then return hit end
+    local wl, wv = SKIN.measure("-", size, "display"), SKIN.measure(value, size, "display")
+    local wr, ws = SKIN.measure("+", size, "display"), math.max(SKIN.measure(" ", size, "display"), 1)
+    local gap = math.max(1, math.floor((width - wl - wv - wr - (extra or 0)) / ws / 2))
+    local sp = string.rep(" ", gap)
+    local tail = (extra or 0) > 0 and string.rep(" ", math.ceil(extra / ws)) or ""
+    hit = "-" .. sp .. value .. tail .. sp .. "+"
+    if nPad >= 400 then padCache, nPad = {}, 0 end
+    padCache[key] = hit
+    nPad = nPad + 1
+    return hit
+  end
+
+  -- [-] value [+] in a rect: one pill and one line of text (2 draw calls, 1 region). A click on the left or right
+  -- third steps. Returns -1, +1 or nil. The region is clamped to the scroll viewport. o: {enabled, canDown, canUp,
+  -- infinite (draws the sign after `text`), rgb, size}.
   local function stepper(id, x0, y0, x1, y1, text, o)
     local enabled = o.enabled ~= false
     local h = y1 - y0
@@ -490,11 +509,11 @@ do
     local vis = cy1 > cy0 + h * 0.5
     local canDown, canUp = enabled and o.canDown ~= false, enabled and o.canUp ~= false
     local third = (x1 - x0) / 3
-    local mx = W.mx
-    local over = vis and W.active and W.inside(x0, cy0, x1, cy1)
     local result
+    local over = false
     if vis then
       W.region(id, x0, cy0, x1, cy1)
+      over = W.active and W.inside(x0, cy0, x1, cy1)
       local c = W.clicked(id)
       if c and c.x then
         if c.x < x0 + third and canDown then result = -1
@@ -502,20 +521,19 @@ do
       end
     end
     SKIN.nine(enabled and "btn" or "btn_off", x0, y0, x1, y1)
-    local gs = h * 0.7
-    local left = over and mx < x0 + third
-    local right = over and mx >= x1 - third
-    SKIN.text(x0 + third / 2, y0, "-", gs, canDown and (left and C.title or C.cream) or C.offText,
-      {kind = "display", align = "center", vcenter = h})
-    SKIN.text(x1 - third / 2, y0, "+", gs, canUp and (right and C.title or C.cream) or C.offText,
-      {kind = "display", align = "center", vcenter = h})
+    if over then
+      local mx = W.mx
+      if mx < x0 + third and canDown then SKIN.rect(x0 + h * 0.15, y0 + h * 0.15, x0 + third, y1 - h * 0.2, C.btnHover, 0.8)
+      elseif mx >= x1 - third and canUp then SKIN.rect(x1 - third, y0 + h * 0.15, x1 - h * 0.15, y1 - h * 0.2, C.btnHover, 0.8) end
+    end
+    local size = o.size or h * 0.55
     local rgb = o.rgb or (enabled and C.cream or C.offText)
-    local mid = (x0 + x1) / 2
+    local infW = o.infinite and math.min(third * 0.9, h * 1.5) or 0
+    SKIN.text((x0 + x1) / 2, y0, padded(text, x1 - x0 - h * 0.5, size, infW), size, rgb,
+      {kind = "display", align = "center", vcenter = h})
     if o.infinite then
-      SKIN.text(x0 + third, y0, text, o.size or h * 0.55, rgb, {align = "left", vcenter = h})
-      infinity(x1 - third * 1.1, (y0 + y1) / 2, math.min(third * 0.9, h * 1.5), rgb)
-    else
-      SKIN.text(mid, y0, text, o.size or h * 0.55, rgb, {kind = "display", align = "center", vcenter = h, maxWidth = third * 1.4})
+      local tw = SKIN.measure(text, size, "display")
+      infinity((x0 + x1) / 2 + tw / 2 + infW / 2 + 3 * SKIN.s - infW / 2, (y0 + y1) / 2, infW, rgb)
     end
     return result
   end
@@ -722,11 +740,6 @@ do
 
   ---------------------------------------------------------------- drawing: the tab
 
-  local function chip(id, label, x, y, h, on, s)
-    local w = SKIN.measure(label, 15 * s, "display") + 24 * s
-    return W.button(id, x, y, x + w, y + h, label, {size = 15 * s, on = on}), w
-  end
-
   local function drawBody(x0, y0, x1, y1, ctx)
     local s = SKIN.s
     local doc = ST.view()
@@ -744,25 +757,45 @@ do
     local ro = ctx.readonly
     local pad = PAD * s
     local chH = 30 * s
-    -- filter chips, flowing over as many lines as they need
+    -- filter chips: text chips in one strip per line (the chosen one gets a pill), flowing over as many lines as they
+    -- need. Layout first, then one well per line, then the chips.
     local x, y = x0 + pad, y0 + 8 * s
     local limit = x1 - pad
-    local function flow(id, label, on)
-      local w = SKIN.measure(label, 15 * s, "display") + 24 * s
-      if x + w > limit then
-        x, y = x0 + pad, y + chH + 6 * s
-      end
-      local hit = W.button(id, x, y, x + w, y + chH, label, {size = 15 * s, on = on})
-      x = x + w + 6 * s
-      return hit
-    end
-    for _, f in ipairs(WPN.FILTERS) do
-      if flow("wpn.f." .. f[1], f[2], filter == f[1]) then filter = f[1] end
-    end
-    x = x + 10 * s
+    local items, lines = {}, {}
+    for _, f in ipairs(WPN.FILTERS) do items[#items + 1] = {"wpn.f." .. f[1], f[2], filter == f[1], f[1], false} end
     for _, t in ipairs(WPN.TAGS) do
-      if flow("wpn.t." .. t, t:sub(1, 1):upper() .. t:sub(2), tag == t) then WPN.setTag(t) end
+      items[#items + 1] = {"wpn.t." .. t, t:sub(1, 1):upper() .. t:sub(2), tag == t, t, true}
     end
+    local line = nil
+    for i, it in ipairs(items) do
+      local w = SKIN.measure(it[2], 15 * s, "display") + 22 * s
+      if i == #WPN.FILTERS + 1 then x = x + 10 * s end
+      if not line or x + w > limit then
+        if line then y = y + chH + 6 * s end
+        x = x0 + pad
+        line = {x = x, y = y, items = {}}
+        lines[#lines + 1] = line
+      end
+      it.x, it.w = x, w
+      line.items[#line.items + 1] = it
+      line.x1 = x + w
+      x = x + w + 2 * s
+    end
+    for _, ln in ipairs(lines) do
+      SKIN.nine("well", ln.x, ln.y, ln.x1, ln.y + chH)
+      for _, it in ipairs(ln.items) do
+        local cx0, cx1 = it.x, it.x + it.w
+        W.region(it[1], cx0, ln.y, cx1, ln.y + chH)
+        local st = W.state(it[1], cx0, ln.y, cx1, ln.y + chH, true)
+        if it[3] then SKIN.nine("btn_press", cx0, ln.y, cx1, ln.y + chH) end
+        SKIN.text((cx0 + cx1) / 2, ln.y, it[2], 15 * s, it[3] and C.title or (st == "hover" and C.title or C.cream),
+          {kind = "display", align = "center", vcenter = chH})
+        if W.clicked(it[1]) then
+          if it[5] then WPN.setTag(it[4]) else filter = it[4] end
+        end
+      end
+    end
+    x = x0 + pad
     -- the bulk bar
     y = y + chH + 8 * s
     x = x0 + pad
