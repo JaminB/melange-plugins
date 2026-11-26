@@ -3631,11 +3631,21 @@ do
   local measures, nMeasures = {}, 0
 
   function SKIN.measure(text, size, kind)
-    text = tostring(text)
+    if type(text) ~= "string" then text = tostring(text) end
     size = math.floor(size * 2 + 0.5) / 2
     kind = kind or "mono"
-    local key = kind .. "\0" .. size .. "\0" .. text
-    local m = measures[key]
+    -- nested tables, not a joined key: the grid asks for hundreds of measures a frame and a concatenation each costs
+    local byKind = measures[kind]
+    if not byKind then
+      byKind = {}
+      measures[kind] = byKind
+    end
+    local bySize = byKind[size]
+    if not bySize then
+      bySize = {}
+      byKind[size] = bySize
+    end
+    local m = bySize[text]
     if m then return m[1], m[2] end
     local f = fontFor(kind, size)
     local ok, w, h
@@ -3643,8 +3653,13 @@ do
     else ok, w, h = pcall(wum.draw.textSize, text, size) end
     if not ok or type(w) ~= "number" then w, h = #text * size * 0.6, size end
     if type(h) ~= "number" then h = size end
-    if nMeasures >= MEASURE_CAP then measures, nMeasures = {}, 0 end
-    measures[key] = {w, h}
+    if nMeasures >= MEASURE_CAP then
+      measures, nMeasures = {}, 0
+      byKind, bySize = {}, {}
+      measures[kind] = byKind
+      byKind[size] = bySize
+    end
+    bySize[text] = {w, h}
     nMeasures = nMeasures + 1
     return w, h
   end
@@ -7693,7 +7708,9 @@ do
     local ct = parts.content
     if ct[4] - ct[2] > 10 * s then
       SKIN.clip(ct[1], ct[2], ct[3], ct[4])
+      local t0 = SHELL.perf and os.clock()
       local ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      if t0 then SHELL.perf[p.fn or "-"] = (SHELL.perf[p.fn or "-"] or 0) + (os.clock() - t0) * 1000 end
       SKIN.clipEnd()
       if not ok then
         p.drawErrors = (p.drawErrors or 0) + 1
@@ -9613,6 +9630,32 @@ do
       return FN.scrollKey(panel, action)
     end,
   })
+
+  ---------------------------------------------------------------- debug hook (the Debug hooks setting)
+  -- CHOAM.debugView(i): what panel i (default the active one) is showing, as JSON: the series (key, bars, first and last
+  -- bar, last close), the crosshair readout of a chart, and the first HP row. Read-only; for the in-game checks.
+  function CHOAM.debugView(i)
+    if not CFG.get("debug") then return nil, "turn on the Debug hooks setting first" end
+    local p = SHELL.panel(i or SHELL.active())
+    if not p then return nil, "no such panel" end
+    local out = {fn = p.fn, cmd = p.res and p.res.text, sec = p.sec and p.sec.sym}
+    if p.sec and (p.fn == "GP" or p.fn == "GIP" or p.fn == "GPO" or p.fn == "GPC" or p.fn == "HP" or p.fn == "COMP") then
+      local sr = EQ.series(p.sec, rangeOf(p), intervalOf(p))
+      if sr then
+        out.series = {key = sr.key, n = sr.n, interval = sr.interval, gran = sr.gran, src = sr.src,
+          first = os.date("!%Y-%m-%d %H:%M", sr.t[1]), last = os.date("!%Y-%m-%d %H:%M", sr.t[sr.n]),
+          lastClose = sr.c[sr.n]}
+      end
+    end
+    local vs = p.vs
+    if vs and vs.chart and vs.chart.readout then out.readout = vs.chart.readout.fields end
+    if vs and vs.p and vs.rows then
+      local n = vs.p.n
+      local info = CHART.barInfo(vs.p, n)
+      out.hpNewest = info and CHART.fields(info)
+    end
+    return wum.json.encode(out)
+  end
 end
 
 -- ==== src/90_main.lua ====
@@ -9642,6 +9685,7 @@ do
   end
 
   function MAIN.draw()
+    local t0 = SHELL.perf and os.clock()
     SKIN.ensure()
     SKIN.s = LAYOUT.scale()
     SKIN.alpha = 1
@@ -9649,6 +9693,10 @@ do
     SHELL.draw()
     SKIN.alpha, W.active = 1, true
     W.endFrame()
+    if t0 then
+      SHELL.perf.frames = (SHELL.perf.frames or 0) + 1
+      SHELL.perf.draw = (SHELL.perf.draw or 0) + (os.clock() - t0) * 1000
+    end
   end
 
   SHELL.init()
@@ -9671,6 +9719,28 @@ do
   local function debugOn()
     if CFG.get("debug") then return true end
     return false, "turn on the Debug hooks setting first"
+  end
+
+  -- CHOAM.debugPerf(true) starts timing the draw callback and each panel's view; CHOAM.debugPerf() reports the
+  -- milliseconds per frame since it started (os.clock ticks in whole milliseconds, so use many frames); false stops.
+  function CHOAM.debugPerf(on)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    if on == true then
+      SHELL.perf = {}
+      return "perf on"
+    elseif on == false then
+      SHELL.perf = nil
+      return "perf off"
+    end
+    local p = SHELL.perf
+    if not p or not p.frames then return "no frames yet" end
+    local out = {}
+    for k, v in pairs(p) do
+      if k ~= "frames" then out[#out + 1] = string.format("%s=%.3f", k, v / p.frames) end
+    end
+    table.sort(out)
+    return "frames=" .. p.frames .. " ms/frame: " .. table.concat(out, " ")
   end
 
   function CHOAM.exec(text, i)

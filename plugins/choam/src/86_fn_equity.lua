@@ -1259,4 +1259,30 @@ do
       return FN.scrollKey(panel, action)
     end,
   })
+
+  ---------------------------------------------------------------- debug hook (the Debug hooks setting)
+  -- CHOAM.debugView(i): what panel i (default the active one) is showing, as JSON: the series (key, bars, first and last
+  -- bar, last close), the crosshair readout of a chart, and the first HP row. Read-only; for the in-game checks.
+  function CHOAM.debugView(i)
+    if not CFG.get("debug") then return nil, "turn on the Debug hooks setting first" end
+    local p = SHELL.panel(i or SHELL.active())
+    if not p then return nil, "no such panel" end
+    local out = {fn = p.fn, cmd = p.res and p.res.text, sec = p.sec and p.sec.sym}
+    if p.sec and (p.fn == "GP" or p.fn == "GIP" or p.fn == "GPO" or p.fn == "GPC" or p.fn == "HP" or p.fn == "COMP") then
+      local sr = EQ.series(p.sec, rangeOf(p), intervalOf(p))
+      if sr then
+        out.series = {key = sr.key, n = sr.n, interval = sr.interval, gran = sr.gran, src = sr.src,
+          first = os.date("!%Y-%m-%d %H:%M", sr.t[1]), last = os.date("!%Y-%m-%d %H:%M", sr.t[sr.n]),
+          lastClose = sr.c[sr.n]}
+      end
+    end
+    local vs = p.vs
+    if vs and vs.chart and vs.chart.readout then out.readout = vs.chart.readout.fields end
+    if vs and vs.p and vs.rows then
+      local n = vs.p.n
+      local info = CHART.barInfo(vs.p, n)
+      out.hpNewest = info and CHART.fields(info)
+    end
+    return wum.json.encode(out)
+  end
 end

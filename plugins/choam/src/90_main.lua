@@ -24,6 +24,7 @@ do
   end
 
   function MAIN.draw()
+    local t0 = SHELL.perf and os.clock()
     SKIN.ensure()
     SKIN.s = LAYOUT.scale()
     SKIN.alpha = 1
@@ -31,6 +32,10 @@ do
     SHELL.draw()
     SKIN.alpha, W.active = 1, true
     W.endFrame()
+    if t0 then
+      SHELL.perf.frames = (SHELL.perf.frames or 0) + 1
+      SHELL.perf.draw = (SHELL.perf.draw or 0) + (os.clock() - t0) * 1000
+    end
   end
 
   SHELL.init()
@@ -53,6 +58,28 @@ do
   local function debugOn()
     if CFG.get("debug") then return true end
     return false, "turn on the Debug hooks setting first"
+  end
+
+  -- CHOAM.debugPerf(true) starts timing the draw callback and each panel's view; CHOAM.debugPerf() reports the
+  -- milliseconds per frame since it started (os.clock ticks in whole milliseconds, so use many frames); false stops.
+  function CHOAM.debugPerf(on)
+    local ok, why = debugOn()
+    if not ok then return nil, why end
+    if on == true then
+      SHELL.perf = {}
+      return "perf on"
+    elseif on == false then
+      SHELL.perf = nil
+      return "perf off"
+    end
+    local p = SHELL.perf
+    if not p or not p.frames then return "no frames yet" end
+    local out = {}
+    for k, v in pairs(p) do
+      if k ~= "frames" then out[#out + 1] = string.format("%s=%.3f", k, v / p.frames) end
+    end
+    table.sort(out)
+    return "frames=" .. p.frames .. " ms/frame: " .. table.concat(out, " ")
   end
 
   function CHOAM.exec(text, i)
