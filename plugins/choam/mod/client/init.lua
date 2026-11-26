@@ -5790,17 +5790,34 @@ do
   end
   HOUSE.reset = reset
 
-  local function symbolOf(name, slot, taken)
-    local letters = tostring(name or ""):gsub("[^%a%d]", ""):upper()
-    local sym = letters:sub(1, 4)
-    if sym == "" then sym = "T" .. tostring(slot) end
-    local base, n = sym, 1
-    while taken[sym] do
-      n = n + 1
-      sym = base:sub(1, 3) .. n
+  -- The symbol of each team: the first 4 letters of its name. Teams whose first 4 letters collide ("Team Red" and
+  -- "Team Blue") take the first letter of the name and the first 3 of its last word (TRED, TBLU); a clash that is left
+  -- gets a digit. cur = {[slot] = {name}}, order = the slots. Returns {[slot] = symbol}.
+  function HOUSE.symbols(cur, order)
+    local prefix, count = {}, {}
+    for _, slot in ipairs(order) do
+      local letters = tostring(cur[slot].name or ""):gsub("[^%a%d]", ""):upper()
+      prefix[slot] = letters:sub(1, 4)
+      count[prefix[slot]] = (count[prefix[slot]] or 0) + 1
     end
-    taken[sym] = true
-    return sym
+    local out, taken = {}, {}
+    for _, slot in ipairs(order) do
+      local sym = prefix[slot]
+      if sym ~= "" and count[sym] > 1 then
+        local words = {}
+        for w in tostring(cur[slot].name):gmatch("[%a%d]+") do words[#words + 1] = w end
+        if #words > 1 then sym = (words[1]:sub(1, 1) .. words[#words]:sub(1, 3)):upper() end
+      end
+      if sym == "" then sym = "T" .. tostring(slot) end
+      local base, n = sym, 1
+      while taken[sym] do
+        n = n + 1
+        sym = base:sub(1, 3) .. n
+      end
+      taken[sym] = true
+      out[slot] = sym
+    end
+    return out
   end
 
   -- Total health per team slot from the two snapshots: {[slot] = {name, health, worms, alive}}, order, or nil.
@@ -5829,12 +5846,10 @@ do
     return by, order
   end
 
-  local function ensureHouse(slot, cur)
+  local function ensureHouse(slot, cur, syms)
     local h = m.houses[slot]
     if not h then
-      local taken = {}
-      for _, o in pairs(m.houses) do taken[o.sym] = true end
-      h = {slot = slot, sym = symbolOf(cur.name, slot, taken), name = cur.name, spark = {}, start = cur.health,
+      h = {slot = slot, sym = syms[slot], name = cur.name, spark = {}, start = cur.health,
         volume = 0, last = cur.health, alerted = 0, flashAt = nil}
       m.houses[slot] = h
       m.order[#m.order + 1] = slot
@@ -5848,16 +5863,30 @@ do
     local cur, order = HOUSE.read()
     if not cur then return end
     if m.turn and index and index < m.turn then reset() end          -- a new match
+    local syms = HOUSE.symbols(cur, order)
+    local syms = HOUSE.symbols(cur, order)
     local prevTeam = m.lastTurn and m.lastTurn.team
     if prevTeam ~= nil and not m.houses[prevTeam] and m.houses[prevTeam + 1] then prevTeam = prevTeam + 1 end
     for _, slot in ipairs(order) do
-      local h = ensureHouse(slot, cur[slot])
+      local h = ensureHouse(slot, cur[slot], syms)
       if m.turn then h.spark[#h.spark + 1] = cur[slot].health end
       if #h.spark == 0 then h.spark[1] = cur[slot].health end
       while #h.spark > HOUSE.MAX_TURNS do table.remove(h.spark, 1) end
     end
     if m.turn then
-      for _, slot in ipairs(order) do m.houses[slot].volume = 0 end
+      for _, slot in ipairs(order) do
+        local h = m.houses[slot]
+        h.volume = 0
+        -- a drop nobody saw (the board was not drawn during the turn) is still flagged; it only beeps when the
+        -- board was on screen a moment ago
+        local lost = h.start - cur[slot].health
+        if lost - h.alerted > HOUSE.ALERT_DROP then
+          h.flashAt = U.now()
+          if m.drawnAt and U.now() - m.drawnAt < 60000 and CFG.get("flash") ~= false and CFG.get("sounds") ~= false then
+            SKIN.sound("alert", 0.4)
+          end
+        end
+      end
       local dealer = m.houses[prevTeam]
       if dealer then
         local dmg = 0
@@ -5893,8 +5922,9 @@ do
       local t = wum.game.turn and wum.game.turn()
       HOUSE.turnStarted(t and t.index or 1, t and t.team)
     end
+    local syms = HOUSE.symbols(cur, order)
     for _, slot in ipairs(order) do
-      local h = ensureHouse(slot, cur[slot])
+      local h = ensureHouse(slot, cur[slot], syms)
       h.last = cur[slot].health
       local lost = h.start - h.last
       if lost - h.alerted > HOUSE.ALERT_DROP then
@@ -5936,6 +5966,7 @@ do
       FN.footer(x0, y1, x1)
       return
     end
+    m.drawnAt = U.now()
     local houses = HOUSE.sample()
     if not houses or #m.order == 0 then
       FN.message(x0, y0, x1, y1, "Waiting for the match data", C.amber)
@@ -6181,7 +6212,7 @@ do
       SKIN.text(when0, ry0, FN.newsWhen(it.published, now), 14 * s, C.amber, {kind = "mono_s", vcenter = h})
       SKIN.text(src0, ry0, it.source or "", 13 * s, C.cyan, {kind = "mono_s", vcenter = h, maxWidth = 104 * s})
       SKIN.text(title0, ry0, it.title or "", 15 * s, C.white, {vcenter = h, maxWidth = rx1 - title0 - arrowW - 8 * s})
-      SKIN.text(rx1 - arrowW + 4 * s, ry0, "\u{2197}", 16 * s, it.linkId and C.amber or C.off, {vcenter = h})
+      SKIN.text(rx1 - arrowW + 4 * s, ry0, "\u{2192}", 16 * s, it.linkId and C.amber or C.off, {vcenter = h})
       W.tooltip(id, rx0, ry0, rx1, ry1, it.linkId and ("Open in your browser: " .. tostring(it.link or "")) or
         ("No link available. " .. tostring(it.link or "")))
       if W.clicked(id) then openStory(it) end

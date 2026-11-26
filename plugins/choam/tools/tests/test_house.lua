@@ -89,6 +89,21 @@ do
   check(next(HOUSE.model.houses) == nil, "a new match starts a new board")
 end
 
+---------------------------------------------------------------- a drop nobody saw is flagged at the next turn
+do
+  local wum, mock, ns, env = boot()
+  local HOUSE = ns.FN.house
+  setup(mock)
+  mock.setTurn({index = 1, team = 0, worm = 0, mine = true})
+  mock.frame()
+  HOUSE.sample(true)
+  mock.worms[1].health = 20    -- 80 lost with no sample in between (the terminal is collapsed on my turn)
+  mock.setTurn({index = 2, team = 1, worm = 2, mine = false})
+  mock.frames(2, 0.3)
+  check(HOUSE.model.houses[0].flashAt ~= nil, "the unseen drop above 50 flashes at the next turn")
+  check(HOUSE.model.houses[1].flashAt == nil, "the other House does not")
+end
+
 ---------------------------------------------------------------- unique symbols, dead worms
 do
   local wum, mock, ns = boot()
@@ -104,6 +119,11 @@ do
   mock.worms[3].health, mock.worms[3].alive = 0, false
   HOUSE.sample(true)
   check(m.houses[2].last == 0, "a dead worm adds nothing")
+  -- teams whose first 4 letters collide get initial + last word
+  local syms = HOUSE.symbols({[0] = {name = "Team Red"}, [1] = {name = "Team Blue"}, [2] = {name = "Alpha"},
+    [3] = {name = "Team Red"}}, {0, 1, 2, 3})
+  check(syms[0] == "TRED" and syms[1] == "TBLU" and syms[2] == "ALPH" and syms[3] == "TRE2",
+    "colliding prefixes: " .. syms[0] .. " " .. syms[1] .. " " .. syms[2] .. " " .. syms[3])
 end
 
 ---------------------------------------------------------------- no network

@@ -166,7 +166,7 @@ do
       SKIN.text(when0, ry0, FN.newsWhen(it.published, now), 14 * s, C.amber, {kind = "mono_s", vcenter = h})
       SKIN.text(src0, ry0, it.source or "", 13 * s, C.cyan, {kind = "mono_s", vcenter = h, maxWidth = 104 * s})
       SKIN.text(title0, ry0, it.title or "", 15 * s, C.white, {vcenter = h, maxWidth = rx1 - title0 - arrowW - 8 * s})
-      SKIN.text(rx1 - arrowW + 4 * s, ry0, "\u{2197}", 16 * s, it.linkId and C.amber or C.off, {vcenter = h})
+      SKIN.text(rx1 - arrowW + 4 * s, ry0, "\u{2192}", 16 * s, it.linkId and C.amber or C.off, {vcenter = h})
       W.tooltip(id, rx0, ry0, rx1, ry1, it.linkId and ("Open in your browser: " .. tostring(it.link or "")) or
         ("No link available. " .. tostring(it.link or "")))
       if W.clicked(id) then openStory(it) end
