@@ -1,0 +1,122 @@
+[
+ {
+  "source": "treasury-rates",
+  "path": "/2026/all$",
+  "file": "treasury_2026.json"
+ },
+ {
+  "source": "treasury-rates",
+  "path": "/2025/all$",
+  "file": "treasury_2025.json"
+ },
+ {
+  "source": "ecb-data",
+  "path": "/service/data/YC/",
+  "file": "ecb_yc.json"
+ },
+ {
+  "source": "ecb-data",
+  "path": "/service/data/EXR/",
+  "file": "ecb_exr.json"
+ },
+ {
+  "source": "frankfurter",
+  "path": "^/v1/latest$",
+  "file": "frankfurter_latest.json"
+ },
+ {
+  "source": "frankfurter",
+  "path": "^/v1/2026%-11%-16$",
+  "file": "frankfurter_prev.json"
+ },
+ {
+  "source": "nyfed-rates",
+  "path": "/secured/sofr/",
+  "file": "nyfed_sofr.json"
+ },
+ {
+  "source": "nyfed-rates",
+  "path": "/unsecured/effr/",
+  "file": "nyfed_effr.json"
+ },
+ {
+  "source": "nyfed-rates",
+  "path": "/unsecured/obfr/",
+  "file": "nyfed_obfr.json"
+ },
+ {
+  "source": "treasury-fiscal",
+  "path": "avg_interest_rates$",
+  "file": "fiscal_bills.json"
+ },
+ {
+  "source": "fred-graph",
+  "path": "fredgraph",
+  "file": "fred_graph.json"
+ },
+ {
+  "source": "fred-api",
+  "path": "release/dates",
+  "file": "fred_release_dates.json"
+ },
+ {
+  "source": "gdelt-doc",
+  "path": "doc",
+  "file": "gdelt_nvidia.json"
+ },
+ {
+  "source": "hn-algolia",
+  "path": "search_by_date",
+  "file": "hn_nvidia.json"
+ },
+ {
+  "source": "rss-fed",
+  "path": "press_all",
+  "file": "rss_fed.json"
+ },
+ {
+  "source": "rss-cnbc",
+  "path": "rss%.html",
+  "file": "rss_cnbc.json"
+ },
+ {
+  "source": "rss-marketwatch",
+  "path": "mw_",
+  "file": "rss_marketwatch.json"
+ },
+ {
+  "source": "rss-sec",
+  "path": "pressreleases",
+  "file": "rss_sec.json"
+ },
+ {
+  "source": "wikipedia-summary",
+  "path": "summary/",
+  "file": "wiki_nvidia.json"
+ },
+ {
+  "source": "sec-files",
+  "path": "company_tickers",
+  "file": "sec_company_tickers.json"
+ },
+ {
+  "source": "sec-data",
+  "path": "/submissions/CIK0001045810",
+  "file": "sec_submissions_nvda.json"
+ },
+ {
+  "source": "sec-data",
+  "path": "/us%-gaap/Revenues%.json$",
+  "file": "sec_concept_revenues.json"
+ },
+ {
+  "source": "sec-data",
+  "path": "/us%-gaap/Assets%.json$",
+  "file": "sec_concept_assets.json"
+ },
+ {
+  "source": "sec-data",
+  "path": "/dei/EntityCommonStockSharesOutstanding%.json$",
+  "file": "sec_concept_shares.json"
+ }
+]
