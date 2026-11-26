@@ -290,6 +290,7 @@ do
   local r = call2("propose", {title = "Direct", summary = "s"})
   check(r.ok and r.status == "applied" and r.draftRev == 1 and r.published == true, "direct: applied and published")
   check(S2.draft and S2.draft.scheme.WormHealth == 50, "direct: the draft holds the rules")
+  check(S2.status == "", "direct: clears any 'proposed' banner")
   check(call2("get_rules", {which = "proposal"}).exists == false, "direct: the proposal is consumed")
   check(call2("proposal_status", {id = r.id}).status == "applied", "direct: status applied")
   S2.active = false
@@ -379,6 +380,20 @@ do
   call("validate")
   check(heard == 1, "the feed emits ai.feed")
   check(#call("overview").recent == 8, "overview shows the last 8 steps")
+end
+
+-- 10b. a draft that no longer validates (its mode is gone) is not used as the starting point or the diff base
+do
+  local _, _, ns, S, call = load()
+  S.draft, S.draftRev = {format = "melange-rules-1", mode = "gone/mode"}, 4
+  local g = call("get_rules", {which = "proposal"})
+  check(g.doc.mode == "vanilla/FE.Scheme.Standard" and g.draftRev == 4, "an invalid draft is not the seed")
+  local r = call("proposal_patch", {baseRev = 0, ops = {{op = "add", path = "/scheme", value = {WormHealth = 50}}}})
+  check(r.ok and r.changeCount == 1, "changes are counted against the mode defaults")
+  local d = call("diff")
+  check(d.ok and d.from == "defaults" and d.count == 1, "diff falls back to the defaults when the draft is invalid")
+  local bad = call("diff", {from = "draft"})
+  check(bad == nil, "an explicit diff of an invalid draft is an error")
 end
 
 -- 11. a Lua error inside a tool is an error result, and never switches the tool off

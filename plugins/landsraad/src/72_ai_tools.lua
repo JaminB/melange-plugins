@@ -127,11 +127,17 @@ do
 
   -- The document an edit starts from when there is no proposal: the host's draft, else the lobby's rules, else the
   -- bare default mode.
+  local function validDoc(d)
+    if type(d) ~= "table" then return false end
+    local ok = wum.rules.validate(d)
+    return ok and true or false
+  end
+
   local function seed()
     local d, rev = draftDoc()
-    if d then return clone(d), rev end
+    if validDoc(d) then return clone(d), rev end
     local l = lobbyInfo()
-    if l.inLobby and type(l.doc) == "table" then return clone(l.doc), rev end
+    if l.inLobby and validDoc(l.doc) then return clone(l.doc), rev end
     return {format = "melange-rules-1", mode = defaultMode()}, rev
   end
 
@@ -347,8 +353,7 @@ do
     end
     local rev = (p.rev or 0) + 1
     sset("ai.proposal", {rev = rev, doc = newDoc, draftRev = p.draftRev or 0, note = note, hash16 = hash, at = U.now()})
-    local base = draftDoc()
-    local changes, count = wum.rules.diff(base or newDoc, base and newDoc or nil)
+    local changes, count = wum.rules.diff(newDoc)  -- against the mode's defaults
     U.emit("ai.proposal", rev)
     return {
       ok = true, status = "ok", rev = rev, hash16 = hash, bytes = bytes,
@@ -626,18 +631,21 @@ do
 
   def("diff", false, function(args)
     local l = lobbyInfo()
-    local defFrom = (l.inLobby and type(l.doc) == "table") and "lobby" or (draftDoc() and "draft" or "defaults")
+    local dd = draftDoc()
+    local defFrom = (l.inLobby and validDoc(l.doc)) and "lobby" or (validDoc(dd) and "draft" or "defaults")
     local toDoc, toLabel, toErr = source(args.to, "proposal")
     if toErr then return nil, toErr end
     local fromDoc, fromLabel, fromErr = source(args.from, defFrom)
     if fromErr then return nil, fromErr end
-    local changes, count
+    local changes, count, problems
     if fromLabel == "defaults" then
-      changes, count = wum.rules.diff(toDoc)
+      changes, count, problems = wum.rules.diff(toDoc)
     else
-      changes, count = wum.rules.diff(fromDoc, toDoc)
+      changes, count, problems = wum.rules.diff(fromDoc, toDoc)
     end
-    if not changes then return nil, why(count or "invalid") end
+    if not changes then
+      return nil, "a document is invalid (" .. why(count or "invalid", problems) .. "); check each with validate"
+    end
     return {ok = true, from = fromLabel, to = toLabel, count = count or #changes, truncated = (count or #changes) > MAX_ROWS,
             changes = changesOut(changes)}
   end)
@@ -737,6 +745,7 @@ do
         return {ok = false, status = tostring(rev), message = why(rev, h2), problems = type(h2) == "table" and problemsOut(h2) or nil}
       end
       entry.status = "applied"
+      setStatus("")  -- a "proposed" banner from an earlier confirm-mode proposal no longer applies
       list[#list + 1] = entry
       saveItems(list)
       AI.discardProposal()

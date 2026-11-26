@@ -194,6 +194,10 @@ function F.install(wum, opts)
   local function diff(a, b)
     S.calls[#S.calls + 1] = "diff"
     if type(a) ~= "table" then return nil, "invalid" end
+    for _, doc in ipairs{a, b or a} do
+      local ok, problems = validate(doc)
+      if not ok then return nil, "invalid", problems end
+    end
     local base = b and a or {mode = a.mode}
     local target = b or a
     local fa, fb = flatten(base), flatten(target)
