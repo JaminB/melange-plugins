@@ -10,6 +10,7 @@ Gore for Sandtide's tail tear and the maimed worm it frees (Sandtide 1.1).
 - A freed worm leaves a smear trail and drips wherever it goes, whatever its health, wider and denser with the amount of
   blood.
 - All of it follows the Blood setting (and is silent when Blood is off). Nothing changes without Sandtide 1.1.
+- `mod.bloodsand.state` now carries `tear = true`, so Sandtide can tell this Bloodsand from an older one.
 
 ## 1.6.0
 

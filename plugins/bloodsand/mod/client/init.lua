@@ -4000,8 +4000,12 @@ function PT.track(s, dt)
     if maimed then
         local a = max(0.2, min(1.6, maimed))
         frac = min(frac, 0.24 * (1 - min(1, a)))
-        L = { cap = L.cap, pool = L.pool, width = L.width * (0.7 + 0.3 * a), dens = L.dens * (0.7 + 0.3 * a),
-              smears = L.smears, splats = L.splats }
+        if not (st.mL and st.mLa == a and st.mLL == L) then
+            st.mL = { cap = L.cap, pool = L.pool, width = L.width * (0.7 + 0.3 * a), dens = L.dens * (0.7 + 0.3 * a),
+                      smears = L.smears, splats = L.splats }
+            st.mLa, st.mLL = a, L
+        end
+        L = st.mL
     end
     if frac >= PTC.DRIP_FRAC then
         closePiece(st)
@@ -5918,8 +5922,9 @@ wum.timers.every(2, GIBS.checkFx)
 --   headRest  {slot, x, y, z}           a pool where it comes to rest
 --   end / abort {slot[, chopped]}       over (abort: nothing was cut, or with chopped the cut was taken back: the
 --                                       worm is an ordinary worm again; a death it deferred bursts now)
--- It also says whether its gore is on, as mod.bloodsand.state {on, amount, gibs, pools, stains} every two seconds, so
--- Kindjal knows to leave the blood to it (with Blood off it draws dust and sand instead).
+-- It also says whether its gore is on, as mod.bloodsand.state {on, amount, gibs, pools, stains, tear} every two seconds, so
+-- Kindjal knows to leave the blood to it (with Blood off it draws dust and sand instead). tear = true (1.7.0 on) says it
+-- takes Sandtide's mod.sandtide.tear and mod.sandtide.maimed, so Sandtide can tell it from an older Bloodsand.
 -- Built inside a function of its own: the main chunk is near Lua's limit of locals.
 do
 local function build()
@@ -6238,7 +6243,7 @@ local function build()
     function MEL.emitState()
         if not (wum.events and wum.events.emit) then return end
         pcall(wum.events.emit, "state", { on = preset ~= nil, amount = tostring(cfg.amount), gibs = cfg.gibs == true,
-                                          pools = cfg.pools == true, stains = cfg.stains == true })
+                                          pools = cfg.pools == true, stains = cfg.stains == true, tear = true })
     end
 end
 build()
