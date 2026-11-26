@@ -362,4 +362,20 @@ do
   H.noErrors(mock, "errors")
 end
 
+-- 9. a proposal from another MCP client: the card shows, Accept keeps the card with Undo
+do
+  local wum, mock, ns, S, A, tool = load()
+  openAI(mock, ns)
+  tool("proposal_set", {doc = {format = "melange-rules-1", mode = "vanilla/FE.Scheme.Standard", scheme = {WormHealth = 50}}}, "external")
+  tool("propose", {title = "From outside", summary = "x"}, "external")
+  mock.frame(2)
+  check(H.drawn(mock, "Proposed rules: From outside") ~= nil and H.region(mock, "ai.accept") ~= nil, "another client's proposal gets the card")
+  check(S.status == "proposed", "and the lobby sees: proposed")
+  check(H.press(mock, "ai.accept"), "Accept")
+  mock.frame()
+  check(H.drawn(mock, "ACCEPTED") ~= nil and H.region(mock, "ai.undo") ~= nil, "the card stays, accepted, with Undo")
+  check(H.press(mock, "ai.undo") and not (S.draft and S.draft.scheme and S.draft.scheme.WormHealth), "Undo restores")
+  H.noErrors(mock, "external")
+end
+
 H.finish("test_ai_ui")

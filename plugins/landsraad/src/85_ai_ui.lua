@@ -197,9 +197,11 @@ do
     S.pendingAt = now()
     S.pending = AI.pending()
     S.lastItem = nil
-    if S.result and S.result.itemId then
+    -- the card stays on the proposal the host just decided on (also one made by another tool)
+    local shown = S.result and S.result.itemId or S.shownId
+    if shown then
       for _, it in ipairs(AI.sent()) do
-        if it.id == S.result.itemId then S.lastItem = it end
+        if it.id == shown then S.lastItem = it end
       end
     end
     S.card = nil
@@ -423,7 +425,7 @@ do
     if pend then AI.reject(pend.id, refine and text or "replaced by a new request") end
     if not refine or reset then AI.discardProposal() end
     S.job = {id = id, prompt = text, steps = 0, refine = refine, at = now()}
-    S.sentBase, S.result, S.rows, S.undo = base, nil, {}, nil
+    S.sentBase, S.result, S.rows, S.undo, S.shownId = base, nil, {}, nil, nil
     S.refining, S.notice, S.sheet = false, nil, false
     box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0
     setStatus("drafting")
@@ -459,6 +461,7 @@ do
     ST.sync()
     if not wasActive then ST.setActive(true) end
     S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = wasActive}
+    S.shownId = it.id
     UI.refresh()
     notice(wasActive and "Applied: the lobby has the new rules." or "Applied, and Use these rules is now on.")
     return true
@@ -469,6 +472,7 @@ do
     if not it or S.job then return false end
     local ok, code = AI.reject(it.id, "")
     if not ok then notice("Could not reject (" .. tostring(code) .. ").", "error") end
+    S.shownId = it.id
     UI.refresh()
     return ok
   end
@@ -500,7 +504,7 @@ do
   end
 
   function UI.dismiss()
-    S.result, S.lastItem, S.card, S.undo = nil, nil, nil, nil
+    S.result, S.lastItem, S.card, S.undo, S.shownId = nil, nil, nil, nil, nil
     S.rows = {}
   end
 
