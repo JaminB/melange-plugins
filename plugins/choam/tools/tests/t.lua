@@ -26,6 +26,30 @@ function T.boot(opts)
   return wum, mock, wum._choamTest.ns, env
 end
 
+-- Loads the macro/news/SEC fixtures. FRED answers one series per request (a mixed-frequency request returns a ZIP), so the
+-- all-series CSV fixture is projected onto the requested id.
+function T.loadMacro(mock)
+  mock.net.loadFixtures("tools/tests/fixtures/macro")
+  for _, f in ipairs(mock.net.fixtures) do
+    if f.source == "fred-graph" and type(f.data) == "table" then
+      local full = f.data
+      f.data = function(req)
+        local id = req.query and req.query.id
+        local col
+        for i, h in ipairs(full.header) do
+          if h == id then col = i end
+        end
+        if not col then return nil end
+        local rows = {}
+        for _, r in ipairs(full.rows) do
+          rows[#rows + 1] = {r[1], r[col]}
+        end
+        return {header = {full.header[1], id}, rows = rows}
+      end
+    end
+  end
+end
+
 function T.finish(name)
   if T.fails > 0 then
     io.stderr:write(string.format("%d of %d checks failed\n", T.fails, T.count))

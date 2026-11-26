@@ -62,7 +62,7 @@ do
   end
   function RUN.eco(name)
     NET.macro.fetchEco(function(o, e)
-      if not o then return fail(name, e) end
+      if not o then return fail(name, select(2, next(e))) end
       local parts = {}
       for _, id in ipairs(NET.macro.ECO_SERIES) do
         parts[#parts + 1] = id .. "=" .. (o[id] and (f(o[id].value, 2) .. "@" .. o[id].date) or "missing")

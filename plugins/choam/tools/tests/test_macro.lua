@@ -5,7 +5,7 @@ local NET, U = ns.NET, ns.U
 local MAC, SRC = NET.macro, NET.src
 local check = T.check
 
-mock.net.loadFixtures("tools/tests/fixtures/macro")
+T.loadMacro(mock)
 
 local function settle(n) mock.frames(n or 12, 1) end
 local function near(a, b, eps) return a ~= nil and b ~= nil and math.abs(a - b) <= (eps or 1e-9) end
@@ -212,9 +212,20 @@ do
   check(cpi.yoy and near(cpi.yoy, ((320 + 0.8 * 13) / (320 + 0.8 * 1) - 1) * 100, 1e-6), "year on year from the observation a year back")
   check(eco.GDPC1.date == "2026-10-01" and near(eco.GDPC1.value, 22000 + 60 * 13), "the quarterly series skips blank months")
   check(near(eco.GDPC1.prev, 22000 + 60 * 10) and eco.GDPC1.prevDate == "2026-07-01", "quarterly previous")
-  local r = mock.net.requests[#mock.net.requests]
-  check(r.source == "fred-graph" and r.query.id == "CPIAUCSL,UNRATE,PAYEMS,GDPC1,PCEPI,FEDFUNDS,RSAFS", "one request for all ids")
-  check(r.query.cosd == "2024-09-18", "history starts 26 months back: " .. tostring(r.query.cosd))
+  local ids, cosd = {}, {}
+  for _, rq in ipairs(mock.net.requests) do
+    if rq.source == "fred-graph" then
+      ids[#ids + 1] = rq.query.id
+      cosd[rq.query.cosd or "?"] = true
+    end
+  end
+  check(table.concat(ids, ",") == "CPIAUCSL,UNRATE,PAYEMS,GDPC1,PCEPI,FEDFUNDS,RSAFS", "one request per series, never several ids in one")
+  check(cosd["2024-09-18"] and next(cosd, "2024-09-18") == nil, "every series starts 26 months back")
+  mock.net.failNext("fred-graph", {error = "timeout"})
+  local part, perr
+  MAC.fetchEco(function(x, e) part, perr = x, e end)
+  settle()
+  check(part and part.UNRATE and part.CPIAUCSL == nil and perr.CPIAUCSL.error == "timeout", "one series failing keeps the others")
   check(MAC.parseFred({header = {"DATE", "X"}, rows = {{"2026-01-01", "."}}}) == nil, "a series with no values is no result")
 
   local dates

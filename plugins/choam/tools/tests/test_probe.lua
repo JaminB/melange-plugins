@@ -4,7 +4,7 @@ local check = T.check
 
 local wum, mock, ns, env = T.boot({config = {debug = true}})
 local CHOAM = env.CHOAM
-mock.net.loadFixtures("tools/tests/fixtures/macro")
+T.loadMacro(mock)
 mock.net.fixture("sec-data", "/api/xbrl/companyconcept/", function() return nil end)
 
 check(CHOAM and type(CHOAM.probe) == "function", "CHOAM.probe exists")

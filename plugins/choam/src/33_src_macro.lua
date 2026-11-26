@@ -13,7 +13,7 @@
 --   NET.macro.fetchFx(cb)               Frankfurter latest and the previous day, as an Fx matrix
 --   NET.macro.fetchRates(cb)            NY Fed SOFR, EFFR, OBFR
 --   NET.macro.fetchBills(cb)            Fiscal Data average interest rates (T-bills and the other marketable types)
---   NET.macro.fetchEco(cb)              FRED graph CSV actuals for the ECO series
+--   NET.macro.fetchEco(cb)              FRED graph CSV actuals for the ECO series: cb(out | nil, errors)
 --   NET.macro.fetchReleaseDates(id, cb) fred-api release dates (needs the player's FRED key)
 -- Pure parts (tested on fixtures): parseTreasury, buildCurve, parseEcbCurve, parseEcbFx, fxMatrix, fxChange,
 -- parseNyFed, parseBills, parseFred.
@@ -534,18 +534,32 @@ do
     return any and out or nil
   end
 
-  -- 26 months of history so the year-on-year change and a quarterly series both have what they need
+  -- One request per series, each with its own window of 26 months (the year-on-year change needs a year back, a
+  -- quarterly series needs a few quarters). They cannot share a request: FRED answers a multi-series request that mixes
+  -- monthly and quarterly data with a ZIP, and its date window belongs to the first series only. cb(out, errors) once
+  -- all have answered; out is nil when none did.
   function MAC.fetchEco(cb)
     local from = isoDate(monthsBefore(os.time(), 26))
-    SRC.call("fred-graph", {
-      path = "/graph/fredgraph.csv", decode = "csv", ttl = 3600,
-      query = {id = table.concat(MAC.ECO_SERIES, ","), cosd = from},
-    }, function(res)
-      if not res.ok then return cb(nil, res) end
-      local o = MAC.parseFred(res.data)
-      if not o then return cb(nil, {ok = false, error = "decode", message = "no FRED rows"}) end
-      remember("eco", o)
-      cb(o)
+    local out, errs, starts = {}, {}, {}
+    for _, id in ipairs(MAC.ECO_SERIES) do
+      starts[#starts + 1] = function(done)
+        SRC.call("fred-graph", {
+          path = "/graph/fredgraph.csv", decode = "csv", ttl = 3600, query = {id = id, cosd = from},
+        }, function(res)
+          if res.ok then
+            local o = MAC.parseFred(res.data)
+            if o and o[id] then out[id] = o[id] else errs[id] = {ok = false, error = "decode", message = "no FRED rows"} end
+          else
+            errs[id] = res
+          end
+          done()
+        end)
+      end
+    end
+    SRC.all(starts, function()
+      if next(out) == nil then return cb(nil, errs) end
+      remember("eco", out)
+      cb(out, errs)
     end)
   end
 
