@@ -24,8 +24,8 @@
   },
   "diverged": {
     "src/70_widgets.lua": {
-      "sha256": "435d1971e1e155c2a47e47f10cac4ee8c24ba9cfbb976df8d4e3d81ea3380cc9",
-      "reason": "adds W.focusText so Ctrl+F can focus the search box without a click, W.wheelPrefix for a scroll area of many regions, and one region options table per cursor"
+      "sha256": "149e91d7984d47a1307c6e8718a952c877227c3b53bd5aeec3a7ac0d6585c169",
+      "reason": "adds W.focusText so Ctrl+F can focus the search box without a click, W.wheelPrefix for a scroll area of many regions, one region options table per cursor, W.onPaste, a text box maxChars, Up/Down keys and a wrapped text area (the AI prompt box)"
     },
     "src/60_skin.lua": {
       "sha256": "b1fb51974a547981807e3572e14a1e45619dbfdbca651a1fdbf6b62580feeeb8",
