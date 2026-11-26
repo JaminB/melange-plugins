@@ -57,6 +57,9 @@ do
       if focusBox and #keyq < 64 then
         p.kind = name
         keyq[#keyq + 1] = p
+      elseif name == "paste" and not focusBox and W.onPaste and type(p.text) == "string" then
+        -- no text box has the keyboard: whoever asked for pasted text (the presets tab) gets it whole
+        W.onPaste(p.text)
       end
     end))
   end

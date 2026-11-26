@@ -218,14 +218,22 @@ do
     return false, "error"
   end
 
-  -- Makes nd the working document (one undo step labelled `label`). Returns true, or false and a reason.
-  function ST.commit(nd, label)
+  -- Makes nd the working document (one undo step labelled `label`). Returns true, or false and a reason. `group`
+  -- (optional): a commit with the same group within 700 ms of the last one joins its undo step, so holding a stepper
+  -- is one step, not fifty.
+  local lastGroup, lastGroupAt = nil, 0
+  function ST.commit(nd, label, group)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
-    undo[#undo + 1] = {doc = doc, label = label or "change"}
-    if #undo > UNDO_MAX then table.remove(undo, 1) end
+    local now = U.now()
+    local joined = group ~= nil and group == lastGroup and now - lastGroupAt < 700 and #undo > 0
+    lastGroup, lastGroupAt = group, now
+    if not joined then
+      undo[#undo + 1] = {doc = doc, label = label or "change"}
+      if #undo > UNDO_MAX then table.remove(undo, 1) end
+    end
     redo = {}
     doc = U.copy(nd)
     setStatus(nil, nil)
