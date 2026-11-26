@@ -1,7 +1,7 @@
 -- CHART (src/65_chart.lua): nice ticks, the session time axis, candle/OHLC/line/mountain/volume geometry, the cache,
 -- the crosshair readout, zoom and pan, and the fallback without the batched draw calls.
 local T = require("t")
-local wum, mock, ns = T.boot()
+local wum, mock, ns = T.boot{config = {showChip = false}}
 local CHART, U = ns.CHART, ns.U
 local check = T.check
 
@@ -555,7 +555,7 @@ end
 
 ---------------------------------------------------------------- fallback without the batched calls
 do
-  local wum2, mock2, ns2 = T.boot{noBatch = true}
+  local wum2, mock2, ns2 = T.boot{noBatch = true, config = {showChip = false}}
   local C2 = ns2.CHART
   check(wum2.draw.hudPolyline == nil, "the mock has no batched calls")
   local s = zigzag(60)
@@ -576,7 +576,7 @@ end
 
 ---------------------------------------------------------------- the debug sheet
 do
-  local wum3, mock3, ns3, env3 = T.boot{config = {debug = false}}
+  local wum3, mock3, ns3, env3 = T.boot{config = {debug = false, showChip = false}}
   local ok, why = env3.CHOAM.debugChart({charts = {{style = "candle"}}})
   eq(ok, nil, "debugChart needs Debug hooks")
   check(type(why) == "string", "with a reason")

@@ -7,6 +7,7 @@ local check = T.check
 local DIR = "tools/tests/fixtures/eq"
 
 local function boot(config)
+  config = config or {}; if config.showChip == nil then config.showChip = false end
   local wum, mock, ns, env = T.boot({config = config})
   mock.net.loadFixtures(DIR)
   return wum, mock, ns, env
@@ -178,6 +179,9 @@ do
   N2.subscribe("p", {kind = "quote", secs = {secOf(ns2, "NVDA")}})
   N2.subscribe("tape", {kind = "quote", secs = {secOf(ns2, "AMD")}, tape = true})
   N2.setOpen(true)
+  mock2.frames(3, 1)
+  mock2.net.requests = {}
+  mock2.setScene("match")
   mock2.frames(3, 1)
   mock2.net.requests = {}
   mock2.setTurn({mine = true, team = 1})

@@ -804,6 +804,1123 @@ do
   wum.timers.every(0.5, U.guard("config", CFG.poll))
 end
 
+-- ==== src/30_net.lua ====
+-- NET (src/30_net.lua): the scheduler. Panels subscribe to what they show; the scheduler turns the visible
+-- subscriptions into as few requests as it can, keeps every source inside its own budget, backs off a failing source
+-- and stays quiet when nobody is looking. It never touches a host: every request goes through wum.net.fetch with a
+-- source id (core checks the declaration, the consent, the paths and the query values).
+--
+--   NET.subscribe(owner, spec)    spec = {kind = "quote", secs = {sec, ...}, every?, tape?, always?, visible?}
+--                                        {kind = "series", sec = sec, range = "1y", interval = "1d", every?}
+--                                        {kind = "meta", sec = sec} | {kind = "screener", id = "most_actives"}
+--   NET.unsubscribe(owner)        NET.setVisible(owner, bool)      NET.setOpen(bool)   (the terminal is open)
+--   NET.priceState(sec)           -> state, text for a price cell (ok, wait, stale, setup, cooling, nodata)
+--   NET.sourceStatus(source)      -> {state = ok|cooling|setup, ...}
+--   NET.addPlanner(fn)            adapters: fn(now) -> list of jobs (job.onError(res) may claim an error as its own)
+--   NET.tick(now)                 one scheduler step (a timer calls it every second)
+--
+-- Rules, in one place (choam.md 6.4):
+--   * a panel that is not visible does not poll; a closed terminal polls only what the tape needs (setting `tape`
+--     not "off"), and on the player's own turn in a match only the tape polls, at low priority;
+--   * every visible quote becomes part of one request per provider chunk (Yahoo spark: up to 20 symbols);
+--   * each source has a budget per minute (and per day for Twelve Data), counted here as well as in core;
+--   * a failing source backs off 60 s, 2, 4, 8 and at most 15 min (Retry-After counts) and the status says so.
+do
+  NET.BACKOFF_FIRST, NET.BACKOFF_MAX = 60, 900
+  NET.MAX_PER_TICK = 4
+  -- Our own budgets, a little under core's (the registry rates), in credits per rolling minute and per UTC day.
+  NET.BUDGET = {
+    ["yahoo-chart"] = {perMin = 20},
+    twelvedata = {perMin = 8, perDay = 800},
+    coinbase = {perMin = 40},
+    kraken = {perMin = 20},
+  }
+  -- The shortest cache time core accepts per source (the registry's minTtl).
+  NET.MINTTL = {["yahoo-chart"] = 15, twelvedata = 60, coinbase = 10, kraken = 10}
+  NET.SETUP_TEXT = "set up a price source (SRC <GO>)"
+  NET.routes = {}
+  NET.noData = {}
+  NET.counters = {started = 0, ok = 0, failed = 0, refused = 0}
+
+  local subs, order, planners = {}, {}, {}
+  local jobs, health, spent = {}, {}, {}
+  local ctx = {open = false}
+  local core = {avail = true, states = {}}
+  local dayCache
+
+  ---------------------------------------------------------------- subscriptions
+  function NET.subscribe(owner, spec)
+    assert(type(owner) == "string" and type(spec) == "table" and type(spec.kind) == "string", "NET.subscribe args")
+    local s = {}
+    for k, v in pairs(spec) do s[k] = v end
+    s.owner = owner
+    if s.visible == nil then s.visible = true end
+    if not subs[owner] then order[#order + 1] = owner end
+    subs[owner] = s
+    return s
+  end
+
+  function NET.unsubscribe(owner)
+    if not subs[owner] then return false end
+    subs[owner] = nil
+    for i, o in ipairs(order) do
+      if o == owner then
+        table.remove(order, i)
+        break
+      end
+    end
+    return true
+  end
+
+  function NET.setVisible(owner, visible)
+    local s = subs[owner]
+    if s then s.visible = visible and true or false end
+  end
+
+  function NET.subscription(owner) return subs[owner] end
+  function NET.subscriptionCount() return #order end
+
+  function NET.setOpen(open) ctx.open = open and true or false end
+  function NET.isOpen() return ctx.open end
+  U.on("terminal", function(open) NET.setOpen(open) end)
+
+  -- True on the player's own turn in a match.
+  function NET.myTurn()
+    if not (wum.game and wum.game.turn) then return false end
+    local ok, t = pcall(wum.game.turn)
+    return ok and type(t) == "table" and t.mine == true
+  end
+
+  -- The priority a subscription polls at now, or false when it must not poll: hidden panels never; a closed terminal
+  -- only for the tape; on my own turn only the tape and at low priority.
+  local function gate(spec, mine)
+    if spec.visible == false then return false end
+    local tapeOn = spec.tape and CFG.get("tape") ~= "off"
+    if mine then return tapeOn and "low" or false end
+    if ctx.open or spec.always or tapeOn then return "normal" end
+    return false
+  end
+
+  -- The active subscriptions of a kind: {{spec, prio}, ...} in subscription order.
+  function NET.collect(kind)
+    local out = {}
+    local mine = NET.myTurn()
+    for _, o in ipairs(order) do
+      local s = subs[o]
+      if s.kind == kind then
+        local prio = gate(s, mine)
+        if prio then out[#out + 1] = {spec = s, prio = prio} end
+      end
+    end
+    return out
+  end
+
+  -- Refresh period of a security, from the setting (crypto at most 30 s).
+  function NET.refreshSecs(sec)
+    local r = tonumber(CFG.get("refresh")) or 60
+    if sec and sec.feed == "coinbase" then return math.min(r, 30) end
+    return r
+  end
+
+  -- The distinct securities of the active quote subscriptions that pass `accept(sec)`, in first-seen order:
+  -- {{sec, sym, every, prio}, ...}. One security shown in three panels is one entry with the shortest period.
+  function NET.quoteSet(accept)
+    local items, byKey = {}, {}
+    for _, e in ipairs(NET.collect("quote")) do
+      for _, sec in ipairs(e.spec.secs or {}) do
+        if sec.sym and (not accept or accept(sec)) then
+          local it = byKey[sec.sym]
+          local every = e.spec.every or NET.refreshSecs(sec)
+          if not it then
+            it = {sec = sec, sym = sec.sym, every = every, prio = e.prio}
+            byKey[sec.sym] = it
+            items[#items + 1] = it
+          else
+            if every < it.every then it.every = every end
+            if e.prio == "normal" then it.prio = "normal" end
+          end
+        end
+      end
+    end
+    return items
+  end
+
+  ---------------------------------------------------------------- what core says
+  function NET.refreshCore()
+    core.avail, core.reason, core.states = true, nil, {}
+    if not wum.net then
+      core.avail, core.reason = false, "unavailable"
+      return
+    end
+    local ok, a, why = pcall(wum.net.available)
+    if ok and a ~= true then core.avail, core.reason = false, why or "disabled" end
+    local ok2, list = pcall(wum.net.sources)
+    if ok2 and type(list) == "table" then
+      for _, s in ipairs(list) do core.states[s.id] = s.state end
+    end
+  end
+
+  local function h(source)
+    local x = health[source]
+    if not x then
+      x = {fails = 0, nextAt = 0}
+      health[source] = x
+    end
+    return x
+  end
+
+  -- {state = "ok" | "cooling" | "setup", reason, retryIn, fails, lastError}
+  function NET.sourceStatus(source, now)
+    now = now or os.time()
+    local x = h(source)
+    local r = {fails = x.fails, lastError = x.lastError}
+    if not core.avail then
+      r.state, r.reason = "setup", core.reason
+      return r
+    end
+    local cs = core.states[source]
+    if cs == "needs-key" or cs == "needs-contact" or cs == "not-allowed" then
+      r.state, r.reason = "setup", cs
+    elseif cs == "cooldown" then
+      r.state, r.reason = "cooling", "cooldown"
+    elseif x.nextAt > now then
+      r.state, r.reason, r.retryIn = "cooling", "backoff", x.nextAt - now
+    else
+      r.state = "ok"
+    end
+    return r
+  end
+
+  ---------------------------------------------------------------- budgets
+  local function today(now) return os.date("!%Y-%m-%d", now) end
+
+  local function loadDay(now)
+    local d = today(now)
+    if dayCache and dayCache.day == d then return dayCache end
+    local saved = wum.storage.get("net.day")
+    if type(saved) == "table" and saved.day == d and type(saved.n) == "table" then
+      dayCache = saved
+    else
+      dayCache = {day = d, n = {}}
+    end
+    return dayCache
+  end
+
+  function NET.usedToday(source, now)
+    return loadDay(now or os.time()).n[source] or 0
+  end
+
+  local function windowSum(source, now)
+    local l, keep, n = spent[source], {}, 0
+    if not l then return 0 end
+    for _, e in ipairs(l) do
+      if now - e[1] < 60 then
+        n = n + e[2]
+        keep[#keep + 1] = e
+      end
+    end
+    spent[source] = keep
+    return n
+  end
+
+  function NET.windowCredits(source, now) return windowSum(source, now or os.time()) end
+
+  function NET.canSpend(source, credits, now)
+    local b = NET.BUDGET[source] or {perMin = 10}
+    if windowSum(source, now) + credits > b.perMin then return false, "minute" end
+    if b.perDay and NET.usedToday(source, now) + credits > b.perDay then return false, "day" end
+    return true
+  end
+
+  local function spend(source, credits, now)
+    local l = spent[source]
+    if not l then
+      l = {}
+      spent[source] = l
+    end
+    l[#l + 1] = {now, credits}
+    local b = NET.BUDGET[source]
+    if b and b.perDay then
+      local d = loadDay(now)
+      d.n[source] = (d.n[source] or 0) + credits
+      wum.storage.set("net.day", d)
+    end
+  end
+
+  ---------------------------------------------------------------- outcome bookkeeping
+  local function succeed(source, now)
+    local x = h(source)
+    x.fails, x.nextAt, x.lastError, x.lastOk = 0, 0, nil, now
+    NET.counters.ok = NET.counters.ok + 1
+  end
+
+  -- A failure (or a stale answer): 60 s, 120, 240, 480, then 900 at most; Retry-After counts when it is longer.
+  local function fail(source, res, now)
+    local x = h(source)
+    x.fails = x.fails + 1
+    local delay = math.min(NET.BACKOFF_MAX, NET.BACKOFF_FIRST * (1 << math.min(x.fails - 1, 10)))
+    if type(res.retryAfter) == "number" then delay = math.max(delay, math.min(res.retryAfter, NET.BACKOFF_MAX)) end
+    x.nextAt = now + delay
+    x.lastError = res.error or "error"
+    x.lastMessage = res.message
+    NET.counters.failed = NET.counters.failed + 1
+    U.dlog("source", source, "failed:", x.lastError, "retry in", delay, "s")
+  end
+
+  ---------------------------------------------------------------- the planner registry and the tick
+  -- A planner returns jobs: {id, source, cost?, every, sig?, path, query, onData(data, res), ttl?, decode?}.
+  function NET.addPlanner(fn) planners[#planners + 1] = fn end
+
+  -- Job makers: one function per (kind, feed) for the subscriptions that are one job each (a series, a security's
+  -- meta, a screener). The adapters register them; the feed of a kind without a security is "-".
+  NET.makers = {series = {}, meta = {}, screener = {}}
+  function NET.maker(kind, feed, fn) NET.makers[kind][feed] = fn end
+
+  NET.addPlanner(function(now)
+    local out = {}
+    for _, kind in ipairs{"series", "meta", "screener"} do
+      for _, e in ipairs(NET.collect(kind)) do
+        local mk = NET.makers[kind][e.spec.sec and e.spec.sec.feed or "-"]
+        local job = mk and mk(e.spec, now)
+        if job then
+          job.prio = e.prio
+          out[#out + 1] = job
+        end
+      end
+    end
+    return out
+  end)
+
+  local REFUSED_SETUP = {consent = true, ["not-allowed"] = true, disabled = true, offline = true, undeclared = true,
+    ["needs-key"] = true, ["needs-contact"] = true, unavailable = true}
+
+  local function start(job, st, prio, now)
+    local req = {path = job.path, query = job.query, decode = job.decode or "json", priority = prio}
+    local ttl = job.ttl or math.floor(job.every / 2)
+    req.ttl = math.max(ttl, NET.MINTTL[job.source] or 10)
+    st.sig = job.sig
+    local id, why = wum.net.fetch(job.source, req, function(res)
+      st.inflight = nil
+      local t = os.time()
+      if res.ok then
+        -- onData may return false, error, retryAfter: the answer arrived but says no (a rate-limit message in a 200).
+        local ok, kept, why, wait = pcall(job.onData, res.data, res)
+        if not ok then
+          U.log("error", "job", job.id, kept)
+          fail(job.source, {error = "decode"}, t)
+        elseif kept == false then
+          fail(job.source, {error = why or "decode", retryAfter = wait}, t)
+        elseif res.stale then
+          fail(job.source, {error = "stale"}, t)
+        else
+          succeed(job.source, t)
+        end
+      elseif res.error ~= "cancelled" then
+        -- A job may take an error as its own (a 404 for one unknown pair is no reason to cool a source down).
+        local own = job.onError and job.onError(res)
+        if not own then fail(job.source, res, t) end
+      end
+    end)
+    if not id then
+      NET.counters.refused = NET.counters.refused + 1
+      if why == "busy" then return false end
+      st.lastAt = now
+      if REFUSED_SETUP[why] then
+        NET.refreshCore()
+      else
+        U.log("error", "job", job.id, "refused:", tostring(why))
+        fail(job.source, {error = tostring(why)}, now)
+      end
+      return false
+    end
+    st.inflight, st.lastAt, st.force = id, now, nil
+    spend(job.source, job.cost or 1, now)
+    NET.counters.started = NET.counters.started + 1
+    return true
+  end
+
+  -- One scheduler step. Returns the number of requests started.
+  function NET.tick(now)
+    now = now or os.time()
+    NET.refreshCore()
+    if not core.avail or not wum.net then return 0 end
+    local list = {}
+    for _, p in ipairs(planners) do
+      local ok, js = pcall(p, now)
+      if ok and type(js) == "table" then
+        for _, j in ipairs(js) do list[#list + 1] = j end
+      elseif not ok then
+        U.log("error", "planner", js)
+      end
+    end
+    local due = {}
+    for _, job in ipairs(list) do
+      local st = jobs[job.id]
+      if not st then
+        st = {}
+        jobs[job.id] = st
+      end
+      if not st.inflight and (st.lastAt == nil or st.sig ~= job.sig or st.force or now - st.lastAt >= job.every) then
+        due[#due + 1] = {job = job, st = st}
+      end
+    end
+    table.sort(due, function(a, b)
+      local x, y = a.st.lastAt or -1, b.st.lastAt or -1
+      if x ~= y then return x < y end
+      return a.job.id < b.job.id
+    end)
+    local started = 0
+    for _, d in ipairs(due) do
+      if started >= NET.MAX_PER_TICK then break end
+      local job, st = d.job, d.st
+      if NET.sourceStatus(job.source, now).state == "ok" and NET.canSpend(job.source, job.cost or 1, now) then
+        local prio = job.prio or "normal"
+        if prio == "normal" and st.lastAt == nil then prio = "high" end
+        if start(job, st, prio, now) then started = started + 1 end
+      end
+    end
+    return started
+  end
+
+  -- Makes every job due on the next tick (a manual refresh), or only the jobs whose id starts with `prefix`.
+  function NET.poke(prefix)
+    for id, st in pairs(jobs) do
+      if not prefix or id:sub(1, #prefix) == prefix then st.force = true end
+    end
+  end
+
+  -- Forgets every job, back-off and budget (tests, and after the player changes the price source).
+  function NET.reset()
+    jobs, health, spent, dayCache = {}, {}, {}, nil
+    NET.noData = {}
+    NET.counters = {started = 0, ok = 0, failed = 0, refused = 0}
+  end
+
+  function NET.jobState(id) return jobs[id] end
+
+  ---------------------------------------------------------------- what a price cell says
+  -- routes[feed](sec) -> {source ids in order of preference} | nil, text. The adapters register them.
+  -- Returns a state and the cell's text:
+  --   ok      a fresh quote           stale   an old quote and no live source     wait    loading
+  --   cooling the source backs off    setup   no usable source (the text says how to fix it)   nodata  not offered
+  function NET.priceState(sec, now)
+    now = now or os.time()
+    local route = NET.routes[sec.feed]
+    if not route then return "nodata", "no data" end
+    local sources, text, state = route(sec)
+    if not sources then return state or "setup", text or NET.SETUP_TEXT end
+    local anyOk, anyCool, dayLimit = false, false, false
+    for _, s in ipairs(sources) do
+      local st = NET.sourceStatus(s, now)
+      if st.state == "ok" then
+        local can, why = NET.canSpend(s, 1, now)
+        if can or why ~= "day" then anyOk = true else dayLimit = true end
+      elseif st.state == "cooling" then
+        anyCool = true
+      end
+    end
+    local limitText = "daily request limit reached"
+    local q = MODEL.quote(sec.sym)
+    if q and q.last then
+      if anyOk or not MODEL.isOld(sec.sym, now, 600) then return "ok", nil end
+      return "stale", dayLimit and limitText or anyCool and "source cooling down" or (text or NET.SETUP_TEXT)
+    end
+    if dayLimit and not anyOk then return "cooling", limitText end
+    if anyOk then
+      if NET.noData[sec.sym] then return "nodata", "no data" end
+      return "wait", "loading"
+    end
+    if anyCool then return "cooling", "source cooling down" end
+    return "setup", text or NET.SETUP_TEXT
+  end
+
+  ---------------------------------------------------------------- start
+  -- Consent, a key or a contact changed: forget the back-off and look again. A source going into or out of its
+  -- cooldown only refreshes what core says.
+  local function onNetEvent(ev)
+    NET.refreshCore()
+    if type(ev) == "table" and ev.type == "source" then return end
+    for _, x in pairs(health) do
+      if x.fails > 0 and x.nextAt > 0 then x.nextAt = 0 end
+    end
+    NET.poke()
+  end
+  if wum.events and wum.events.on then wum.events.on("melange.net", U.guard("net.event", onNetEvent)) end
+  NET.refreshCore()
+  wum.timers.every(1, U.guard("net.tick", function() NET.tick(os.time()) end))
+end
+
+-- ==== src/32_src_equity.lua ====
+-- Equity, index, FX and futures prices: the Yahoo adapter (yahoo-chart: spark, chart, screener) and the Twelve Data
+-- adapter (quote, time_series), with the provider switch.
+--
+-- The `equitySource` setting picks one: "yahoo" (the default, a high-risk source the player turns on), "twelvedata"
+-- (a free key the player pastes in core; 8 credits a minute and 800 a day) or "none". With "none", or with the chosen
+-- source not allowed, every price cell reads "set up a price source (SRC <GO>)" and the rest of CHOAM (crypto, rates,
+-- news, filings) goes on.
+--
+-- Everything here is parsing and request building. Nothing reaches a host except through the scheduler (30_net),
+-- and the quotes and series land in MODEL under the Yahoo form of the symbol whichever provider answered.
+do
+  -- MODEL (40_model) loads after this fragment, so it is looked up when called.
+  local function num(v) return MODEL.num(v) end
+
+  -- CHOAM range -> Yahoo range and interval, Twelve Data interval and bar count.
+  NET.RANGES = {
+    ["1D"] = {"1d", "5m", "5min", 96},
+    ["5D"] = {"5d", "15m", "15min", 130},
+    ["1M"] = {"1mo", "1d", "1day", 23},
+    ["3M"] = {"3mo", "1d", "1day", 66},
+    ["6M"] = {"6mo", "1d", "1day", 130},
+    ["YTD"] = {"ytd", "1d", "1day", 260},
+    ["1Y"] = {"1y", "1d", "1day", 252},
+    ["2Y"] = {"2y", "1d", "1day", 504},
+    ["5Y"] = {"5y", "1wk", "1week", 262},
+    ["10Y"] = {"10y", "1wk", "1week", 523},
+    MAX = {"max", "1mo", "1month", 600},
+  }
+  -- Yahoo interval -> Twelve Data interval (nil: Twelve Data has none).
+  NET.TD_INTERVAL = {["1m"] = "1min", ["5m"] = "5min", ["15m"] = "15min", ["30m"] = "30min", ["60m"] = "1h",
+    ["1d"] = "1day", ["1wk"] = "1week", ["1mo"] = "1month"}
+
+  -- The (range, interval) a series spec means: {rangeToken, yahooRange, yahooInterval, tdInterval, tdSize, intraday}.
+  function NET.seriesSpec(spec)
+    local token = tostring(spec.range or "1Y"):upper()
+    local r = NET.RANGES[token] or NET.RANGES["1Y"]
+    if not NET.RANGES[token] then token = "1Y" end
+    local interval = spec.interval and tostring(spec.interval):lower() or r[2]
+    local td = NET.TD_INTERVAL[interval]
+    local intraday = interval:match("m$") ~= nil and interval ~= "1mo"
+    return {token = token, range = r[1], interval = interval, td = td, tdSize = r[4], intraday = intraday}
+  end
+
+  -- The model key a series spec ends up under (charts read MODEL.series(NET.seriesKeyOf(...))).
+  function NET.seriesKeyOf(sec, range, interval)
+    local s = NET.seriesSpec({range = range, interval = interval})
+    return MODEL.seriesKey(sec.sym, s.token, s.interval)
+  end
+
+  local function lastNum(arr)
+    if type(arr) ~= "table" then return nil end
+    for i = #arr, 1, -1 do
+      local v = num(arr[i])
+      if v ~= nil then return v, i end
+    end
+  end
+
+  local function closesOf(e)
+    local q = type(e.indicators) == "table" and type(e.indicators.quote) == "table" and e.indicators.quote[1]
+    if type(q) == "table" then return q, e.timestamp end
+    return e, e.timestamp
+  end
+
+  ---------------------------------------------------------------- Yahoo
+  NET.yahoo = {}
+  local Y = NET.yahoo
+
+  -- Spark answers come in two shapes: {SYM = {timestamp, close, previousClose, ...}, ...} (now) and
+  -- {spark = {result = {{symbol, response = {{meta, timestamp, indicators}}}}}} (before). Returns
+  -- {[sym] = {close = {...}, prev, time}}.
+  function Y.sparkEntries(data)
+    local out = {}
+    if type(data) ~= "table" then return out end
+    local sp = data.spark
+    if type(sp) == "table" and type(sp.result) == "table" then
+      for _, r in ipairs(sp.result) do
+        local resp = type(r.response) == "table" and r.response[1]
+        if type(r.symbol) == "string" and type(resp) == "table" then
+          local q, ts = closesOf(resp)
+          local meta = type(resp.meta) == "table" and resp.meta or {}
+          out[r.symbol] = {close = q.close, ts = ts, prev = num(meta.previousClose) or num(meta.chartPreviousClose)}
+        end
+      end
+      return out
+    end
+    for sym, e in pairs(data) do
+      if type(sym) == "string" and type(e) == "table" and type(e.close) == "table" then
+        out[sym] = {close = e.close, ts = e.timestamp, prev = num(e.previousClose) or num(e.chartPreviousClose)}
+      end
+    end
+    return out
+  end
+
+  -- Puts a spark answer into MODEL: last, change against the previous close, the time of the last print and the
+  -- spark line. Symbols that were asked for and did not come back are marked in NET.noData.
+  function Y.applySpark(data, syms, now)
+    local entries = Y.sparkEntries(data)
+    local got = 0
+    for _, sym in ipairs(syms) do
+      local e = entries[sym]
+      local last, idx = lastNum(e and e.close)
+      if last then
+        local t = type(e.ts) == "table" and num(e.ts[idx]) or nil
+        MODEL.putQuote(sym, {last = last, prev = e.prev, time = t}, "yahoo", now)
+        MODEL.putSpark(sym, e.close)
+        NET.noData[sym] = nil
+        got = got + 1
+      else
+        NET.noData[sym] = true
+      end
+    end
+    return got
+  end
+
+  -- meta.dataGranularity is seconds in a spark answer and a token ("5m", "1d", "1wk") in a chart answer.
+  local UNIT = {m = 60, h = 3600, d = 86400, wk = 604800, mo = 2592000}
+  function Y.granSecs(g)
+    if type(g) == "number" then return g end
+    if type(g) ~= "string" then return nil end
+    local n, u = g:match("^(%d+)(%a+)$")
+    return n and UNIT[u] and tonumber(n) * UNIT[u] or nil
+  end
+
+  -- A chart answer -> raw series arrays plus the meta as quote fields. Returns nil, message when Yahoo says no.
+  function Y.parseChart(data, range)
+    local c = type(data) == "table" and data.chart
+    if type(c) ~= "table" then return nil, "no chart" end
+    local r = type(c.result) == "table" and c.result[1]
+    if type(r) ~= "table" then
+      local msg = type(c.error) == "table" and c.error.description or "no result"
+      return nil, msg
+    end
+    local meta = type(r.meta) == "table" and r.meta or {}
+    local q = closesOf(r)
+    local prev = num(meta.previousClose)
+    if prev == nil and range == "1d" then prev = num(meta.chartPreviousClose) end
+    local quote = {last = meta.regularMarketPrice, prev = prev, high = meta.regularMarketDayHigh,
+      low = meta.regularMarketDayLow, vol = meta.regularMarketVolume, time = meta.regularMarketTime,
+      cur = meta.currency, name = meta.longName or meta.shortName, hi52 = meta.fiftyTwoWeekHigh,
+      lo52 = meta.fiftyTwoWeekLow, exch = meta.fullExchangeName or meta.exchangeName}
+    local raw = {t = r.timestamp, o = q.open, h = q.high, l = q.low, c = q.close, v = q.volume,
+      gran = Y.granSecs(meta.dataGranularity), tz = meta.exchangeTimezoneName, cur = meta.currency}
+    return raw, quote
+  end
+
+  function Y.parseScreener(data)
+    local f = type(data) == "table" and data.finance
+    local res = type(f) == "table" and type(f.result) == "table" and f.result[1]
+    if type(res) ~= "table" or type(res.quotes) ~= "table" then return nil end
+    local rows = {}
+    for _, q in ipairs(res.quotes) do
+      rows[#rows + 1] = {sym = q.symbol, name = q.shortName or q.longName, last = q.regularMarketPrice,
+        chg = q.regularMarketChange, chgPct = q.regularMarketChangePercent, vol = q.regularMarketVolume,
+        mcap = q.marketCap}
+    end
+    return rows
+  end
+
+  ---------------------------------------------------------------- Twelve Data
+  NET.twelve = {}
+  local T = NET.twelve
+
+  -- The Twelve Data symbol of a security, or nil when the free plan does not carry it: US-listed equities and
+  -- currency pairs only (indices, futures and foreign exchanges are not offered).
+  function T.symbolOf(sec)
+    if sec.key == "EQUITY" then
+      local ex = DATA.exchanges[sec.exch or "US"]
+      if ex and ex[1] == "" and sec.ticker then return (sec.ticker:gsub("%-", ".")) end
+    elseif sec.key == "CRNCY" and sec.base and sec.quote then
+      return sec.base .. "/" .. sec.quote
+    end
+  end
+
+  -- "2026-11-25 15:55:00" or "2026-11-25" (UTC, we ask for timezone=UTC) -> unix seconds.
+  function T.parseTime(s)
+    if type(s) ~= "string" then return nil end
+    local d, hh, mm, ss = s:match("^(%d%d%d%d%-%d%d%-%d%d)[ T]?(%d*):?(%d*):?(%d*)")
+    local base = d and U.parseDate(d)
+    if not base then return nil end
+    return base + (tonumber(hh) or 0) * 3600 + (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+  end
+
+  -- An error answer {code, message, status = "error"}: kind, retryAfter.
+  local function tdError(d)
+    local code = num(d.code)
+    if code == 429 then return "rate", 60 end
+    if code == 401 or code == 403 then return "blocked" end
+    return "status"
+  end
+
+  -- Applies a /quote answer (flat for one symbol, keyed by symbol for several). `bySym` maps the Twelve Data symbol
+  -- to the Yahoo-form key. Returns true, or false, kind, retryAfter when the whole answer is an error.
+  function T.applyQuote(data, bySym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local entries = {}
+    if data.status == "error" then
+      -- The whole answer is an error: a rate limit or a bad key backs the source off; anything else (an unknown
+      -- symbol in a one-symbol request) just has no data.
+      local kind, wait = tdError(data)
+      if kind ~= "status" then return false, kind, wait end
+      for _, ysym in pairs(bySym) do NET.noData[ysym] = true end
+      return true
+    elseif type(data.symbol) == "string" then
+      entries[data.symbol] = data
+    else
+      for k, v in pairs(data) do
+        if type(k) == "string" and type(v) == "table" then entries[k] = v end
+      end
+    end
+    for tsym, ysym in pairs(bySym) do
+      local e = entries[tsym]
+      if type(e) ~= "table" or e.status == "error" then
+        if type(e) == "table" and num(e.code) == 429 then return false, "rate", 60 end
+        NET.noData[ysym] = true
+      else
+        local w = type(e.fifty_two_week) == "table" and e.fifty_two_week or {}
+        MODEL.putQuote(ysym, {last = e.close, prev = e.previous_close, open = e.open, high = e.high, low = e.low,
+          vol = e.volume, chg = e.change, chgPct = e.percent_change, cur = e.currency, name = e.name,
+          exch = e.exchange, time = e.timestamp or T.parseTime(e.datetime), hi52 = w.high, lo52 = w.low},
+          "twelvedata", now)
+        NET.noData[ysym] = nil
+      end
+    end
+    return true
+  end
+
+  -- A /time_series answer -> raw arrays (newest first in the answer; MODEL puts them in order).
+  function T.parseSeries(data)
+    if type(data) ~= "table" then return nil, "decode" end
+    if data.status == "error" then return nil, tdError(data) end
+    local vals = data.values
+    if type(vals) ~= "table" then return nil, "no values" end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(vals) do
+      raw.t[i], raw.o[i], raw.h[i], raw.l[i], raw.c[i], raw.v[i] = T.parseTime(r.datetime), r.open, r.high, r.low,
+        r.close, r.volume
+    end
+    local meta = type(data.meta) == "table" and data.meta or {}
+    raw.cur, raw.tz = meta.currency, "UTC"
+    return raw
+  end
+
+  -- Seconds one full refresh of `n` symbols takes at 8 credits a minute (the status line says so).
+  function T.cycleSecs(n)
+    local perMin = NET.BUDGET.twelvedata.perMin
+    return math.max(60, math.ceil(n / perMin) * 60)
+  end
+
+  ---------------------------------------------------------------- routes
+  NET.routes.quote = function(sec)
+    local p = CFG.get("equitySource")
+    if p == "none" then return nil, NET.SETUP_TEXT end
+    if p == "twelvedata" then
+      if T.symbolOf(sec) then return {"twelvedata"} end
+      return nil, "n/a with Twelve Data", "nodata"
+    end
+    return {"yahoo-chart"}
+  end
+
+  ---------------------------------------------------------------- planners
+  local function chunks(items, size)
+    table.sort(items, function(a, b) return a.sym < b.sym end)
+    local out = {}
+    for i = 1, #items, size do
+      local c = {}
+      for j = i, math.min(i + size - 1, #items) do c[#c + 1] = items[j] end
+      out[#out + 1] = c
+    end
+    return out
+  end
+
+  local function chunkPlan(c)
+    local syms, every, prio = {}, math.huge, "low"
+    for _, it in ipairs(c) do
+      syms[#syms + 1] = it.sym
+      if it.every < every then every = it.every end
+      if it.prio == "normal" then prio = "normal" end
+    end
+    return syms, every, prio
+  end
+
+  -- Yahoo: every visible quote is part of one spark request per 20 symbols.
+  NET.YAHOO_BATCH = 20
+  NET.addPlanner(function(now)
+    if CFG.get("equitySource") ~= "yahoo" then return {} end
+    local out = {}
+    local items = NET.quoteSet(function(sec) return sec.feed == "quote" end)
+    for i, c in ipairs(chunks(items, NET.YAHOO_BATCH)) do
+      local syms, every, prio = chunkPlan(c)
+      out[#out + 1] = {id = "yq:" .. i, source = "yahoo-chart", every = every, prio = prio,
+        sig = table.concat(syms, ","), path = "/v8/finance/spark",
+        query = {symbols = table.concat(syms, ","), range = "1d", interval = "15m"},
+        onData = function(data) Y.applySpark(data, syms, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Twelve Data: up to 8 symbols a request, one credit each, paced by the budget (8 a minute). A closed market
+  -- with quotes in hand is polled hourly, which saves the 800 a day.
+  NET.TD_BATCH = 8
+  NET.addPlanner(function(now)
+    if CFG.get("equitySource") ~= "twelvedata" then return {} end
+    local items = NET.quoteSet(function(sec) return sec.feed == "quote" and T.symbolOf(sec) ~= nil end)
+    local closed = U.marketStatus(now) == "closed"
+    local out = {}
+    local cycle = T.cycleSecs(#items)
+    for i, c in ipairs(chunks(items, NET.TD_BATCH)) do
+      local syms, every, prio = chunkPlan(c)
+      local tdSyms, bySym, have = {}, {}, true
+      for _, it in ipairs(c) do
+        local ts = T.symbolOf(it.sec)
+        tdSyms[#tdSyms + 1] = ts
+        bySym[ts] = it.sym
+        if not (MODEL.quote(it.sym) and MODEL.quote(it.sym).last) then have = false end
+      end
+      every = math.max(every, cycle)
+      if closed and have then every = math.max(every, 3600) end
+      out[#out + 1] = {id = "tq:" .. i, source = "twelvedata", cost = #c, every = every, prio = prio,
+        sig = table.concat(syms, ","), path = "/quote", query = {symbol = table.concat(tdSyms, ",")},
+        onData = function(data) return T.applyQuote(data, bySym, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Series: one chart or time_series request per subscription.
+  NET.maker("series", "quote", function(spec, now)
+    local sec = spec.sec
+    local s = NET.seriesSpec(spec)
+    local key = MODEL.seriesKey(sec.sym, s.token, s.interval)
+    local every = spec.every or (s.range == "1d" and NET.refreshSecs(sec) or 900)
+    local p = CFG.get("equitySource")
+    if p == "yahoo" then
+      return {id = "ys:" .. key, source = "yahoo-chart", every = every, sig = key,
+        path = "/v8/finance/chart/" .. sec.sym, query = {range = s.range, interval = s.interval},
+        onData = function(data)
+          local raw, quote = Y.parseChart(data, s.range)
+          if not raw then
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "yahoo"
+          MODEL.putSeries(raw)
+          if quote.last then MODEL.putQuote(sec.sym, quote, "yahoo", os.time()) end
+          NET.noData[sec.sym] = nil
+        end}
+    elseif p == "twelvedata" then
+      local ts = T.symbolOf(sec)
+      if not ts or not s.td then return nil end
+      return {id = "ts:" .. key, source = "twelvedata", every = math.max(every, 60), sig = key, path = "/time_series",
+        query = {symbol = ts, interval = s.td, outputsize = s.tdSize, timezone = "UTC"},
+        onData = function(data)
+          local raw, kind, wait = T.parseSeries(data)
+          if not raw then
+            if kind == "rate" or kind == "blocked" then return false, kind, wait end
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "twelvedata"
+          MODEL.putSeries(raw)
+          NET.noData[sec.sym] = nil
+        end}
+    end
+  end)
+
+  -- Meta of one security (name, exchange, 52-week range, day range, volume): the DES page.
+  NET.maker("meta", "quote", function(spec, now)
+    local sec = spec.sec
+    local every = spec.every or 3600
+    local p = CFG.get("equitySource")
+    if p == "yahoo" then
+      return {id = "ym:" .. sec.sym, source = "yahoo-chart", every = every, sig = sec.sym,
+        path = "/v8/finance/chart/" .. sec.sym, query = {range = "1d", interval = "1d"},
+        onData = function(data)
+          local raw, quote = Y.parseChart(data, "1d")
+          if not raw then
+            NET.noData[sec.sym] = true
+            return false, "nodata"
+          end
+          MODEL.putQuote(sec.sym, quote, "yahoo", os.time())
+        end}
+    elseif p == "twelvedata" then
+      local ts = T.symbolOf(sec)
+      if not ts then return nil end
+      return {id = "tm:" .. sec.sym, source = "twelvedata", every = math.max(every, 60), sig = sec.sym,
+        path = "/quote", query = {symbol = ts},
+        onData = function(data) return T.applyQuote(data, {[ts] = sec.sym}, os.time()) end}
+    end
+  end)
+
+  -- Screener (most active, gainers, losers): Yahoo only. Without it the MOST function ranks the bundled S&P 100 by
+  -- spark volume.
+  NET.maker("screener", "-", function(spec, now)
+    if CFG.get("equitySource") ~= "yahoo" then return nil end
+    local id = spec.id or "most_actives"
+    local count = spec.count or 25
+    return {id = "yx:" .. id, source = "yahoo-chart", every = spec.every or 300, sig = id .. count,
+      path = "/v1/finance/screener/predefined/saved", query = {scrIds = id, count = count},
+      onData = function(data)
+        local rows = Y.parseScreener(data)
+        if not rows then return false, "decode" end
+        MODEL.putScreen(id, rows, "yahoo", os.time())
+        for _, r in ipairs(rows) do
+          MODEL.putQuote(r.sym, {last = r.last, chg = r.chg, chgPct = r.chgPct, vol = r.vol, name = r.name,
+            mcap = r.mcap}, "yahoo", os.time())
+        end
+      end}
+  end)
+
+  -- A changed provider: ask again at once; the old numbers age out on their own.
+  U.on("cfg.changed", function(key)
+    if key == "equitySource" then NET.poke() end
+  end)
+end
+
+-- ==== src/33_src_crypto.lua ====
+-- Crypto prices: Coinbase Exchange (public ticker, 24 h stats and candles) with Kraken as the fallback when Coinbase
+-- is cooling down or not allowed. Both are low-risk sources that need no key. Quotes land in MODEL under the product
+-- name ("BTC-USD"), the key CMD gives a crypto security as `sym`.
+--
+-- Coinbase has no batch call, so each coin is one ticker request every 30 s plus one stats request every 5 min (the
+-- 24 h open for the change); the scheduler spreads them inside the 40 a minute budget. Kraken answers a whole batch
+-- of pairs in one call.
+do
+  local function num(v) return MODEL.num(v) end
+
+  NET.coinbase, NET.kraken = {}, {}
+  local C, K = NET.coinbase, NET.kraken
+  NET.CRYPTO_TEXT = "crypto source not available (SRC <GO>)"
+
+  -- "2026-11-26T09:30:01.643802905Z" -> unix seconds (UTC), or nil.
+  function NET.parseIso(s)
+    if type(s) ~= "string" then return nil end
+    local d, hh, mm, ss = s:match("^(%d%d%d%d%-%d%d%-%d%d)T(%d%d):(%d%d):(%d%d)")
+    local base = d and U.parseDate(d)
+    if not base then return nil end
+    return base + tonumber(hh) * 3600 + tonumber(mm) * 60 + tonumber(ss)
+  end
+
+  function NET.isoTime(t) return os.date("!%Y-%m-%dT%H:%M:%SZ", t) end
+
+  ---------------------------------------------------------------- Coinbase
+  function C.applyTicker(data, sym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local last = num(data.price)
+    if not last then return false, "decode" end
+    MODEL.putQuote(sym, {last = last, time = NET.parseIso(data.time), vol = data.volume, cur = sym:match("%-(%a+)$")},
+      "coinbase", now)
+    NET.noData[sym] = nil
+    return true
+  end
+
+  function C.applyStats(data, sym, now)
+    if type(data) ~= "table" then return false, "decode" end
+    if not num(data.open) then return false, "decode" end
+    -- prev is the 24 h open: the change is against it
+    MODEL.putQuote(sym, {prev = data.open, high = data.high, low = data.low, vol = data.volume}, "coinbase", now)
+    return true
+  end
+
+  -- A candle is [time, low, high, open, close, volume], newest first.
+  function C.parseCandles(data)
+    if type(data) ~= "table" then return nil end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(data) do
+      if type(r) == "table" then
+        raw.t[i], raw.l[i], raw.h[i], raw.o[i], raw.c[i], raw.v[i] = r[1], r[2], r[3], r[4], r[5], r[6]
+      end
+    end
+    return raw
+  end
+
+  ---------------------------------------------------------------- Kraken
+  local KRAKEN_BASE = {BTC = "XBT", DOGE = "XDG"}
+  local KRAKEN_QUOTES = {USD = true, EUR = true, GBP = true, USDT = true, USDC = true}
+
+  -- The Kraken pair name of a crypto security, then its base and quote, or nil.
+  function K.pairOf(sec)
+    local base, quote = sec.ticker, sec.quote or "USD"
+    if not (base and KRAKEN_QUOTES[quote]) then return nil end
+    local kb = KRAKEN_BASE[base] or base
+    return kb .. quote, kb, quote
+  end
+
+  -- The entry of a Kraken result for a pair (the answer's keys are Kraken's own names: XXBTZUSD, XETHZUSD, SOLUSD).
+  local function findPair(result, kbase, quote)
+    local direct = {kbase .. quote, "X" .. kbase .. "Z" .. quote, "X" .. kbase .. "X" .. quote}
+    for _, k in ipairs(direct) do
+      if type(result[k]) == "table" then return result[k] end
+    end
+    for k, v in pairs(result) do
+      if type(v) == "table" and k ~= "last" and k:find(kbase, 1, true) and k:sub(-#quote) == quote then return v end
+    end
+  end
+
+  -- Reads the error list; returns nil when fine, else kind, retryAfter.
+  local function krakenError(data)
+    local errs = type(data) == "table" and data.error
+    if type(errs) ~= "table" or #errs == 0 then return nil end
+    local first = tostring(errs[1])
+    if first:find("Too many", 1, true) or first:find("rate limit", 1, true) then return "rate", 60 end
+    return "status"
+  end
+
+  local function nth(t, i)
+    if type(t) == "table" then return t[i] end
+  end
+
+  -- entries = {{sym, kbase, quote}, ...}. Kraken's "o" is today's open (UTC), so the change is since midnight UTC.
+  function K.applyTicker(data, entries, now)
+    if type(data) ~= "table" then return false, "decode" end
+    local kind, wait = krakenError(data)
+    if kind == "rate" then return false, kind, wait end
+    local result = type(data.result) == "table" and data.result or {}
+    for _, e in ipairs(entries) do
+      local r = findPair(result, e.kbase, e.quote)
+      local last = r and num(nth(r.c, 1))
+      if last then
+        MODEL.putQuote(e.sym, {last = last, prev = r.o, high = nth(r.h, 2), low = nth(r.l, 2), vol = nth(r.v, 2),
+          cur = e.quote}, "kraken", now)
+        NET.noData[e.sym] = nil
+      else
+        NET.noData[e.sym] = true
+      end
+    end
+    return true
+  end
+
+  -- OHLC rows are [time, open, high, low, close, vwap, volume, count], oldest first.
+  function K.parseOhlc(data, kbase, quote)
+    if type(data) ~= "table" or krakenError(data) then return nil end
+    local result = type(data.result) == "table" and data.result or {}
+    local rows = findPair(result, kbase, quote)
+    if type(rows) ~= "table" then return nil end
+    local raw = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    for i, r in ipairs(rows) do
+      if type(r) == "table" then
+        raw.t[i], raw.o[i], raw.h[i], raw.l[i], raw.c[i], raw.v[i] = r[1], r[2], r[3], r[4], r[5], r[7]
+      end
+    end
+    return raw
+  end
+
+  ---------------------------------------------------------------- routes and planners
+  NET.routes.coinbase = function(sec)
+    local out = {"coinbase"}
+    if K.pairOf(sec) then out[2] = "kraken" end
+    return out, NET.CRYPTO_TEXT
+  end
+
+  local function coinbaseOk(now) return NET.sourceStatus("coinbase", now).state == "ok" end
+
+  -- 404: this product does not exist on Coinbase. That is not the source failing.
+  local function ownNotFound(sym)
+    return function(res)
+      if res.error == "status" and res.status == 404 then
+        NET.noData[sym] = true
+        return true
+      end
+    end
+  end
+
+  NET.COINBASE_STATS_EVERY = 300
+  NET.KRAKEN_BATCH = 10
+  NET.addPlanner(function(now)
+    local items = NET.quoteSet(function(sec) return sec.feed == "coinbase" and sec.cb ~= nil end)
+    local out = {}
+    if #items == 0 then return out end
+    if coinbaseOk(now) then
+      for _, it in ipairs(items) do
+        local pair = it.sec.cb
+        local path = "/products/" .. pair
+        out[#out + 1] = {id = "cb:" .. pair, source = "coinbase", every = it.every, prio = it.prio, sig = pair,
+          path = path .. "/ticker", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyTicker(data, it.sym, os.time()) end}
+        out[#out + 1] = {id = "cs:" .. pair, source = "coinbase", every = NET.COINBASE_STATS_EVERY, prio = "low",
+          sig = pair, path = path .. "/stats", query = {}, onError = ownNotFound(it.sym),
+          onData = function(data) return C.applyStats(data, it.sym, os.time()) end}
+      end
+      return out
+    end
+    -- Coinbase cooling or not allowed: Kraken, batches of up to 10 pairs.
+    local ks = {}
+    for _, it in ipairs(items) do
+      local pair, kbase, quote = K.pairOf(it.sec)
+      if pair then
+        ks[#ks + 1] = {sym = it.sym, pair = pair, kbase = kbase, quote = quote, every = it.every, prio = it.prio}
+      end
+    end
+    table.sort(ks, function(a, b) return a.pair < b.pair end)
+    for i = 1, #ks, NET.KRAKEN_BATCH do
+      local batch, names, every, prio = {}, {}, math.huge, "low"
+      for j = i, math.min(i + NET.KRAKEN_BATCH - 1, #ks) do
+        batch[#batch + 1] = ks[j]
+        names[#names + 1] = ks[j].pair
+        if ks[j].every < every then every = ks[j].every end
+        if ks[j].prio == "normal" then prio = "normal" end
+      end
+      out[#out + 1] = {id = "kq:" .. ((i - 1) // NET.KRAKEN_BATCH + 1), source = "kraken", every = every,
+        prio = prio, sig = table.concat(names, ","), path = "/0/public/Ticker",
+        query = {pair = table.concat(names, ",")}, onData = function(data) return K.applyTicker(data, batch, os.time()) end}
+    end
+    return out
+  end)
+
+  -- Series: Coinbase candles (at most 300 a request), else Kraken OHLC. Granularity in seconds and the span the
+  -- range means.
+  local YGRAN = {["1m"] = 60, ["5m"] = 300, ["15m"] = 900, ["60m"] = 3600, ["1d"] = 86400}
+  local RANGE_GRAN = {["1D"] = {300, 86400}, ["5D"] = {3600, 5 * 86400}, ["1M"] = {21600, 30 * 86400},
+    ["3M"] = {86400, 90 * 86400}, ["6M"] = {86400, 180 * 86400}}
+  local DAY = 86400
+
+  local function candleWindow(spec, s, now)
+    local gran, span
+    if spec.interval and YGRAN[s.interval] then
+      gran = YGRAN[s.interval]
+      span = gran * 300
+    else
+      local r = RANGE_GRAN[s.token]
+      if r then
+        gran, span = r[1], r[2]
+      elseif s.token == "YTD" then
+        local y = U.nyTime(now).year
+        gran = DAY
+        span = math.min(300 * DAY, now - (U.parseDate(y .. "-01-01") or now - 300 * DAY))
+      else
+        gran, span = DAY, 300 * DAY
+      end
+    end
+    local stop = (now // gran + 1) * gran
+    return gran, stop - span, stop
+  end
+
+  local KRAKEN_INTERVAL = {[60] = 1, [300] = 5, [900] = 15, [1800] = 30, [3600] = 60, [21600] = 240, [86400] = 1440}
+
+  NET.maker("series", "coinbase", function(spec, now)
+    local sec = spec.sec
+    if not sec.cb then return nil end
+    local s = NET.seriesSpec(spec)
+    local key = MODEL.seriesKey(sec.sym, s.token, s.interval)
+    local every = spec.every or (s.range == "1d" and NET.refreshSecs(sec) or 900)
+    local gran, from, stop = candleWindow(spec, s, now)
+    local function put(raw, src)
+      raw.sym, raw.range, raw.interval, raw.key, raw.src, raw.gran = sec.sym, s.token, s.interval, key, src, gran
+      MODEL.putSeries(raw)
+      NET.noData[sec.sym] = nil
+    end
+    if coinbaseOk(now) then
+      return {id = "cc:" .. key, source = "coinbase", every = every, sig = key .. "|" .. gran,
+        path = "/products/" .. sec.cb .. "/candles",
+        query = {granularity = gran, start = NET.isoTime(from), ["end"] = NET.isoTime(stop)},
+        onError = ownNotFound(sec.sym),
+        onData = function(data)
+          local raw = C.parseCandles(data)
+          if not raw then return false, "decode" end
+          put(raw, "coinbase")
+        end}
+    end
+    local pair, kbase, quote = K.pairOf(sec)
+    local kint = KRAKEN_INTERVAL[gran]
+    if not (pair and kint) then return nil end
+    return {id = "kc:" .. key, source = "kraken", every = every, sig = key .. "|" .. gran, path = "/0/public/OHLC",
+      query = {pair = pair, interval = kint, since = from},
+      onData = function(data)
+        local raw = K.parseOhlc(data, kbase, quote)
+        if not raw then return false, "decode" end
+        put(raw, "kraken")
+      end}
+  end)
+end
+
 -- ==== src/33_src_macro.lua ====
 -- NET.src and NET.macro (src/33_src_macro.lua): the macro adapters. Each adapter asks wum.net for one reviewed source
 -- (never a host), turns the decoded answer into a plain value and hands it to a callback. Nothing here schedules: the
@@ -2396,6 +3513,251 @@ do
     P[name] = "pending"
     run(name, arg)
     return true
+  end
+end
+
+-- ==== src/40_model.lua ====
+-- MODEL (src/40_model.lua): what the adapters learned, in the shapes the panels read.
+--
+--   Quote   {sym, name, last, chg, chgPct, open, high, low, prev, vol, cur, time, hi52, lo52, exch, src, fetchedAt,
+--            firstAt, rev, stale, flash = {dir, at}}
+--   Series  {key, sym, range, interval, gran, t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, n, tz, cur, src,
+--            fetchedAt, rev}      parallel arrays, ascending in time, one entry per bar
+--   Spark   a plain array of closes per symbol (for the little graphs)
+--
+-- Values are rebuilt only when data arrives, and every record carries a revision number: panels and charts cache
+-- their geometry under (series key, series.rev, rect, range, style) and rebuild only when that string changes
+-- (MODEL.geomKey). Nothing here draws or fetches.
+do
+  local FLASH_SECS = 1.2
+  local MAX_BARS = 5000
+  local MAX_SERIES = 24
+  local MAX_SPARK = 400
+
+  MODEL.FLASH_SECS = FLASH_SECS
+  MODEL.quotes, MODEL.sparks, MODEL.seriesByKey = {}, {}, {}
+  MODEL.rev = 0
+
+  -- The clock the flash runs on. The shell may swap in a smoother one; the default is whole seconds.
+  function MODEL.clock() return os.time() end
+
+  -- A usable number: Yahoo and friends send JSON null (a sentinel table) for a bar without trades, and Twelve Data
+  -- sends numbers as strings.
+  function MODEL.num(v)
+    if type(v) == "string" then v = tonumber(v) end
+    if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
+    return v
+  end
+  local num = MODEL.num
+
+  local function bump(rec)
+    MODEL.rev = MODEL.rev + 1
+    rec.rev = MODEL.rev
+  end
+
+  ---------------------------------------------------------------- quotes
+  local FIELDS = {"name", "last", "chg", "chgPct", "open", "high", "low", "prev", "vol", "cur", "time", "hi52", "lo52",
+    "exch", "delayMin", "mcap"}
+  local TEXT = {name = true, cur = true, exch = true}
+
+  function MODEL.quote(sym) return MODEL.quotes[sym] end
+
+  -- Merges the fields that are present into the quote of `sym` (a spark answer must not wipe the day's high and
+  -- low that a chart answer gave). chg and chgPct are derived from last and prev when missing. A changed last
+  -- starts the flash. Returns the quote.
+  function MODEL.putQuote(sym, f, src, now)
+    local q = MODEL.quotes[sym]
+    if not q then
+      q = {sym = sym}
+      MODEL.quotes[sym] = q
+    end
+    local oldLast = q.last
+    for _, k in ipairs(FIELDS) do
+      local v = f[k]
+      if TEXT[k] then
+        if type(v) == "string" and v ~= "" then q[k] = v end
+      else
+        v = num(v)
+        if v ~= nil then q[k] = v end
+      end
+    end
+    if f.chg == nil and f.chgPct == nil and q.last and q.prev and q.prev ~= 0 then
+      q.chg = q.last - q.prev
+      q.chgPct = q.chg / q.prev * 100
+    elseif q.chgPct == nil and q.chg and q.prev and q.prev ~= 0 then
+      q.chgPct = q.chg / q.prev * 100
+    elseif q.chg == nil and q.chgPct and q.last then
+      q.chg = q.last - q.last / (1 + q.chgPct / 100)
+    end
+    q.src = src or q.src
+    q.fetchedAt = now or os.time()
+    q.firstAt = q.firstAt or q.fetchedAt
+    q.stale = nil
+    if oldLast and q.last and q.last ~= oldLast then
+      q.flash = {dir = q.last > oldLast and 1 or -1, at = MODEL.clock()}
+    end
+    bump(q)
+    return q
+  end
+
+  -- +1 or -1 while the flash of the last change is running, else 0.
+  function MODEL.flashOf(sym, now)
+    local q = MODEL.quotes[sym]
+    local fl = q and q.flash
+    if not fl then return 0 end
+    if CFG.get and not CFG.get("flash") then return 0 end
+    if (now or MODEL.clock()) - fl.at >= FLASH_SECS then
+      q.flash = nil
+      return 0
+    end
+    return fl.dir
+  end
+
+  -- True when the quote has not been refreshed for `after` seconds (default 3 refresh periods).
+  function MODEL.isOld(sym, now, after)
+    local q = MODEL.quotes[sym]
+    if not q or not q.fetchedAt then return true end
+    return (now or os.time()) - q.fetchedAt > (after or 180)
+  end
+
+  -- Snapshot of the last prices, small enough for wum.storage (the tape shows it at start before any data arrives).
+  function MODEL.snapshot(syms)
+    local out = {}
+    for _, s in ipairs(syms) do
+      local q = MODEL.quotes[s]
+      if q and q.last then out[s] = {last = q.last, chg = q.chg, chgPct = q.chgPct, time = q.time, cur = q.cur} end
+    end
+    return out
+  end
+
+  -- Loads a snapshot. Entries are marked stale and never replace live data.
+  function MODEL.restore(snap)
+    if type(snap) ~= "table" then return end
+    for s, r in pairs(snap) do
+      if type(s) == "string" and type(r) == "table" and not MODEL.quotes[s] and num(r.last) then
+        local q = {sym = s, last = num(r.last), chg = num(r.chg), chgPct = num(r.chgPct), time = num(r.time),
+          cur = type(r.cur) == "string" and r.cur or nil, stale = true}
+        bump(q)
+        MODEL.quotes[s] = q
+      end
+    end
+  end
+
+  ---------------------------------------------------------------- sparks
+  function MODEL.putSpark(sym, closes)
+    local out = {}
+    for i = 1, #closes do
+      local v = num(closes[i])
+      if v ~= nil then out[#out + 1] = v end
+    end
+    if #out > MAX_SPARK then
+      local keep = {}
+      for i = #out - MAX_SPARK + 1, #out do keep[#keep + 1] = out[i] end
+      out = keep
+    end
+    MODEL.sparks[sym] = out
+    return out
+  end
+  function MODEL.spark(sym) return MODEL.sparks[sym] end
+
+  ---------------------------------------------------------------- screens (most active, gainers, losers)
+  MODEL.screens = {}
+  -- rows = {{sym, name, last, chg, chgPct, vol, mcap}, ...} in the provider's order.
+  function MODEL.putScreen(id, rows, src, now)
+    local out = {}
+    for _, r in ipairs(rows) do
+      if type(r.sym) == "string" then
+        out[#out + 1] = {sym = r.sym, name = r.name, last = num(r.last), chg = num(r.chg), chgPct = num(r.chgPct),
+          vol = num(r.vol), mcap = num(r.mcap)}
+      end
+    end
+    local scr = {id = id, rows = out, src = src, fetchedAt = now or os.time()}
+    bump(scr)
+    MODEL.screens[id] = scr
+    return scr
+  end
+
+  ---------------------------------------------------------------- series
+  function MODEL.seriesKey(sym, range, interval)
+    return sym .. "|" .. tostring(range) .. "|" .. tostring(interval)
+  end
+
+  function MODEL.series(key) return MODEL.seriesByKey[key] end
+
+  -- Builds a Series from raw parallel arrays that may hold nulls and may come newest first.
+  --   raw = {t, o, h, l, c, v (arrays; t in unix seconds), sym, range, interval, gran, tz, cur, src, fetchedAt}
+  -- A bar with no time or no close is dropped (all of its fields). A bar with a close but no open, high or low gets
+  -- the close; a missing volume is 0. Bars are put in ascending time order, a repeated time keeps the later bar.
+  -- Returns the stored series, which replaces any earlier one of the same key (its rev goes up).
+  function MODEL.putSeries(raw)
+    local rows = {}
+    local t, o, h, l, c, v = raw.t or {}, raw.o or {}, raw.h or {}, raw.l or {}, raw.c or {}, raw.v or {}
+    local n = math.max(#t, #c)
+    for i = 1, n do
+      local ti, ci = num(t[i]), num(c[i])
+      if ti and ci then
+        rows[#rows + 1] = {ti, num(o[i]) or ci, num(h[i]) or ci, num(l[i]) or ci, ci, num(v[i]) or 0, i}
+      end
+    end
+    table.sort(rows, function(a, b)
+      if a[1] ~= b[1] then return a[1] < b[1] end
+      return a[7] < b[7]
+    end)
+    local s = {key = raw.key or MODEL.seriesKey(raw.sym, raw.range, raw.interval), sym = raw.sym, range = raw.range,
+      interval = raw.interval, gran = raw.gran, tz = raw.tz, cur = raw.cur, src = raw.src,
+      fetchedAt = raw.fetchedAt or os.time(), t = {}, o = {}, h = {}, l = {}, c = {}, v = {}}
+    local m = 0
+    for _, r in ipairs(rows) do
+      if m > 0 and s.t[m] == r[1] then
+        s.o[m], s.h[m], s.l[m], s.c[m], s.v[m] = r[2], r[3], r[4], r[5], r[6]
+      else
+        m = m + 1
+        s.t[m], s.o[m], s.h[m], s.l[m], s.c[m], s.v[m] = r[1], r[2], r[3], r[4], r[5], r[6]
+      end
+    end
+    if m > MAX_BARS then
+      local drop = m - MAX_BARS
+      for _, a in ipairs{s.t, s.o, s.h, s.l, s.c, s.v} do
+        table.move(a, drop + 1, m, 1)
+        for i = m, m - drop + 1, -1 do a[i] = nil end
+      end
+      m = MAX_BARS
+    end
+    s.n = m
+    s.dropped = n - m
+    local old = MODEL.seriesByKey[s.key]
+    MODEL.rev = MODEL.rev + 1
+    s.rev = MODEL.rev
+    MODEL.seriesByKey[s.key] = s
+    if not old then MODEL.trimSeries() end
+    return s
+  end
+
+  -- Keeps at most MAX_SERIES series: the least recently fetched go first.
+  function MODEL.trimSeries()
+    local keys = {}
+    for k in pairs(MODEL.seriesByKey) do keys[#keys + 1] = k end
+    if #keys <= MAX_SERIES then return end
+    table.sort(keys, function(a, b) return MODEL.seriesByKey[a].fetchedAt < MODEL.seriesByKey[b].fetchedAt end)
+    for i = 1, #keys - MAX_SERIES do MODEL.seriesByKey[keys[i]] = nil end
+  end
+
+  -- The first and last bar time of a series, or nil.
+  function MODEL.span(s)
+    if not s or s.n == 0 then return nil end
+    return s.t[1], s.t[s.n]
+  end
+
+  -- The cache key for a chart's geometry: it changes when the data, the rectangle, the range or the style does.
+  function MODEL.geomKey(series, w, h, range, style)
+    return table.concat({series and series.key or "-", series and series.rev or 0, math.floor(w + 0.5),
+      math.floor(h + 0.5), tostring(range), tostring(style)}, "|")
+  end
+
+  -- Drops everything (tests, and a provider switch that should not show the old provider's numbers).
+  function MODEL.reset()
+    MODEL.quotes, MODEL.sparks, MODEL.seriesByKey, MODEL.screens = {}, {}, {}, {}
+    MODEL.rev = MODEL.rev + 1
   end
 end
 
@@ -4037,6 +5399,2797 @@ do
     return swatchHandle ~= nil
   end
   CHOAM.debugSwatch = SKIN.debugSwatch
+end
+
+-- ==== src/65_chart.lua ====
+-- CHART (src/65_chart.lua): the price chart every equity, index, FX and crypto function draws (choam.md section 8).
+--   * scales with "nice" 1-2-5 ticks;
+--   * a time axis that knows trading sessions: daily bars sit one per slot (weekends and holidays take no room),
+--     intraday US bars sit on 09:30-16:00 New York time (DST from U.nyTime, 13:00 on early-close days) with the night
+--     and the weekend cut out, and 24-hour markets (crypto) use plain time;
+--   * a right price axis with an amber last-price tag, a grid, and a plot clip;
+--   * Line (an outlined polyline), Mountain (a gradient fill), Candle (hollow up, filled down, with wicks) and OHLC;
+--   * volume bars, moving averages 20/50/200, Bollinger bands (20, 2) and event flags;
+--   * a crosshair with a readout box, wheel zoom and drag pan.
+-- Geometry is built into flat arrays once per (series data, rect, view, style, overlays) and handed to the batched
+-- wum.draw.hud* calls of Melange 0.18 every frame, so an unchanged chart costs a handful of calls. Without the batched
+-- calls (an older core) the same arrays are drawn with hudLine and hudRect loops.
+--
+-- A series is the model's shape: {key, sym, interval = "1d" | "5m" | seconds, session = "us" | "24x7" | "time",
+-- t = {unix s}, o, h, l, c, v = {...}, rev?}. Bars without a finite close are skipped.
+--
+--   local ch = CHART.new{style = "candle", ma = {50, 200}}
+--   CHART.draw(ch, series, x0, y0, x1, y1, {region = "p1.chart"})   -- inside a hud or screen draw callback
+--   CHART.onWheel(ch, e) / CHART.onMouse(ch, e)                      -- melange.input.wheel / .mouse for that region
+do
+  local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
+  local fmt = string.format
+
+  -- The terminal palette (choam.md section 5), the same values as SKIN.C.
+  local P = {
+    bg = 0x0A0E12, well = 0x111A22, grid = 0x1E2A34, amber = 0xFFA828, white = 0xF4F1E8, cyan = 0x5EC8FF,
+    up = 0x38D94A, down = 0xFF4B3E, yellow = 0xFFD21F, off = 0x7C8892, black = 0x000000, ink = 0x1A1004,
+    violet = 0xC58CFF,
+  }
+  CHART.P = P
+  local MA_COLOR = {[20] = P.white, [50] = P.cyan, [200] = P.yellow}
+  CHART.STYLES = {line = true, mountain = true, candle = true, ohlc = true}
+
+  -- Counters the tests and the debug hook read: builds (geometry), prepares (series conversions), batched (the batched
+  -- calls of the last CHART.draw) and calls (every wum.draw call of the last CHART.draw).
+  CHART.stats = {builds = 0, prepares = 0, batched = 0, calls = 0, deferred = 0}
+  local stats = CHART.stats
+
+  -- At most this many charts prepare or build their geometry per frame. A 252-bar chart costs about 100k Lua
+  -- instructions to build and the core stops a callback at 500k, so four panels filling at once spread over two
+  -- frames; a chart waiting its turn draws its previous geometry (or nothing on its very first frame).
+  CHART.buildsPerFrame = 2
+  local buildsLeft = CHART.buildsPerFrame
+  if wum.events and wum.events.on then
+    wum.events.on("melange.frame", function() buildsLeft = CHART.buildsPerFrame end)
+  end
+
+  local function alphaOf(a, mul)
+    return floor(U.clamp((a or 1) * (mul or 1), 0, 1) * 255 + 0.5)
+  end
+  local function col(rgb, a, mul) return (rgb << 8) | alphaOf(a, mul) end
+  CHART.col = col
+
+  ---------------------------------------------------------------- the draw layer (batched, with the 0.17 fallback)
+  -- Each helper counts its call in stats. The fallbacks keep a chart readable on a core without the batched calls; they
+  -- are slower (one call per shape) and are capped so a long series never floods the HUD queue.
+  local FALLBACK_CAP = 1500
+  local D = {}
+  CHART.D = D
+
+  local function count(batched)
+    stats.calls = stats.calls + 1
+    if batched then stats.batched = stats.batched + 1 end
+  end
+
+  function D.segments(segs, color, width)
+    if #segs == 0 then return end
+    count(true)
+    if wum.draw.hudSegments then return wum.draw.hudSegments(segs, color, width or 1) end
+    local n = 0
+    for i = 1, #segs - 3, 4 do
+      n = n + 1
+      if n > FALLBACK_CAP then break end
+      wum.draw.hudLine(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], color, width or 1)
+    end
+  end
+
+  function D.polyline(pts, color, width, opts)
+    if #pts < 4 then return end
+    count(true)
+    if wum.draw.hudPolyline then return wum.draw.hudPolyline(pts, color, width or 1, opts) end
+    local step = max(1, floor((#pts / 2) / FALLBACK_CAP))
+    local lastX, lastY = pts[1], pts[2]
+    for i = 1 + 2 * step, #pts - 1, 2 * step do
+      wum.draw.hudLine(lastX, lastY, pts[i], pts[i + 1], color, width or 1)
+      lastX, lastY = pts[i], pts[i + 1]
+    end
+    if lastX ~= pts[#pts - 1] then wum.draw.hudLine(lastX, lastY, pts[#pts - 1], pts[#pts], color, width or 1) end
+  end
+
+  -- colors: one 0xRRGGBBAA or one per rect. opts.outline / opts.outlineWidth as hudRects.
+  function D.rects(rects, colors, opts)
+    if #rects == 0 then return end
+    count(true)
+    if wum.draw.hudRects then return wum.draw.hudRects(rects, colors, opts) end
+    local per = type(colors) == "table"
+    local n = 0
+    for i = 1, #rects - 3, 4 do
+      n = n + 1
+      if n > FALLBACK_CAP then break end
+      local c = per and colors[n] or colors
+      local x0, y0, x1, y1 = rects[i], rects[i + 1], rects[i + 2], rects[i + 3]
+      if (c & 0xFF) ~= 0 then wum.draw.hudRect(x0, y0, x1, y1, c, true) end
+      if opts and opts.outline then wum.draw.hudRect(x0, y0, x1, y1, opts.outline, false, opts.outlineWidth or 1) end
+    end
+  end
+
+  -- verts {x, y, rgba, ...}, a triangle list. The fallback draws one vertical line per top edge vertex pair, in the
+  -- colour of the first vertex, which is enough for the area fills this file makes.
+  function D.tris(verts)
+    if #verts < 9 then return end
+    count(true)
+    if wum.draw.hudTris then return wum.draw.hudTris(verts) end
+    local n = 0
+    for i = 1, #verts - 8, 18 do
+      n = n + 1
+      if n > FALLBACK_CAP then break end
+      wum.draw.hudLine(verts[i], verts[i + 1], verts[i + 3], verts[i + 4], verts[i + 2], 1)
+    end
+  end
+
+  local function hudRect(x0, y0, x1, y1, c)
+    count(false)
+    wum.draw.hudRect(x0, y0, x1, y1, c, true)
+  end
+
+  -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
+  local TEXT_OPTS = {align = "left", shadow = 0x000000C0}
+  local skinOpts = {}
+  local function text(x, y, s, rgb, size, align, a, noShadow)
+    count(false)
+    if SKIN.text then
+      local kind = size < 14 and "mono_s" or "mono"
+      local key = kind .. (align or "left")
+      local o = skinOpts[key]
+      if not o then
+        o = {kind = kind, align = align or "left"}
+        skinOpts[key] = o
+      end
+      o.a = a or 1
+      return SKIN.text(x, y, s, size, rgb, o)
+    end
+    TEXT_OPTS.align = align or "left"
+    TEXT_OPTS.shadow = not noShadow and 0x000000C0 or false
+    wum.draw.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
+  end
+  local function measure(s, size)
+    if SKIN.measure then return SKIN.measure(s, size, size < 14 and "mono_s" or "mono") end
+    local ok, w, h = pcall(wum.draw.textSize, s, size)
+    if ok and type(w) == "number" then return w, h or size end
+    return #s * size * 0.6, size
+  end
+  -- For the other chart kinds (66_chart_more.lua): the same text path, and a share of the per-frame build allowance
+  -- (weight 1 = one big chart; a cheap object passes a fraction). False when this frame's allowance is spent.
+  CHART.text, CHART.measure = text, measure
+  function CHART.takeBuild(weight)
+    if buildsLeft <= 0 then
+      stats.deferred = stats.deferred + 1
+      return false
+    end
+    buildsLeft = buildsLeft - (weight or 1)
+    return true
+  end
+
+  ---------------------------------------------------------------- scales
+  -- The smallest 1, 2 or 5 times a power of ten that is >= raw.
+  local function niceStep(raw)
+    if not (raw > 0) or raw ~= raw or raw == math.huge then return 1 end
+    local e = 10 ^ floor(math.log(raw, 10))
+    local f = raw / e
+    local nf = f <= 1 + 1e-9 and 1 or f <= 2 + 1e-9 and 2 or f <= 5 + 1e-9 and 5 or 10
+    return tonumber(fmt("%.12g", nf * e))
+  end
+  CHART.niceStep = niceStep
+
+  -- Ticks for a value range: {step, dec, ticks = {...}} with at most maxTicks (default 6) values, all inside [lo, hi],
+  -- each a multiple of step, rounded to dec decimals. A flat range is widened by 1 % (or 1) first.
+  function CHART.ticks(lo, hi, maxTicks)
+    maxTicks = max(2, maxTicks or 6)
+    if not (hi > lo) then
+      local d = abs(lo) * 0.01
+      if d == 0 then d = 1 end
+      lo, hi = lo - d, hi + d
+    end
+    -- the finest 1-2-5 step whose ticks fit: start below the even split and walk up the ladder
+    local step = niceStep((hi - lo) / (maxTicks - 1) / 2.5)
+    local k0, k1
+    for _ = 1, 12 do
+      k0, k1 = ceil(lo / step - 1e-9), floor(hi / step + 1e-9)
+      if k1 - k0 + 1 <= maxTicks then break end
+      step = niceStep(step * 1.01)
+    end
+    local dec = max(0, -floor(math.log(step, 10) + 1e-9))
+    local ticks = {}
+    for k = k0, k1 do ticks[#ticks + 1] = tonumber(fmt("%." .. dec .. "f", k * step)) end
+    return {step = step, dec = dec, ticks = ticks}
+  end
+
+  ---------------------------------------------------------------- intervals and sessions
+  local IV_UNITS = {m = 60, h = 3600, d = 86400, wk = 604800, mo = 2592000}
+  -- "5m" -> 300, "1h" -> 3600, "1d" -> 86400, "1wk", "1mo", "3mo"; a number is seconds; nil when unknown.
+  function CHART.intervalSec(iv)
+    if type(iv) == "number" then return iv > 0 and iv or nil end
+    if type(iv) ~= "string" then return nil end
+    local n, u = iv:match("^(%d+)(%a+)$")
+    if not n or not IV_UNITS[u] then return nil end
+    return tonumber(n) * IV_UNITS[u]
+  end
+
+  local OPEN_SEC, DAY_LEN, EARLY_LEN = 9 * 3600 + 30 * 60, 6 * 3600 + 30 * 60, 3 * 3600 + 30 * 60
+  CHART.OPEN_SEC, CHART.DAY_LEN = OPEN_SEC, DAY_LEN
+
+  -- The prepared form of a series: compacted finite bars, x positions in axis units, per-bar calendar data for the
+  -- time ticks, and the indicators (lazily). Axis units are the bar number ("index", daily and longer bars), seconds
+  -- of US regular session counted only while a session is open ("session", so 16:00 one day and 09:30 the next trading
+  -- day are the same x), or plain seconds ("time", markets that never close).
+  -- New York local seconds of a UTC instant, with the offset cached per Monday-based UTC week: the offset changes only
+  -- early on a Sunday (06:00 or 07:00 UTC), so it is right for every bar from Monday to Saturday and for most of
+  -- Sunday. Bars are never stamped in those Sunday hours, and U.nyOffset costs far more than this lookup.
+  local offWeek, offVal = nil, 0
+  local function nyLocal(t)
+    local wk = (t // 86400 + 3) // 7
+    if wk ~= offWeek then
+      offWeek, offVal = wk, U.nyOffset(t)
+    end
+    return t + offVal
+  end
+
+  local function prepare(s)
+    stats.prepares = stats.prepares + 1
+    local src = {t = s.t or {}, o = s.o or {}, h = s.h or {}, l = s.l or {}, c = s.c or {}, v = s.v or {}}
+    local p = {t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, xs = {}, n = 0, hasVol = false}
+    local num = U.num
+    for i = 1, #src.t do
+      local t, c = num(src.t[i]), num(src.c[i])
+      if t and c then
+        local o = num(src.o[i]) or c
+        local h = max(num(src.h[i]) or max(o, c), o, c)
+        local l = min(num(src.l[i]) or min(o, c), o, c)
+        local v = num(src.v[i]) or 0
+        local n = p.n + 1
+        p.n = n
+        p.t[n], p.o[n], p.h[n], p.l[n], p.c[n], p.v[n] = t, o, h, l, c, v
+        if v > 0 then p.hasVol = true end
+      end
+    end
+    local iv = CHART.intervalSec(s.interval)
+    if not iv and p.n >= 2 then
+      local best
+      for i = 2, min(p.n, 40) do
+        local d = p.t[i] - p.t[i - 1]
+        if d > 0 and (not best or d < best) then best = d end
+      end
+      iv = best
+    end
+    iv = iv or 86400
+    p.iv = iv
+    local session = s.session or "us"
+    if iv >= 86400 then
+      p.mode = "index"
+    elseif session == "us" then
+      p.mode = "session"
+    else
+      p.mode = "time"
+    end
+    local xs = p.xs
+    if p.mode == "index" then
+      p.slot = 1
+      p.y, p.m, p.d, p.lvl = {}, {}, {}, {}
+      local py, pm, pw
+      for i = 1, p.n do
+        xs[i] = i
+        local dn = nyLocal(p.t[i]) // 86400
+        local y, m, d
+        if dn == p.lastDn then
+          y, m, d = py, pm, p.d[i - 1]
+        else
+          y, m, d = U.civilFromDays(dn)
+        end
+        p.lastDn = dn
+        local w = (dn + 3) // 7                   -- weeks start on Monday (day 0 was a Thursday)
+        local lvl = 0
+        if py then
+          if y ~= py then
+            lvl = (y % 5 == 0) and 7 or (y % 2 == 0) and 6 or 5
+          elseif (m - 1) // 3 ~= (pm - 1) // 3 then lvl = 4
+          elseif m ~= pm then lvl = 3
+          elseif w ~= pw then lvl = 2
+          else lvl = 1 end
+        end
+        p.y[i], p.m[i], p.d[i], p.lvl[i] = y, m, d, lvl
+        py, pm, pw = y, m, w
+      end
+      p.full0, p.full1 = 0.5, p.n + 0.5
+    elseif p.mode == "session" then
+      p.slot = iv
+      p.days = {}                                 -- {days = NY day number, start = x, len, label}
+      local cur, start = nil, 0
+      for i = 1, p.n do
+        local loc = nyLocal(p.t[i])
+        local dn = loc // 86400
+        if dn ~= cur then
+          if cur then start = start + p.days[#p.days].len end
+          cur = dn
+          local tt = U.nyTime(p.t[i])
+          local early = U.NYSE_EARLY and U.NYSE_EARLY[U.formatTime(tt, "%Y-%m-%d")]
+          p.days[#p.days + 1] = {days = dn, start = start, len = early and EARLY_LEN or DAY_LEN,
+            label = U.formatTime(tt, "%a %d"), wday = tt.wday}
+        end
+        local day = p.days[#p.days]
+        local within = loc - dn * 86400 - OPEN_SEC
+        within = U.clamp(within, 0, max(0, day.len - iv))
+        xs[i] = day.start + within + iv / 2
+      end
+      local last = p.days[#p.days]
+      p.full0, p.full1 = 0, last and (last.start + last.len) or DAY_LEN
+    else
+      p.slot = iv
+      for i = 1, p.n do xs[i] = p.t[i] + iv / 2 end
+      p.full0, p.full1 = p.n > 0 and p.t[1] or 0, p.n > 0 and (p.t[p.n] + iv) or 1
+    end
+    return p
+  end
+  CHART.prepare = prepare
+
+  -- The x (axis units) of a UTC instant in a prepared series, for event flags; nil outside the data.
+  local function xOfTime(p, t)
+    if p.n == 0 or t < p.t[1] then return nil end
+    local lo, hi = 1, p.n
+    while lo < hi do                              -- the last bar whose time is <= t
+      local mid = (lo + hi + 1) // 2
+      if p.t[mid] <= t then lo = mid else hi = mid - 1 end
+    end
+    if p.mode == "index" then
+      if t - p.t[lo] >= p.iv and lo == p.n then return nil end
+      return p.xs[lo]
+    end
+    if t - p.t[lo] > 4 * 86400 then return nil end
+    return p.xs[lo] + min(t - p.t[lo], p.slot) - p.slot / 2
+  end
+  CHART.xOfTime = xOfTime
+
+  ---------------------------------------------------------------- indicators
+  -- Simple moving average of p.c; values from index n on (nil before).
+  function CHART.sma(c, n, count)
+    local out, sum = {}, 0
+    count = count or #c
+    for i = 1, count do
+      sum = sum + c[i]
+      if i > n then sum = sum - c[i - n] end
+      if i >= n then out[i] = sum / n end
+    end
+    return out
+  end
+
+  -- Bollinger bands: mid (SMA n), up and lo at k standard deviations (population), from index n on.
+  function CHART.bollinger(c, n, k, count)
+    n, k, count = n or 20, k or 2, count or #c
+    local mid = CHART.sma(c, n, count)
+    local up, lo = {}, {}
+    for i = n, count do
+      local m, ss = mid[i], 0
+      for j = i - n + 1, i do
+        local d = c[j] - m
+        ss = ss + d * d
+      end
+      local sd = math.sqrt(ss / n)
+      up[i], lo[i] = m + k * sd, m - k * sd
+    end
+    return {mid = mid, up = up, lo = lo}
+  end
+
+  local function maOf(p, n)
+    p.ma = p.ma or {}
+    local m = p.ma[n]
+    if not m then
+      m = CHART.sma(p.c, n, p.n)
+      p.ma[n] = m
+    end
+    return m
+  end
+  local function bbOf(p)
+    if not p.bb then p.bb = CHART.bollinger(p.c, 20, 2, p.n) end
+    return p.bb
+  end
+
+  ---------------------------------------------------------------- chart objects
+  -- opts: style ("candle" default), ma = {50, 200} (any of 20, 50, 200), bb (false), volume (true), events
+  -- ({{t, label, color?}}), prevClose (a dashed reference line, GIP), domain ("data" default, or "session": an intraday
+  -- chart spans the full sessions of its days even before they end), crosshair (true), interactive (true).
+  function CHART.new(opts)
+    opts = opts or {}
+    local ch = {
+      style = CHART.STYLES[opts.style] and opts.style or "candle",
+      ma = opts.ma or {50, 200}, bb = opts.bb or false, volume = opts.volume ~= false,
+      events = opts.events, prevClose = opts.prevClose, domain = opts.domain or "data",
+      crosshair = opts.crosshair ~= false, interactive = opts.interactive ~= false,
+      fontSize = opts.fontSize or 12, alpha = 1, view = nil, gk = {}, rev = 0,
+    }
+    return ch
+  end
+
+  -- Changes a setting (style, ma, bb, volume, events, prevClose); the next draw rebuilds.
+  function CHART.set(ch, key, value)
+    if key == "style" and not CHART.STYLES[value] then return false end
+    ch[key] = value
+    ch.rev = ch.rev + 1
+    return true
+  end
+
+  -- Series identity without building strings: the table, its length, its last bar and its rev.
+  local function seriesChanged(ch, s)
+    local t, c = s.t or {}, s.c or {}
+    local n = #t
+    if ch.src == s and ch.srcN == n and ch.srcT == t[n] and ch.srcC == c[n] and ch.srcRev == s.rev
+      and ch.srcIv == s.interval then return false end
+    ch.src, ch.srcN, ch.srcT, ch.srcC, ch.srcRev, ch.srcIv = s, n, t[n], c[n], s.rev, s.interval
+    return true
+  end
+
+  -- The domain [a, b] in axis units the chart shows now (the view, else the full data or full sessions).
+  local function domainOf(ch, p)
+    if ch.view then return ch.view[1], ch.view[2] end
+    return p.full0, p.full1
+  end
+
+  local function lowerBound(xs, n, x)            -- first i with xs[i] >= x (n + 1 if none)
+    local lo, hi = 1, n + 1
+    while lo < hi do
+      local mid = (lo + hi) // 2
+      if xs[mid] < x then lo = mid + 1 else hi = mid end
+    end
+    return lo
+  end
+
+  ---------------------------------------------------------------- time ticks
+  -- {x (axis units), label, major} for the visible part, at most `target` of them, the finest calendar level that fits.
+  local function indexTicks(p, i0, i1, target)
+    local cnt = {0, 0, 0, 0, 0, 0, 0}
+    for i = i0, i1 do
+      local l = p.lvl[i]
+      if l > 0 then cnt[l] = cnt[l] + 1 end
+    end
+    local level, acc = 7, 0
+    for l = 7, 1, -1 do                          -- the finest level whose cumulative count still fits
+      acc = acc + cnt[l]
+      if acc <= target then level = l else break end
+    end
+    local out = {}
+    for i = i0, i1 do
+      local l = p.lvl[i]
+      if l >= level and l > 0 then
+        local label
+        if l >= 5 then label = tostring(p.y[i])
+        elseif l >= 3 then label = U.MONTHS[p.m[i]]
+        else label = tostring(p.d[i]) end
+        out[#out + 1] = {x = p.xs[i] - 0.5, label = label, major = l >= 5}
+      end
+    end
+    return out
+  end
+
+  local SESSION_STEPS = {900, 1800, 3600, 7200}
+  local function sessionTicks(p, a, b, target)
+    local days = p.days
+    local visible = {}
+    for _, d in ipairs(days) do
+      if d.start + d.len > a and d.start < b then visible[#visible + 1] = d end
+    end
+    local multi = #visible > 1
+    local function collect(step)
+      local out = {}
+      for _, d in ipairs(visible) do
+        local x = d.start
+        if x >= a and x <= b then
+          out[#out + 1] = {x = x, label = multi and d.label or "09:30", major = multi}
+        end
+        if step then
+          local c = (OPEN_SEC // step + 1) * step
+          while c < OPEN_SEC + d.len do
+            local xx = d.start + c - OPEN_SEC
+            if xx >= a and xx <= b then
+              out[#out + 1] = {x = xx, label = fmt("%d:%02d", c // 3600, (c // 60) % 60), major = false}
+            end
+            c = c + step
+          end
+        end
+      end
+      return out
+    end
+    for _, step in ipairs(SESSION_STEPS) do
+      local out = collect(step)
+      if #out <= target then return out end
+    end
+    local out = collect(nil)
+    if #out <= target then return out end
+    local keep, k = {}, ceil(#out / target)
+    for i = 1, #out, k do keep[#keep + 1] = out[i] end
+    return keep
+  end
+
+  local TIME_STEPS = {900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 2592000}
+  local function timeTicks(a, b, target)
+    local step = TIME_STEPS[#TIME_STEPS]
+    for _, s in ipairs(TIME_STEPS) do
+      if (b - a) / s <= target then step = s; break end
+    end
+    local out = {}
+    local off = U.nyOffset(a)
+    local t = ceil((a + off) / step) * step - off
+    while t <= b and #out < 64 do
+      local tt = U.nyTime(t)
+      local midnight = tt.hour == 0 and tt.min == 0
+      out[#out + 1] = {x = t, label = midnight and U.formatTime(tt, "%d %b") or U.formatTime(tt, "%H:%M"),
+        major = midnight}
+      t = t + step
+    end
+    return out
+  end
+
+  ---------------------------------------------------------------- geometry
+  local function snap(v) return floor(v) + 0.5 end
+
+  -- Builds everything that depends on (series, rect, view, style, overlays): the arrays for the batched calls, the
+  -- axis labels and the transforms the crosshair uses.
+  local function build(ch, p, x0, y0, x1, y1)
+    stats.builds = stats.builds + 1
+    local fs = ch.fontSize
+    local am = ch.alpha
+    local g = {calls = {}}
+    -- layout: a right axis wide enough for the labels, a bottom axis one text line high
+    local axisW = floor(measure("88,888.88", fs) + 14)
+    local axisH = floor(fs + 8)
+    local px0, py0, px1, py1 = floor(x0) + 1, floor(y0) + 1, floor(x1) - axisW, floor(y1) - axisH
+    g.px0, g.py0, g.px1, g.py1, g.axisW, g.axisH = px0, py0, px1, py1, axisW, axisH
+    g.x1, g.y1 = x1, y1
+    if px1 - px0 < 20 or py1 - py0 < 20 or p.n == 0 then
+      g.empty = true
+      return g
+    end
+    local a, b = domainOf(ch, p)
+    if ch.domain == "session" and not ch.view and p.mode == "session" then a, b = p.full0, p.full1 end
+    g.a, g.b = a, b
+    local kx = (px1 - px0) / (b - a)
+    g.kx = kx
+    local function X(x) return px0 + (x - a) * kx end
+    local slot = p.slot
+    local i0 = lowerBound(p.xs, p.n, a - slot * 0.49)
+    local i1 = lowerBound(p.xs, p.n, b + slot * 0.51) - 1
+    g.i0, g.i1 = i0, i1
+    if i1 < i0 then
+      g.empty = true
+      return g
+    end
+
+    -- panes
+    local showVol = ch.volume and p.hasVol
+    local volH = showVol and floor((py1 - py0) * 0.2) or 0
+    local ppy1 = showVol and (py1 - volH - 4) or py1
+    g.ppy0, g.ppy1, g.vpy0 = py0, ppy1, py1 - volH
+
+    -- price range over the visible bars (closes for line styles, highs and lows for bars), plus bands when on
+    local useHL = ch.style == "candle" or ch.style == "ohlc"
+    local lo, hi = math.huge, -math.huge
+    for i = i0, i1 do
+      local l, h = useHL and p.l[i] or p.c[i], useHL and p.h[i] or p.c[i]
+      if l < lo then lo = l end
+      if h > hi then hi = h end
+    end
+    if ch.bb then
+      local bb = bbOf(p)
+      for i = i0, i1 do
+        if bb.up[i] then
+          if bb.lo[i] < lo then lo = bb.lo[i] end
+          if bb.up[i] > hi then hi = bb.up[i] end
+        end
+      end
+    end
+    if ch.prevClose then
+      lo, hi = min(lo, ch.prevClose), max(hi, ch.prevClose)
+    end
+    if not (hi > lo) then
+      local d = abs(lo) * 0.005
+      if d == 0 then d = 1 end
+      lo, hi = lo - d, hi + d
+    end
+    local pad = (hi - lo) * 0.08
+    lo, hi = lo - pad, hi + pad
+    g.lo, g.hi = lo, hi
+    local ky = (ppy1 - py0) / (hi - lo)
+    local function Y(v) return ppy1 - (v - lo) * ky end
+    g.ky = ky
+
+    -- ticks and grid
+    local ptk = CHART.ticks(lo, hi, max(2, min(8, floor((ppy1 - py0) / (fs * 3.2)))))
+    g.priceTicks = {}
+    local grid = {}
+    for _, v in ipairs(ptk.ticks) do
+      local y = snap(Y(v))
+      g.priceTicks[#g.priceTicks + 1] = {y = y, label = U.fmtNum(v, ptk.dec)}
+      grid[#grid + 1] = px0; grid[#grid + 1] = y; grid[#grid + 1] = px1; grid[#grid + 1] = y
+    end
+    g.priceDec = max(ptk.dec, 2)
+    local target = max(2, floor((px1 - px0) / (fs * 6.5)))
+    local tt
+    if p.mode == "index" then tt = indexTicks(p, i0, i1, target)
+    elseif p.mode == "session" then tt = sessionTicks(p, a, b, target)
+    else tt = timeTicks(a, b, target) end
+    g.timeTicks = {}
+    for _, k in ipairs(tt) do
+      local x = snap(X(k.x))
+      if x > px0 + 2 and x < px1 - 2 then
+        g.timeTicks[#g.timeTicks + 1] = {x = x, label = k.label, major = k.major}
+        grid[#grid + 1] = x; grid[#grid + 1] = py0; grid[#grid + 1] = x; grid[#grid + 1] = py1
+      end
+    end
+    if showVol then
+      local y = snap(g.vpy0 - 2)
+      grid[#grid + 1] = px0; grid[#grid + 1] = y; grid[#grid + 1] = px1; grid[#grid + 1] = y
+    end
+    local calls = g.calls
+    calls[#calls + 1] = {D.segments, grid, col(P.grid, 1, am), 1}
+
+    -- Bollinger band fill and edges
+    if ch.bb then
+      local bb = bbOf(p)
+      local tri, edges = {}, {}
+      local fill = col(P.violet, 0.10, am)
+      local px, pu, pl
+      for i = max(i0, 20), i1 do
+        local x, u, l = X(p.xs[i]), Y(bb.up[i]), Y(bb.lo[i])
+        if px then
+          tri[#tri + 1] = px; tri[#tri + 1] = pu; tri[#tri + 1] = fill
+          tri[#tri + 1] = x; tri[#tri + 1] = u; tri[#tri + 1] = fill
+          tri[#tri + 1] = x; tri[#tri + 1] = l; tri[#tri + 1] = fill
+          tri[#tri + 1] = px; tri[#tri + 1] = pu; tri[#tri + 1] = fill
+          tri[#tri + 1] = x; tri[#tri + 1] = l; tri[#tri + 1] = fill
+          tri[#tri + 1] = px; tri[#tri + 1] = pl; tri[#tri + 1] = fill
+          edges[#edges + 1] = px; edges[#edges + 1] = pu; edges[#edges + 1] = x; edges[#edges + 1] = u
+          edges[#edges + 1] = px; edges[#edges + 1] = pl; edges[#edges + 1] = x; edges[#edges + 1] = l
+        end
+        px, pu, pl = x, u, l
+      end
+      calls[#calls + 1] = {D.tris, tri}
+      calls[#calls + 1] = {D.segments, edges, col(P.violet, 0.75, am), 1}
+    end
+
+    -- bar geometry: the slot in pixels, an odd body width so the wick sits on the body's centre pixel
+    local barPx = slot * kx
+    local bodyW = max(1, floor(barPx * 0.7))
+    if bodyW % 2 == 0 then bodyW = bodyW - 1 end
+    local half = (bodyW - 1) // 2
+    g.barPx, g.bodyW = barPx, bodyW
+    local upC, downC = col(P.up, 1, am), col(P.down, 1, am)
+
+    -- volume
+    if showVol then
+      local vmax = 0
+      for i = i0, i1 do if p.v[i] > vmax then vmax = p.v[i] end end
+      g.vmax = vmax
+      if vmax > 0 then
+        local vr, vc = {}, {}
+        local vy1 = py1
+        local kv = (volH - 1) / vmax
+        local vUp, vDown = col(P.up, 0.45, am), col(P.down, 0.45, am)
+        local vw = max(1, floor(barPx * 0.8))
+        local vhalf = vw // 2
+        for i = i0, i1 do
+          if p.v[i] > 0 then
+            local cx = floor(X(p.xs[i]))
+            local h = max(1, floor(p.v[i] * kv + 0.5))
+            vr[#vr + 1] = cx - vhalf; vr[#vr + 1] = vy1 - h; vr[#vr + 1] = cx - vhalf + vw; vr[#vr + 1] = vy1
+            local prev = i > 1 and p.c[i - 1] or p.o[i]
+            vc[#vc + 1] = p.c[i] >= prev and vUp or vDown
+          end
+        end
+        calls[#calls + 1] = {D.rects, vr, vc}
+      end
+    end
+
+    -- the main series
+    local style = ch.style
+    g.candles = 0
+    if style == "candle" then
+      -- one call for the wicks, the filled down bodies and bodies too thin to be hollow; one for the hollow up bodies
+      local rr, rc, hollow = {}, {}, {}
+      local hollowOK = bodyW >= 3
+      for i = i0, i1 do
+        local cx = floor(X(p.xs[i]))
+        local o, c = p.o[i], p.c[i]
+        local up = c >= o
+        local cc = up and upC or downC
+        local yh, yl = floor(Y(p.h[i])), floor(Y(p.l[i])) + 1
+        local yt, yb = floor(Y(max(o, c))), floor(Y(min(o, c))) + 1
+        if yb - yt < 1 then yb = yt + 1 end
+        local bx0, bx1 = cx - half, cx - half + bodyW
+        if up and hollowOK then
+          -- the wick stops at the body so the hollow stays empty
+          if yt > yh then
+            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yt; rc[#rc + 1] = cc
+          end
+          if yl > yb then
+            rr[#rr + 1] = cx; rr[#rr + 1] = yb; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
+          end
+          hollow[#hollow + 1] = bx0; hollow[#hollow + 1] = yt; hollow[#hollow + 1] = bx1
+          hollow[#hollow + 1] = max(yb, yt + 2)
+        else
+          if yl > yh then
+            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
+          end
+          rr[#rr + 1] = bx0; rr[#rr + 1] = yt; rr[#rr + 1] = bx1; rr[#rr + 1] = yb; rc[#rc + 1] = cc
+        end
+        g.candles = g.candles + 1
+      end
+      calls[#calls + 1] = {D.rects, rr, rc}
+      if #hollow > 0 then calls[#calls + 1] = {D.rects, hollow, 0, {outline = upC, outlineWidth = 1}} end
+      g.rects, g.hollow = #rr // 4, #hollow // 4
+    elseif style == "ohlc" then
+      local rr, rc = {}, {}
+      local tick = max(1, half)
+      for i = i0, i1 do
+        local cx = floor(X(p.xs[i]))
+        local o, c = p.o[i], p.c[i]
+        local cc = c >= o and upC or downC
+        local yh, yl = floor(Y(p.h[i])), floor(Y(p.l[i])) + 1
+        if yl <= yh then yl = yh + 1 end
+        local yo, yc = floor(Y(o)), floor(Y(c))
+        rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
+        rr[#rr + 1] = cx - tick; rr[#rr + 1] = yo; rr[#rr + 1] = cx; rr[#rr + 1] = yo + 1; rc[#rc + 1] = cc
+        rr[#rr + 1] = cx + 1; rr[#rr + 1] = yc; rr[#rr + 1] = cx + 1 + tick; rr[#rr + 1] = yc + 1; rc[#rc + 1] = cc
+        g.candles = g.candles + 1
+      end
+      calls[#calls + 1] = {D.rects, rr, rc}
+      g.rects = #rr // 4
+    else
+      local pts = {}
+      for i = i0, i1 do
+        pts[#pts + 1] = X(p.xs[i]); pts[#pts + 1] = Y(p.c[i])
+      end
+      if #pts == 2 then pts[3], pts[4] = pts[1] + 1, pts[2] end
+      if style == "mountain" then
+        local tri = {}
+        local top, bot = col(P.amber, 0.42, am), col(P.amber, 0.03, am)
+        local base = ppy1
+        for k = 1, #pts - 3, 2 do
+          local xa, ya, xb, yb = pts[k], pts[k + 1], pts[k + 2], pts[k + 3]
+          tri[#tri + 1] = xa; tri[#tri + 1] = ya; tri[#tri + 1] = top
+          tri[#tri + 1] = xb; tri[#tri + 1] = yb; tri[#tri + 1] = top
+          tri[#tri + 1] = xb; tri[#tri + 1] = base; tri[#tri + 1] = bot
+          tri[#tri + 1] = xa; tri[#tri + 1] = ya; tri[#tri + 1] = top
+          tri[#tri + 1] = xb; tri[#tri + 1] = base; tri[#tri + 1] = bot
+          tri[#tri + 1] = xa; tri[#tri + 1] = base; tri[#tri + 1] = bot
+        end
+        calls[#calls + 1] = {D.tris, tri}
+      end
+      calls[#calls + 1] = {D.polyline, pts, col(P.amber, 1, am), 2, {outline = col(P.black, 0.85, am),
+        outlineWidth = 1.5}}
+      g.points = #pts // 2
+    end
+
+    -- moving averages
+    for _, n in ipairs(ch.ma or {}) do
+      if p.n >= n then
+        local m = maOf(p, n)
+        local pts = {}
+        for i = max(i0, n), i1 do
+          pts[#pts + 1] = X(p.xs[i]); pts[#pts + 1] = Y(m[i])
+        end
+        if #pts >= 4 then calls[#calls + 1] = {D.polyline, pts, col(MA_COLOR[n] or P.white, 0.9, am), 1.5} end
+      end
+    end
+
+    -- previous close (GIP): a dashed line
+    if ch.prevClose then
+      local y = snap(Y(ch.prevClose))
+      local dash = {}
+      for x = px0, px1 - 4, 9 do
+        dash[#dash + 1] = x; dash[#dash + 1] = y; dash[#dash + 1] = x + 5; dash[#dash + 1] = y
+      end
+      calls[#calls + 1] = {D.segments, dash, col(P.off, 0.9, am), 1}
+      g.prevY = y
+    end
+
+    -- event flags: small pennants on the bottom of the price pane
+    g.flags = {}
+    if ch.events and #ch.events > 0 then
+      local tri = {}
+      for _, e in ipairs(ch.events) do
+        local ex = e.t and xOfTime(p, e.t)
+        if ex and ex >= a and ex <= b then
+          local x = floor(X(ex)) + 0.5
+          local c = col(e.color or P.cyan, 1, am)
+          local yb = ppy1 - 2
+          tri[#tri + 1] = x; tri[#tri + 1] = yb - 12; tri[#tri + 1] = c
+          tri[#tri + 1] = x + 8; tri[#tri + 1] = yb - 9; tri[#tri + 1] = c
+          tri[#tri + 1] = x; tri[#tri + 1] = yb - 6; tri[#tri + 1] = c
+          tri[#tri + 1] = x - 0.75; tri[#tri + 1] = yb - 12; tri[#tri + 1] = c
+          tri[#tri + 1] = x + 0.75; tri[#tri + 1] = yb; tri[#tri + 1] = c
+          tri[#tri + 1] = x - 0.75; tri[#tri + 1] = yb; tri[#tri + 1] = c
+          g.flags[#g.flags + 1] = {x = x, label = e.label}
+        end
+      end
+      if #tri > 0 then calls[#calls + 1] = {D.tris, tri} end
+    end
+
+    -- last price
+    local lastC = p.c[p.n]
+    g.last = lastC
+    g.lastY = (lastC >= lo and lastC <= hi) and Y(lastC) or nil
+    if g.lastY then
+      -- the tag: a box on the axis with an arrow pointing at the plot, as two triangles plus one
+      local th = fs + 6
+      local ty0 = floor(g.lastY - th / 2)
+      local tx0, tx1, ty1 = px1 + 5, floor(x1), ty0 + th
+      local c = col(P.amber, 1, am)
+      g.tag = {tx0, ty0, c, tx1, ty0, c, tx1, ty1, c, tx0, ty0, c, tx1, ty1, c, tx0, ty1, c,
+        px1, ty0 + th / 2, c, tx0, ty0, c, tx0, ty1, c}
+      g.tagY = ty0
+    end
+    g.Y, g.X = Y, X
+    return g
+  end
+
+  -- Geometry key compare (no strings): returns true when the cached geometry is still right.
+  local function geoFresh(ch, x0, y0, x1, y1)
+    local gk = ch.gk
+    local va, vb = ch.view and ch.view[1] or false, ch.view and ch.view[2] or false
+    if ch.geo and gk[1] == x0 and gk[2] == y0 and gk[3] == x1 and gk[4] == y1 and gk[5] == va and gk[6] == vb
+      and gk[7] == ch.rev and gk[8] == ch.alpha and gk[9] == ch.fontSize then return true end
+    gk[1], gk[2], gk[3], gk[4], gk[5], gk[6], gk[7], gk[8], gk[9] = x0, y0, x1, y1, va, vb, ch.rev, ch.alpha,
+      ch.fontSize
+    return false
+  end
+
+  ---------------------------------------------------------------- readout
+  -- Values of bar i of a prepared series, for the crosshair and for HP: date (the session date), o, h, l, c, v and the
+  -- change from the previous bar's close (nil on the first bar).
+  function CHART.barInfo(p, i)
+    if not p or i < 1 or i > p.n then return nil end
+    local prev = i > 1 and p.c[i - 1] or nil
+    local info = {i = i, t = p.t[i], o = p.o[i], h = p.h[i], l = p.l[i], c = p.c[i], v = p.v[i], prev = prev}
+    if prev then
+      info.chg = p.c[i] - prev
+      info.chgPct = prev ~= 0 and info.chg / prev * 100 or nil
+    end
+    if p.mode == "index" then
+      info.date = U.nyFormat(p.t[i], "%a %d %b %Y")
+    else
+      info.date = U.nyFormat(p.t[i], "%a %d %b %H:%M")
+    end
+    return info
+  end
+
+  -- The formatted readout fields, the same strings HP shows for that day: {date, open, high, low, close, volume,
+  -- change, pct}.
+  function CHART.fields(info)
+    return {
+      date = info.date, open = U.fmtPrice(info.o), high = U.fmtPrice(info.h), low = U.fmtPrice(info.l),
+      close = U.fmtPrice(info.c), volume = info.v and info.v > 0 and U.fmtCompact(info.v) or "-",
+      change = U.fmtChg(info.chg), pct = U.fmtPct(info.chgPct),
+    }
+  end
+
+  function CHART.readoutLines(info)
+    local f = CHART.fields(info)
+    return {
+      f.date,
+      "O " .. f.open .. "  H " .. f.high,
+      "L " .. f.low .. "  C " .. f.close,
+      "Vol " .. f.volume,
+      "Chg " .. f.change .. " " .. f.pct,
+    }, f
+  end
+
+  -- The bar under an x pixel: the nearest visible bar centre.
+  local function barAt(ch, g, px)
+    local p = ch.p
+    if not (g and g.kx and p) then return nil end
+    local ax = g.a + (px - g.px0) / g.kx
+    local i = lowerBound(p.xs, p.n, ax)
+    if i > g.i1 then i = g.i1 end
+    if i > g.i0 and abs(p.xs[i - 1] - ax) <= abs(p.xs[i] - ax) then i = i - 1 end
+    if i < g.i0 then i = g.i0 end
+    return i
+  end
+  CHART.barAt = function(ch, px) return barAt(ch, ch.geo, px) end
+
+  ---------------------------------------------------------------- view: zoom and pan
+  local MIN_BARS = 10
+
+  local function clampView(ch, a, b)
+    local p = ch.p
+    local f0, f1 = p.full0, p.full1
+    local full = f1 - f0
+    local span = U.clamp(b - a, min(full, MIN_BARS * p.slot), full)
+    if a < f0 then a = f0 end
+    if a + span > f1 then a = f1 - span end
+    if a <= f0 + 1e-9 and span >= full - 1e-9 then return nil end   -- the whole series: back to auto
+    return {a, a + span}
+  end
+
+  -- Zoom by wheel notches (positive = in) around the pixel x.
+  function CHART.zoom(ch, notches, px)
+    local g, p = ch.geo, ch.p
+    if not (g and g.kx and p and p.n > 0) then return false end
+    local a, b = g.a, g.b
+    local anchor = a + U.clamp((px or (g.px0 + g.px1) / 2) - g.px0, 0, g.px1 - g.px0) / g.kx
+    local k = 0.85 ^ notches
+    ch.view = clampView(ch, anchor - (anchor - a) * k, anchor + (b - anchor) * k)
+    return true
+  end
+
+  -- Pan by a pixel distance (positive drags the chart right, showing older bars).
+  function CHART.pan(ch, dxPx)
+    local g, p = ch.geo, ch.p
+    if not (g and g.kx and p and p.n > 0) then return false end
+    local d = dxPx / g.kx
+    ch.view = clampView(ch, g.a - d, g.b - d)
+    return true
+  end
+
+  function CHART.resetView(ch)
+    ch.view = nil
+    ch.drag = nil
+  end
+
+  local function inPlot(g, x, y)
+    return g and not g.empty and x >= g.px0 and x < g.px1 and y >= g.py0 and y < g.py1
+  end
+
+  -- melange.input.wheel for the chart's region.
+  function CHART.onWheel(ch, e)
+    if not (ch.interactive and e and inPlot(ch.geo, e.x or -1, e.y or -1)) then return false end
+    return CHART.zoom(ch, e.delta or 0, e.x)
+  end
+
+  -- melange.input.mouse for the chart's region: a left press starts a drag, the release ends it, a double click
+  -- resets the view.
+  function CHART.onMouse(ch, e)
+    if not (ch.interactive and e) then return false end
+    if e.button ~= "left" then return false end
+    if e.down and e.double and inPlot(ch.geo, e.x, e.y) then
+      CHART.resetView(ch)
+      return true
+    end
+    if e.down and inPlot(ch.geo, e.x, e.y) then
+      ch.drag = {x = e.x}
+      return true
+    end
+    if not e.down and ch.drag then
+      ch.drag = nil
+      return true
+    end
+    return false
+  end
+
+  ---------------------------------------------------------------- drawing
+  local function drawCached(g)
+    for _, c in ipairs(g.calls) do c[1](c[2], c[3], c[4], c[5]) end
+  end
+
+  local function drawAxes(ch, g)
+    local fs = ch.fontSize
+    local am = ch.alpha
+    local tx = g.px1 + 6
+    for _, k in ipairs(g.priceTicks) do
+      text(tx, k.y - fs / 2 - 1, k.label, P.off, fs, "left", am)
+    end
+    local ty = g.py1 + 4
+    for _, k in ipairs(g.timeTicks) do
+      text(k.x, ty, k.label, k.major and P.white or P.off, fs, "center", am)
+    end
+    -- the last price tag: an amber box with an arrow on the axis
+    if g.tag then
+      D.tris(g.tag)
+      text(g.px1 + 8, g.tagY + 3, U.fmtPrice(g.last), P.ink, fs, "left", am, true)
+    end
+  end
+
+  local function drawCrosshair(ch, g, cx, cy)
+    local i = barAt(ch, g, cx)
+    if not i then return end
+    local p = ch.p
+    local x = snap(g.X(p.xs[i]))
+    local y = snap(U.clamp(cy, g.py0, g.py1))
+    D.segments({x, g.py0, x, g.py1, g.px0, y, g.px1, y}, col(P.white, 0.55, ch.alpha), 1)
+    local fs = ch.fontSize
+    local am = ch.alpha
+    -- the value at the cursor on the price axis (price pane only)
+    if y <= g.ppy1 then
+      local v = g.lo + (g.ppy1 - y) / g.ky
+      local h = fs + 6
+      hudRect(g.px1, y - h / 2, g.x1, y + h / 2, col(P.well, 1, am))
+      text(g.px1 + 6, y - h / 2 + 3, U.fmtNum(v, g.priceDec), P.white, fs, "left", am)
+    end
+    -- the readout strings are kept while the cursor stays on the same bar of the same data and geometry
+    local ro = ch.lastReadout
+    if not (ro and ro.i == i and ro.p == p and ro.g == g) then
+      local info = CHART.barInfo(p, i)
+      local lines, f = CHART.readoutLines(info)
+      for _, fl in ipairs(g.flags) do
+        if abs(fl.x - x) < 1 then lines[#lines + 1] = fl.label end
+      end
+      local w = 0
+      for _, s in ipairs(lines) do w = max(w, measure(s, ch.fontSize)) end
+      ro = {i = i, p = p, g = g, lines = lines, fields = f, up = (info.chg or 0) >= 0, w = w + 12}
+      ch.lastReadout = ro
+    end
+    ch.readout = ro
+    local lines = ro.lines
+    local lh = fs + 3
+    local w = ro.w
+    local h = #lines * lh + 8
+    -- the box sits in the top corner away from the cursor
+    local bx = (cx - g.px0 < (g.px1 - g.px0) / 2) and (g.px1 - w - 6) or (g.px0 + 6)
+    local by = g.py0 + 6
+    hudRect(bx, by, bx + w, by + h, col(P.bg, 0.92, am))
+    for k, s in ipairs(lines) do
+      local c = P.white
+      if k == 1 then c = P.amber
+      elseif k == 5 then c = ro.up and P.up or P.down end
+      text(bx + 6, by + 4 + (k - 1) * lh, s, c, fs, "left", am)
+    end
+  end
+
+  -- Draws the chart into (x0, y0)-(x1, y1) (window pixels). Call it from a draw callback every frame. opts:
+  -- region (an input region id claimed over the plot, for wheel and drag), cursor (x, y override for tests), alpha.
+  -- Returns the geometry table (plot rectangle, scale, labels) or nil when nothing could be drawn.
+  function CHART.draw(ch, s, x0, y0, x1, y1, opts)
+    stats.batched, stats.calls = 0, 0
+    if not s then return nil end
+    ch.alpha = opts and opts.alpha or ch.alpha or 1
+    if (ch.pending or seriesChanged(ch, s)) then
+      if buildsLeft <= 0 then
+        ch.pending = true
+      else
+        ch.pending = nil
+        ch.p = prepare(s)
+        ch.geo, ch.stale = nil, nil
+      end
+    end
+    if not ch.p then
+      stats.deferred = stats.deferred + 1
+      return nil
+    end
+    local fresh = geoFresh(ch, x0, y0, x1, y1)
+    -- a drag in progress pans by the cursor's move since the last frame
+    local cx, cy
+    if opts and opts.cursor then cx, cy = opts.cursor[1], opts.cursor[2]
+    elseif wum.input and wum.input.cursor then cx, cy = wum.input.cursor() end
+    if ch.drag and ch.geo then
+      if not cx then
+        ch.drag = nil
+      elseif cx ~= ch.drag.x then
+        CHART.pan(ch, cx - ch.drag.x)
+        ch.drag.x = cx
+        fresh = geoFresh(ch, x0, y0, x1, y1)
+      end
+    end
+    if not fresh or ch.pending then
+      if buildsLeft > 0 and not ch.pending then
+        buildsLeft = buildsLeft - 1
+        ch.geo = build(ch, ch.p, x0, y0, x1, y1)
+      else
+        -- over this frame's allowance: keep the old picture, and forget the key so the next frame builds
+        stats.deferred = stats.deferred + 1
+        ch.gk[1] = nil
+        if not ch.geo then return nil end
+      end
+    end
+    local g = ch.geo
+    if g.empty then
+      text((x0 + x1) / 2, (y0 + y1) / 2 - 8, ch.p.n == 0 and "No data" or "", P.off, ch.fontSize + 2, "center")
+      return g
+    end
+    if opts and opts.region and ch.interactive and wum.input and wum.input.region then
+      count(false)
+      wum.input.region(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
+    end
+    count(false)
+    if wum.draw.hudClip then wum.draw.hudClip(g.px0, g.py0, g.px1, g.py1) end
+    drawCached(g)
+    if wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    count(false)
+    drawAxes(ch, g)
+    ch.readout = nil
+    if ch.crosshair and cx and inPlot(g, cx, cy) then drawCrosshair(ch, g, cx, cy) end
+    return g
+  end
+
+  ---------------------------------------------------------------- debug: demo series and a chart sheet
+  -- Deterministic demo data for the in-game chart check (CHOAM.debugChart), never shown to players: a geometric random
+  -- walk with a fixed seed on real NYSE trading days (weekends and the holiday table skipped).
+  local function lcg(seed)
+    local st = seed
+    return function()
+      st = (st * 1103515245 + 12345) % 2147483648
+      return st / 2147483648
+    end
+  end
+
+  -- kind "1Y": about 252 daily bars ending on the trading day before endUtc; "1D": 5-minute bars of the trading day of
+  -- endUtc (or the last one before it), up to its close or endUtc. base: the first price.
+  function CHART.demoSeries(kind, endUtc, base, seed)
+    local rnd = lcg(seed or 20261126)
+    local s = {key = "DEMO:" .. kind, sym = "DEMO", t = {}, o = {}, h = {}, l = {}, c = {}, v = {}, demo = true}
+    local px = base or 120
+    local function tradingDay(days)
+      local y, m, d = U.civilFromDays(days)
+      local wd = U.weekdayOfDays(days)
+      return wd ~= 0 and wd ~= 6 and not U.NYSE_HOLIDAYS[fmt("%04d-%02d-%02d", y, m, d)], y, m, d
+    end
+    local endDays = U.nyTime(endUtc).days
+    if kind == "1D" then
+      s.interval = "5m"
+      local days = endDays
+      while not tradingDay(days) do days = days - 1 end
+      local _, y, m, d = tradingDay(days)
+      local open = U.nyToUtc(y, m, d, 9, 30, 0)
+      local early = U.NYSE_EARLY[fmt("%04d-%02d-%02d", y, m, d)]
+      local close = open + (early and EARLY_LEN or DAY_LEN)
+      local t = open
+      while t < close and t <= endUtc - 300 do
+        local o = px
+        local c = o * (1 + (rnd() - 0.49) * 0.006)
+        local hh = max(o, c) * (1 + rnd() * 0.002)
+        local ll = min(o, c) * (1 - rnd() * 0.002)
+        local n = #s.t + 1
+        s.t[n], s.o[n], s.h[n], s.l[n], s.c[n] = t, o, hh, ll, c
+        s.v[n] = floor(2e6 + rnd() * 3e6)
+        px = c
+        t = t + 300
+      end
+      s.prevClose = (base or 120) * 0.996
+      return s
+    end
+    s.interval = "1d"
+    local list = {}
+    local days = endDays - 1
+    while #list < 252 do
+      if tradingDay(days) then list[#list + 1] = days end
+      days = days - 1
+    end
+    for k = #list, 1, -1 do
+      local y, m, d = U.civilFromDays(list[k])
+      local t = U.nyToUtc(y, m, d, 9, 30, 0)
+      local o = px * (1 + (rnd() - 0.5) * 0.01)
+      local c = o * (1 + (rnd() - 0.47) * 0.045)
+      local hh = max(o, c) * (1 + rnd() * 0.018)
+      local ll = min(o, c) * (1 - rnd() * 0.018)
+      local n = #s.t + 1
+      s.t[n], s.o[n], s.h[n], s.l[n], s.c[n] = t, o, hh, ll, c
+      s.v[n] = floor(1.2e8 + rnd() * 1.6e8)
+      px = c
+    end
+    return s
+  end
+
+  -- CHOAM.debugChart(spec) (Debug hooks on): draws a sheet of demo charts at the hud stage until debugChart(false).
+  -- spec: {charts = {{style, range = "1Y" | "1D", ma, bb, volume, events}, ...} (1 to 4, laid out 2x2), cursor = {x, y}
+  -- (a fixed crosshair, else the real cursor), stage = "hud" | "screen", rect = {x0, y0, x1, y1}}. Returns a report:
+  -- the plot rectangles, the readouts and the bar values under the crosshair, the stats and the Lua time per frame.
+  local dbg = {on = false}
+  CHART._dbg = dbg
+
+  local function debugDraw()
+    if not dbg.on then return end
+    local c0 = os.clock()
+    local W, H = 1920, 1080
+    if wum.render and wum.render.windowSize then W, H = wum.render.windowSize() end
+    local r = dbg.rect or {W * 0.04, H * 0.06, W * 0.96, H * 0.94}
+    local n = #dbg.charts
+    local cols = n > 1 and 2 or 1
+    local rows = n > 2 and 2 or 1
+    local cw, chh = (r[3] - r[1]) / cols, (r[4] - r[2]) / rows
+    local batched, calls = 0, 0
+    for k, d in ipairs(dbg.charts) do
+      local cx0 = r[1] + ((k - 1) % cols) * cw
+      local cy0 = r[2] + ((k - 1) // cols) * chh
+      local x0, y0, x1, y1 = floor(cx0 + 6), floor(cy0 + 26), floor(cx0 + cw - 6), floor(cy0 + chh - 6)
+      wum.draw.hudRect(x0 - 4, y0 - 22, x1 + 4, y1 + 4, col(P.bg, 0.97), true)
+      wum.draw.hudText(x0 + 2, y0 - 19, d.title, col(P.amber), 14, {shadow = false})
+      local cursor = d.cursor or (k == dbg.crossOn and dbg.cursor) or nil
+      CHART.draw(d.ch, d.series, x0, y0, x1, y1, {region = "choam.dbg." .. k, cursor = cursor})
+      batched, calls = batched + stats.batched, calls + stats.calls
+      d.calls, d.batched = stats.calls, stats.batched
+    end
+    dbg.frames = dbg.frames + 1
+    local ms = (os.clock() - c0) * 1000
+    dbg.msSum = dbg.msSum + ms
+    dbg.msMax = max(dbg.msMax, ms)
+    dbg.batched, dbg.calls = batched, calls
+  end
+
+  -- CHOAM.debugChartView(k, "zoom", notches, px) / (k, "pan", dxPx) / (k, "reset"): the same calls the wheel and drag
+  -- handlers make, for the in-game check (the automation has no wheel). Returns the visible bar range.
+  function CHOAM.debugChartView(k, what, a, b)
+    if not (CFG.get and CFG.get("debug")) then return nil, "turn on the Debug hooks setting first" end
+    local d = dbg.charts and dbg.charts[k]
+    if not d then return nil, "no chart " .. tostring(k) end
+    if what == "zoom" then CHART.zoom(d.ch, a or 1, b)
+    elseif what == "pan" then CHART.pan(d.ch, a or 0)
+    else CHART.resetView(d.ch) end
+    return true
+  end
+
+  function CHOAM.debugChart(spec)
+    if not (CFG.get and CFG.get("debug")) then return nil, "turn on the Debug hooks setting first" end
+    if spec == false then
+      dbg.on = false
+      return true
+    end
+    if spec == nil then
+      if not dbg.charts then return nil, "no chart sheet" end
+      local rep = {frames = dbg.frames, msAvg = dbg.frames > 0 and dbg.msSum / dbg.frames or nil, msMax = dbg.msMax,
+        batched = dbg.batched, calls = dbg.calls, builds = stats.builds, prepares = stats.prepares, charts = {}}
+      for k, d in ipairs(dbg.charts) do
+        local g, ch = d.ch.geo, d.ch
+        local c = {title = d.title, calls = d.calls, batched = d.batched, n = ch.p and ch.p.n, mode = ch.p and ch.p.mode,
+          drag = ch.drag ~= nil, view = ch.view}
+        if g and not g.empty then
+          c.plot = {g.px0, g.py0, g.px1, g.py1}
+          c.bodyW, c.barPx, c.candles, c.i0, c.i1 = g.bodyW, g.barPx, g.candles, g.i0, g.i1
+          c.timeTicks = {}
+          for _, t in ipairs(g.timeTicks) do c.timeTicks[#c.timeTicks + 1] = t.label end
+          c.priceTicks = {}
+          for _, t in ipairs(g.priceTicks) do c.priceTicks[#c.priceTicks + 1] = t.label end
+        end
+        if ch.readout then
+          c.readout = ch.readout.lines
+          -- the bar's own values, formatted independently of the readout (what HP prints for that day)
+          local p, i = ch.p, ch.readout.i
+          c.row = {date = U.nyFormat(p.t[i], "%Y-%m-%d %H:%M"), o = fmt("%.2f", p.o[i]), h = fmt("%.2f", p.h[i]),
+            l = fmt("%.2f", p.l[i]), c = fmt("%.2f", p.c[i]), v = p.v[i],
+            chg = i > 1 and fmt("%+.2f", p.c[i] - p.c[i - 1]) or nil}
+        end
+        rep.charts[k] = c
+      end
+      return rep
+    end
+    local now = os.time()
+    dbg.charts = {}
+    for k, cs in ipairs(spec.charts or {{style = "candle"}}) do
+      if k > 4 then break end
+      local range = cs.range or "1Y"
+      local series = CHART.demoSeries(range, cs.endUtc or now, cs.base or 120, cs.seed)
+      local ch = CHART.new{style = cs.style or (range == "1D" and "line" or "candle"), ma = cs.ma or
+        (range == "1D" and {} or {50, 200}), bb = cs.bb, volume = cs.volume, events = cs.events,
+        prevClose = range == "1D" and series.prevClose or nil, domain = range == "1D" and "session" or "data",
+        fontSize = cs.fontSize or 12}
+      if cs.view then ch.view = cs.view end
+      dbg.charts[k] = {ch = ch, series = series, cursor = cs.cursor,
+        title = cs.title or ("DEMO " .. range .. " " .. ch.style:upper() .. (range == "1D" and " GIP" or " GP"))}
+    end
+    dbg.cursor, dbg.crossOn, dbg.rect = spec.cursor, spec.crossOn or 1, spec.rect
+    dbg.frames, dbg.msSum, dbg.msMax = 0, 0, 0
+    if not dbg.handle then
+      dbg.handle = wum.draw.on(spec.stage or "hud", U.guard("chart.debug", debugDraw))
+      if wum.events and wum.events.on then
+        wum.events.on("melange.input.wheel", function(e)
+          if not (dbg.on and e and type(e.region) == "string") then return end
+          local k = tonumber(e.region:match("^choam%.dbg%.(%d)$"))
+          if k and dbg.charts[k] then CHART.onWheel(dbg.charts[k].ch, e) end
+        end)
+        wum.events.on("melange.input.mouse", function(e)
+          if not (dbg.on and e) then return end
+          for k, d in ipairs(dbg.charts) do
+            if e.region == "choam.dbg." .. k or (not e.down and d.ch.drag) then CHART.onMouse(d.ch, e) end
+          end
+        end)
+      end
+    end
+    dbg.on = true
+    return true
+  end
+end
+
+-- ==== src/66_chart_more.lua ====
+-- CHART, the other kinds (src/66_chart_more.lua; choam.md section 8): everything that is not a price chart.
+--   CHART.spark(key, values, x, y, w, h, opts)      a cached 48x16 sparkline (W, WEI, CMDTY, CRYPTO, the tape)
+--   CHART.heat(o, h, x0, y0, x1, y1, opts)           a diverging red-black-green grid with a legend (FXC, IMAP)
+--   CHART.squarify(values, x, y, w, h)               the squarified treemap layout of Bruls, Huizing and van Wijk
+--   CHART.treemap(o, tm, ...)                         sectors and stocks by size, coloured by change (IMAP)
+--   CHART.yield(o, yc, ...)                           a yield curve on a tenor axis, history dashed, spread table (GC)
+--   CHART.bars(o, b, ...)                             grouped bars with negative values (FA, ECO)
+--   CHART.steps(o, s, ...)                            a step chart for a funding timeline
+--   CHART.comp(o, c, ...)                             up to 5 lines rebased to 100 (COMP)
+--   CHART.scatter(o, s, ...)                          an RV scatter with a fit line
+-- Every kind builds flat arrays once per (data, rev, rect, alpha, font, o.ver) and hands them to the batched calls of
+-- Melange 0.18 each frame, like 65_chart.lua; a build takes a share of CHART.takeBuild's per-frame allowance.
+-- Colour is never the only carrier: signs (+ and -), up and down triangles, dash patterns and marker shapes go with it.
+-- Objects: local o = CHART.obj{fontSize = 11}; call CHART.touch(o) after changing its options.
+do
+  local floor, ceil, max, min, abs, sqrt, log = math.floor, math.ceil, math.max, math.min, math.abs, math.sqrt, math.log
+  local fmt = string.format
+  local P, D, col, text, measure = CHART.P, CHART.D, CHART.col, CHART.text, CHART.measure
+  local stats = CHART.stats
+  stats.sparkBuilds, stats.moreBuilds = 0, 0
+
+  local GREEN, RED, NEUTRAL, DIM = 0x2BB540, 0xD8362B, 0x161C22, 0x0F1418
+  local MON = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+  -- distinct dash patterns {dash, gap} (a gap of 0 is solid): a line is told apart by pattern as well as by colour
+  local DASH = {{1, 0}, {8, 4}, {2, 3}, {14, 4}, {5, 2}}
+  local LINE_RGB = {P.amber, P.cyan, P.violet, P.yellow, P.white}
+  local HIST_RGB = {0xA6B0B8, 0x8A949C, 0x6C7780}
+  local HIST_DASH = {{6, 4}, {3, 3}, {10, 3}}
+
+  ---------------------------------------------------------------- shared helpers
+  local function mix(a, b, t)
+    local ar, ag, ab = a >> 16, (a >> 8) & 255, a & 255
+    local br, bg, bb = b >> 16, (b >> 8) & 255, b & 255
+    return (floor(ar + (br - ar) * t + 0.5) << 16) | (floor(ag + (bg - ag) * t + 0.5) << 8) | floor(ab + (bb - ab) * t + 0.5)
+  end
+  -- The diverging scale: black at 0, red below, green above, full colour at |v| >= m (eased so small moves show).
+  function CHART.divRgb(v, m)
+    if not v or v ~= v or not m or not (m > 0) then return NEUTRAL end
+    local t = min(1, abs(v) / m) ^ 0.75
+    return mix(NEUTRAL, v >= 0 and GREEN or RED, t)
+  end
+  local divRgb = CHART.divRgb
+
+  function CHART.obj(opts)
+    local o = {fontSize = 11, ver = 0}
+    for k, v in pairs(opts or {}) do o[k] = v end
+    return o
+  end
+  function CHART.touch(o) o.ver = o.ver + 1 end
+
+  local function run(ops)
+    for i = 1, #ops do
+      local o = ops[i]
+      o[1](o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9])
+    end
+  end
+
+  -- A glyph triangle (dir 1 up, -1 down) centred at cx, cy, half size s, appended to the flat vertex list gl.
+  local function glyph(gl, cx, cy, s, dir, rgba)
+    local n = #gl
+    local v
+    if dir > 0 then v = {cx, cy - s, rgba, cx - s, cy + s * 0.8, rgba, cx + s, cy + s * 0.8, rgba}
+    else v = {cx - s, cy - s * 0.8, rgba, cx + s, cy - s * 0.8, rgba, cx, cy + s, rgba} end
+    for i = 1, 9 do gl[n + i] = v[i] end
+  end
+  CHART.glyph = glyph
+
+  -- "+1.23%" with a glyph before it: a triangle for the sign (none at zero). Returns the width used.
+  local function signedText(ops, gl, x, y, s, v, fs, am, rgb, align, glyphRgb)
+    local gs = max(3, floor(fs * 0.32))
+    local w = measure(s, fs)
+    local dir = v and v > 0 and 1 or v and v < 0 and -1 or 0
+    local tot = dir ~= 0 and (2 * gs + 3 + w) or w
+    local sx = align == "center" and (x - tot / 2) or align == "right" and (x - tot) or x
+    if dir ~= 0 then
+      glyph(gl, sx + gs, y + fs * 0.5, gs, dir, col(glyphRgb or rgb, 1, am))
+      ops[#ops + 1] = {text, sx + 2 * gs + 3, y, s, rgb, fs, "left", am}
+    else
+      ops[#ops + 1] = {text, sx, y, s, rgb, fs, "left", am}
+    end
+    return tot
+  end
+
+  function CHART.fmtSigned(v, dec, unit)
+    return U.fmtChg(v, dec or 2) .. (unit or "")
+  end
+
+  -- Dashes along a polyline (flat x, y list) appended to the flat segment list out.
+  local function dashed(pts, dash, gap, out)
+    if gap <= 0 then
+      for i = 1, #pts - 3, 2 do
+        local n = #out
+        out[n + 1], out[n + 2], out[n + 3], out[n + 4] = pts[i], pts[i + 1], pts[i + 2], pts[i + 3]
+      end
+      return out
+    end
+    local on, rem = true, dash
+    for i = 1, #pts - 3, 2 do
+      local x0, y0, x1, y1 = pts[i], pts[i + 1], pts[i + 2], pts[i + 3]
+      local dx, dy = x1 - x0, y1 - y0
+      local len = sqrt(dx * dx + dy * dy)
+      local pos = 0
+      while pos < len - 1e-9 and #out < 16000 do
+        local step = min(rem, len - pos)
+        if on then
+          local n = #out
+          out[n + 1], out[n + 2] = x0 + dx * pos / len, y0 + dy * pos / len
+          out[n + 3], out[n + 4] = x0 + dx * (pos + step) / len, y0 + dy * (pos + step) / len
+        end
+        pos, rem = pos + step, rem - step
+        if rem <= 1e-9 then
+          on = not on
+          rem = on and dash or gap
+        end
+      end
+    end
+    return out
+  end
+  CHART.dashed = dashed
+
+  -- Ticks on a date axis between unix seconds t0 and t1 (UTC days): {{t, label, major}}, at most maxN of them.
+  function CHART.dateTicks(t0, t1, maxN)
+    local d0, d1 = floor(t0 / 86400), floor(t1 / 86400)
+    local span = max(1, d1 - d0)
+    maxN = max(2, maxN or 6)
+    local out = {}
+    if span < 62 then
+      local step = 28
+      for _, s in ipairs({1, 2, 7, 14, 28}) do
+        if span / s + 1 <= maxN then step = s break end
+      end
+      local d = ceil(d0 / step) * step
+      while d <= d1 do
+        local _, m, dd = U.civilFromDays(d)
+        out[#out + 1] = {t = d * 86400, label = dd .. " " .. MON[m], major = dd == 1}
+        d = d + step
+      end
+      return out
+    end
+    local step = 60
+    for _, s in ipairs({1, 2, 3, 6, 12, 24, 60}) do
+      if span / 30.44 / s + 1 <= maxN then step = s break end
+    end
+    local y, m = U.civilFromDays(d0)
+    local mi = y * 12 + (m - 1)
+    for k = mi, mi + ceil(span / 28) + 2 do
+      if k % step == 0 then
+        local yy, mm = k // 12, k % 12 + 1
+        local d = U.daysFromCivil(yy, mm, 1)
+        if d >= d0 and d <= d1 then
+          local yearly = step >= 12 or mm == 1
+          out[#out + 1] = {t = d * 86400, label = yearly and tostring(yy) or MON[mm], major = mm == 1}
+        end
+      end
+    end
+    return out
+  end
+
+  -- The shared draw path. weight is the share of this frame's build allowance; builder(o, data, x0, y0, x1, y1, am)
+  -- returns the geometry {ops = clipped ops, top = unclipped ops, clip = {x0, y0, x1, y1}, ...}.
+  local function draw(o, data, x0, y0, x1, y1, opts, weight, builder)
+    stats.batched, stats.calls = 0, 0
+    if not data then return nil end
+    local am = opts and opts.alpha or 1
+    local fs = o.fontSize
+    local rev = data.rev
+    if not (o.geo and o.data == data and o.rev == rev and o.x0 == x0 and o.y0 == y0 and o.x1 == x1 and o.y1 == y1
+        and o.am == am and o.fs == fs and o.vv == o.ver) then
+      if CHART.takeBuild(weight) then
+        o.geo = builder(o, data, x0, y0, x1, y1, am)
+        o.data, o.rev, o.x0, o.y0, o.x1, o.y1, o.am, o.fs, o.vv = data, rev, x0, y0, x1, y1, am, fs, o.ver
+        stats.moreBuilds = stats.moreBuilds + 1
+      elseif not o.geo then
+        return nil
+      end
+    end
+    local g = o.geo
+    if opts and opts.region and wum.input and wum.input.region then
+      wum.input.region(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
+    end
+    if g.clip and wum.draw.hudClip then wum.draw.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
+    run(g.ops)
+    if g.clip and wum.draw.hudClipEnd then wum.draw.hudClipEnd() end
+    run(g.top)
+    -- hover: a highlight and a tooltip for the cell, bar or point under the cursor
+    local cx, cy
+    if opts and opts.cursor then cx, cy = opts.cursor[1], opts.cursor[2]
+    elseif wum.input and wum.input.cursor then cx, cy = wum.input.cursor() end
+    o.hover = nil
+    if g.hit and cx and cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1 then
+      local h = g.hit(cx, cy)
+      if h then
+        o.hover = h
+        if not h.w then
+          local w = 0
+          for _, s in ipairs(h.lines) do w = max(w, (measure(s, fs))) end
+          h.w = w + 12
+        end
+        local lh = fs + 3
+        local bw, bh = h.w, #h.lines * lh + 8
+        local bx, by = cx + 14, cy + 14
+        if bx + bw > x1 then bx = cx - bw - 14 end
+        if by + bh > y1 then by = cy - bh - 14 end
+        local r = h.rect
+        D.segments({r[1], r[2], r[3], r[2], r[3], r[2], r[3], r[4], r[3], r[4], r[1], r[4], r[1], r[4], r[1], r[2]},
+          col(P.white, 0.9, am), 1.5)
+        D.rects({bx, by, bx + bw, by + bh}, col(P.bg, 0.94, am), {outline = col(P.grid, 1, am), outlineWidth = 1})
+        for k, s in ipairs(h.lines) do
+          text(bx + 6, by + 4 + (k - 1) * lh, s, k == 1 and P.amber or P.white, fs, "left", am)
+        end
+      end
+    end
+    return g
+  end
+
+  -- Right-side axis ticks and horizontal grid: segs for the grid, ops for the labels.
+  local function yAxis(ops, segs, ticks, Y, px0, px1, fs, am, label)
+    for _, v in ipairs(ticks) do
+      local y = floor(Y(v)) + 0.5
+      segs[#segs + 1], segs[#segs + 2], segs[#segs + 3], segs[#segs + 4] = px0, y, px1, y
+      ops[#ops + 1] = {text, px1 + 6, y - fs / 2 - 1, label(v), P.off, fs, "left", am}
+    end
+  end
+
+  ---------------------------------------------------------------- sparklines
+  local SP, spN = {}, 0
+  -- A sparkline of vals (a list of numbers, oldest first) at x, y, w x h (48 x 16): the line, its last point and a
+  -- triangle at the right end that points up or down (last against opts.base, else against the first value). Cached
+  -- per key; a build happens when the values, the position or the alpha change. Returns true when something was drawn.
+  function CHART.spark(key, vals, x, y, w, h, opts)
+    w, h = w or 48, h or 16
+    local n = vals and #vals or 0
+    if n < 2 then return false end
+    local am = opts and opts.alpha or 1
+    local base = opts and opts.base
+    local rev = (opts and opts.rev) or vals.rev
+    local e = SP[key]
+    local first, last = vals[1], vals[n]
+    if not (e and e.vals == vals and e.n == n and e.first == first and e.last == last and e.rev == rev and e.x == x
+        and e.y == y and e.w == w and e.h == h and e.am == am and e.base == base) then
+      if not CHART.takeBuild(0.02) then
+        if not e then return false end
+      else
+        if not e then
+          spN = spN + 1
+          if spN > 600 then SP, spN = {}, 1 end
+        end
+        local lo, hi, a0
+        for i = 1, n do
+          local v = vals[i]
+          if v and v == v then
+            a0 = a0 or v
+            if not lo or v < lo then lo = v end
+            if not hi or v > hi then hi = v end
+          end
+        end
+        if not a0 then return false end
+        local lastV = vals[n]
+        if not (lastV and lastV == lastV) then
+          for i = n, 1, -1 do
+            if vals[i] == vals[i] and vals[i] then lastV = vals[i] break end
+          end
+        end
+        local lineW = w - 8
+        local m = min(n, max(2, floor(lineW)))
+        local pts = {}
+        local prev = a0
+        local span = hi - lo
+        for k = 1, m do
+          local i = 1 + floor((k - 1) * (n - 1) / (m - 1) + 0.5)
+          local v = vals[i]
+          if not (v and v == v) then v = prev end
+          prev = v
+          pts[#pts + 1] = x + (k - 1) / (m - 1) * lineW
+          pts[#pts + 1] = span > 0 and (y + h - 1.5 - (v - lo) / span * (h - 3)) or (y + h / 2)
+        end
+        local ref = base or a0
+        local dir = lastV > ref and 1 or lastV < ref and -1 or 0
+        local rgb = (opts and opts.color) or (dir > 0 and P.up or dir < 0 and P.down or P.off)
+        local ops, gl = {}, {}
+        ops[1] = {D.polyline, pts, col(rgb, 1, am), 1.3}
+        local lx, ly = pts[#pts - 1], pts[#pts]
+        ops[2] = {D.rects, {lx - 1.5, ly - 1.5, lx + 1.5, ly + 1.5}, col(P.white, 1, am), nil}
+        if dir ~= 0 then glyph(gl, x + w - 3, y + h / 2, 3, dir, col(rgb, 1, am)) end
+        if #gl > 0 then ops[3] = {D.tris, gl} end
+        e = {vals = vals, n = n, first = first, last = last, rev = rev, x = x, y = y, w = w, h = h, am = am,
+          base = base, ops = ops, dir = dir}
+        SP[key] = e
+        stats.sparkBuilds = stats.sparkBuilds + 1
+      end
+    end
+    stats.batched, stats.calls = 0, 0
+    run(e.ops)
+    return true, e.dir
+  end
+  function CHART.sparkClear() SP, spN = {}, 0 end
+
+  ---------------------------------------------------------------- legend for the diverging scale
+  local function legend(ops, gl, tris, cx, y, m, fs, am, unit, dec)
+    local w, h = 150, 8
+    local x0 = cx - w / 2
+    local cl, cm, cr = col(RED, 1, am), col(NEUTRAL, 1, am), col(GREEN, 1, am)
+    local xm, y1 = x0 + w / 2, y + h
+    local v = {x0, y, cl, xm, y, cm, x0, y1, cl, xm, y, cm, xm, y1, cm, x0, y1, cl,
+      xm, y, cm, x0 + w, y, cr, xm, y1, cm, x0 + w, y, cr, x0 + w, y1, cr, xm, y1, cm}
+    for i = 1, #v do tris[#tris + 1] = v[i] end
+    ops[#ops + 1] = {D.rects, {x0, y, x0 + w, y1}, 0, {outline = col(P.grid, 1, am), outlineWidth = 1}}
+    local gs = max(3, floor(fs * 0.32))
+    glyph(gl, x0 - 8 - gs, y + h / 2, gs, -1, col(P.down, 1, am))
+    glyph(gl, x0 + w + 8 + gs, y + h / 2, gs, 1, col(P.up, 1, am))
+    ops[#ops + 1] = {text, x0 - 2 * gs - 14, y - 2, "-" .. fmt("%g", m) .. (unit or ""), P.white, fs, "right", am}
+    ops[#ops + 1] = {text, xm, y + h + 2, "0", P.white, fs, "center", am}
+    ops[#ops + 1] = {text, x0 + w + 2 * gs + 14, y - 2, "+" .. fmt("%g", m) .. (unit or ""), P.white, fs, "left", am}
+  end
+
+  ---------------------------------------------------------------- heatmap
+  -- h = {rows = {labels}, cols = {labels}, v = {[r] = {[c] = number or nil}}, max = scale (auto: the 1-2-5 step above
+  -- the largest |v|), dec = 2, unit = "%", text = {[r] = {[c] = string}} optional, rev}. A nil cell (the diagonal of a
+  -- cross matrix) is drawn dark and empty. Each cell shows its signed value with an up or down triangle.
+  local function buildHeat(o, h, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local nr, nc = #h.rows, #h.cols
+    local unit, dec = h.unit or "%", h.dec or 2
+    local m = h.max
+    if not m then
+      local a = 0
+      for r = 1, nr do
+        for c = 1, nc do
+          local v = h.v[r] and h.v[r][c]
+          if v and abs(v) > a then a = abs(v) end
+        end
+      end
+      m = CHART.niceStep(max(a, 1e-9))
+    end
+    local lw = 0
+    for r = 1, nr do lw = max(lw, (measure(h.rows[r], fs))) end
+    lw = lw + 8
+    local hdr = o.noHeader and 0 or fs + 6
+    local legH = o.noLegend and 0 or fs + 16
+    local gx0, gy0, gx1, gy1 = x0 + lw, y0 + hdr, x1, y1 - legH
+    local cw, ch = (gx1 - gx0) / max(1, nc), (gy1 - gy0) / max(1, nr)
+    local ops, top, gl, tris = {}, {}, {}, {}
+    local rects, colors = {}, {}
+    local cells = {}
+    for r = 1, nr do
+      top[#top + 1] = {text, x0 + 2, gy0 + (r - 0.5) * ch - fs / 2, h.rows[r], P.white, fs, "left", am}
+      for c = 1, nc do
+        local v = h.v[r] and h.v[r][c]
+        local cx0, cy0 = gx0 + (c - 1) * cw, gy0 + (r - 1) * ch
+        local n = #rects
+        rects[n + 1], rects[n + 2], rects[n + 3], rects[n + 4] = cx0, cy0, cx0 + cw, cy0 + ch
+        colors[#colors + 1] = col(v and divRgb(v, m) or DIM, 1, am)
+        cells[#cells + 1] = {r = r, c = c, v = v}
+        if v then
+          local s = h.text and h.text[r] and h.text[r][c] or U.fmtChg(v, dec) .. unit
+          local tw = measure(s, fs)
+          if tw + 2 * max(3, floor(fs * 0.32)) + 8 > cw then
+            s = U.fmtChg(v, dec)
+            tw = measure(s, fs)
+          end
+          if tw + 4 <= cw and fs + 2 <= ch then
+            signedText(top, gl, cx0 + cw / 2, cy0 + ch / 2 - fs / 2, s, v, fs, am, P.white,
+              "center")
+          elseif ch >= 8 and cw >= 8 then
+            glyph(gl, cx0 + cw / 2, cy0 + ch / 2, 3, v >= 0 and 1 or -1, col(P.white, 1, am))
+          end
+        end
+      end
+    end
+    for c = 1, nc do
+      local s = h.cols[c]
+      local fit = floor((cw - 2) / (fs * 0.6))
+      if #s > fit then s = s:sub(1, max(1, fit)) end
+      top[#top + 1] = {text, gx0 + (c - 0.5) * cw, y0 + 1, s, P.white, fs, "center", am}
+    end
+    ops[1] = {D.rects, rects, colors, {outline = col(P.bg, 1, am), outlineWidth = 1}}
+    if legH > 0 then legend(top, gl, tris, (gx0 + gx1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
+    if #tris > 0 then top[#top + 1] = {D.tris, tris} end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    local g = {ops = ops, top = top, gx0 = gx0, gy0 = gy0, gx1 = gx1, gy1 = gy1, cw = cw, ch = ch, max = m, cells = cells}
+    g.hit = function(px, py)
+      if px < gx0 or px >= gx1 or py < gy0 or py >= gy1 then return nil end
+      local c, r = floor((px - gx0) / cw) + 1, floor((py - gy0) / ch) + 1
+      local v = h.v[r] and h.v[r][c]
+      if not v then return nil end
+      local cx0, cy0 = gx0 + (c - 1) * cw, gy0 + (r - 1) * ch
+      return {r = r, c = c, v = v, rect = {cx0, cy0, cx0 + cw, cy0 + ch},
+        lines = {h.rows[r] .. " / " .. h.cols[c], U.fmtChg(v, dec) .. unit .. (v > 0 and " up" or v < 0 and " down" or "")}}
+    end
+    return g
+  end
+  function CHART.heat(o, h, x0, y0, x1, y1, opts)
+    return draw(o, h, x0, y0, x1, y1, opts, 0.5, buildHeat)
+  end
+
+  ---------------------------------------------------------------- squarified treemap
+  -- vals: a list of numbers (non-positive and non-finite ones get no cell). Returns out[i] = {x0, y0, x1, y1} for the
+  -- i-th value: areas are in proportion to the values, filling the rectangle x, y, w, h exactly.
+  function CHART.squarify(vals, x, y, w, h)
+    local idx, total = {}, 0
+    for i = 1, #vals do
+      local v = vals[i]
+      if v and v == v and v > 0 and v < math.huge then
+        idx[#idx + 1] = i
+        total = total + v
+      end
+    end
+    table.sort(idx, function(a, b)
+      if vals[a] ~= vals[b] then return vals[a] > vals[b] end
+      return a < b
+    end)
+    local out = {}
+    local m = #idx
+    if m == 0 or not (w > 0 and h > 0) then return out end
+    local scale = w * h / total
+    local rx, ry, rw, rh = x, y, w, h
+    local i = 1
+    while i <= m do
+      local side = min(rw, rh)
+      local s2 = side * side
+      local a1 = vals[idx[i]] * scale
+      local sum, j = a1, i
+      local worst = max(s2 * a1 / (sum * sum), sum * sum / (s2 * a1))
+      while j < m do
+        local a = vals[idx[j + 1]] * scale
+        local ns = sum + a
+        local nw = max(s2 * a1 / (ns * ns), ns * ns / (s2 * a))
+        if nw > worst then break end
+        sum, j, worst = ns, j + 1, nw
+      end
+      if rw >= rh then
+        local cw = j == m and rw or sum / rh
+        local cy = ry
+        for k = i, j do
+          local hh = rh * (vals[idx[k]] * scale) / sum
+          out[idx[k]] = {rx, cy, rx + cw, k == j and ry + rh or cy + hh}
+          cy = cy + hh
+        end
+        rx, rw = rx + cw, rw - cw
+      else
+        local chh = j == m and rh or sum / rw
+        local cx = rx
+        for k = i, j do
+          local ww = rw * (vals[idx[k]] * scale) / sum
+          out[idx[k]] = {cx, ry, k == j and rx + rw or cx + ww, ry + chh}
+          cx = cx + ww
+        end
+        ry, rh = ry + chh, rh - chh
+      end
+      i = j + 1
+    end
+    return out
+  end
+
+  local function itemValue(it)
+    if it.children then
+      local s = 0
+      for _, c in ipairs(it.children) do
+        if c.value and c.value > 0 then s = s + c.value end
+      end
+      return s
+    end
+    return it.value or 0
+  end
+  local function itemChg(it)
+    if it.children then
+      local s, w = 0, 0
+      for _, c in ipairs(it.children) do
+        if c.value and c.value > 0 and c.chg then
+          s, w = s + c.value * c.chg, w + c.value
+        end
+      end
+      return w > 0 and s / w or nil
+    end
+    return it.chg
+  end
+
+  -- tm = {items = {{label, value, chg, children = {{label, value, chg}, ...}}, ...}, max = 3 (full colour at +-3 %),
+  -- dec = 2, unit = "%", rev}. Sectors (items with children) get a header with their weighted change; stocks get their
+  -- label and signed change when the cell is big enough.
+  local function buildTreemap(o, tm, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local m = tm.max or 3
+    local unit, dec = tm.unit or "%", tm.dec or 2
+    local legH = o.noLegend and 0 or fs + 16
+    local ay1 = y1 - legH
+    local vals = {}
+    for i, it in ipairs(tm.items) do vals[i] = itemValue(it) end
+    local grect = CHART.squarify(vals, x0, y0, x1 - x0, ay1 - y0)
+    local ops, top, gl, tris = {}, {}, {}, {}
+    local grects, gcols = {}, {}
+    local lrects, lcols = {}, {}
+    local leaves, groups = {}, {}
+    local function leafLabel(it, r, chg)
+      local w, h = r[3] - r[1], r[4] - r[2]
+      local cx, cy = (r[1] + r[3]) / 2, (r[2] + r[4]) / 2
+      local lab = it.label or ""
+      local size = min(18, floor(min(w / max(1, #lab * 0.62), h * 0.42)))
+      if size < 9 or w < 16 then return end
+      local tw = measure(lab, size)
+      while tw > w - 3 and size > 9 do
+        size = size - 1
+        tw = measure(lab, size)
+      end
+      if tw > w - 3 then return end
+      local s = chg and (U.fmtChg(chg, dec) .. unit)
+      local two = s and h >= size * 2.3 + 4
+      top[#top + 1] = {text, cx, two and (cy - size * 1.1) or (cy - size / 2), lab, P.white, size, "center", am}
+      if two then
+        local ps = max(9, size - 2)
+        if measure(s, ps) + 2 * max(3, floor(ps * 0.32)) + 6 <= w then
+          signedText(top, gl, cx, cy + size * 0.05, s, chg, ps, am, P.white, "center")
+        else
+          s = U.fmtChg(chg, dec)
+          if measure(s, ps) + 8 <= w then signedText(top, gl, cx, cy + size * 0.05, s, chg, ps, am, P.white, "center") end
+        end
+      end
+    end
+    for gi, it in ipairs(tm.items) do
+      local r = grect[gi]
+      if r then
+        if it.children then
+          local gw, gh = r[3] - r[1], r[4] - r[2]
+          local hdr = (gh >= 34 and gw >= 44) and (fs + 4) or 0
+          local gchg = itemChg(it)
+          local n = #grects
+          grects[n + 1], grects[n + 2], grects[n + 3], grects[n + 4] = r[1], r[2], r[3], r[4]
+          gcols[#gcols + 1] = col(P.well, 1, am)
+          groups[#groups + 1] = {item = it, x0 = r[1], y0 = r[2], x1 = r[3], y1 = r[4], chg = gchg}
+          if hdr > 0 then
+            local label = it.label or ""
+            local fit = floor((gw - 6) / (fs * 0.6))
+            top[#top + 1] = {text, r[1] + 4, r[2] + 2, #label > fit and label:sub(1, max(1, fit)) or label, P.amber, fs,
+              "left", am}
+            if gchg then
+              local s = U.fmtChg(gchg, dec) .. unit
+              local lw = measure(label, fs)
+              local sw = measure(s, fs) + 2 * max(3, floor(fs * 0.32)) + 3
+              if lw + sw + 14 < gw then signedText(top, gl, r[3] - 4, r[2] + 2, s, gchg, fs, am, P.white, "right") end
+            end
+          end
+          local cvals = {}
+          for k, c in ipairs(it.children) do cvals[k] = c.value or 0 end
+          local ix0, iy0, ix1, iy1 = r[1] + 1, r[2] + hdr + 1, r[3] - 1, r[4] - 1
+          local crect = CHART.squarify(cvals, ix0, iy0, ix1 - ix0, iy1 - iy0)
+          for k, c in ipairs(it.children) do
+            local cr = crect[k]
+            if cr then
+              local nn = #lrects
+              lrects[nn + 1], lrects[nn + 2], lrects[nn + 3], lrects[nn + 4] = cr[1], cr[2], cr[3], cr[4]
+              lcols[#lcols + 1] = col(divRgb(c.chg, m), 1, am)
+              leaves[#leaves + 1] = {item = c, group = it, x0 = cr[1], y0 = cr[2], x1 = cr[3], y1 = cr[4]}
+              leafLabel(c, cr, c.chg)
+            end
+          end
+        else
+          local nn = #lrects
+          lrects[nn + 1], lrects[nn + 2], lrects[nn + 3], lrects[nn + 4] = r[1], r[2], r[3], r[4]
+          lcols[#lcols + 1] = col(divRgb(it.chg, m), 1, am)
+          leaves[#leaves + 1] = {item = it, x0 = r[1], y0 = r[2], x1 = r[3], y1 = r[4]}
+          leafLabel(it, r, it.chg)
+        end
+      end
+    end
+    if #grects > 0 then ops[#ops + 1] = {D.rects, grects, gcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
+    if #lrects > 0 then ops[#ops + 1] = {D.rects, lrects, lcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
+    if legH > 0 then legend(top, gl, tris, (x0 + x1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
+    if #tris > 0 then top[#top + 1] = {D.tris, tris} end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    local g = {ops = ops, top = top, leaves = leaves, groups = groups, max = m, rect = {x0, y0, x1, ay1}}
+    g.hit = function(px, py)
+      for k = 1, #leaves do
+        local l = leaves[k]
+        if px >= l.x0 and px < l.x1 and py >= l.y0 and py < l.y1 then
+          local c = l.item
+          if not l.lines then
+            l.lines = {c.name and (c.label .. "  " .. c.name) or c.label or "?",
+              (c.value and ("Size " .. U.fmtCompact(c.value)) or "") .. (l.group and ("  " .. (l.group.label or "")) or ""),
+              c.chg and (U.fmtChg(c.chg, dec) .. unit .. (c.chg > 0 and " up" or c.chg < 0 and " down" or "")) or "no change data"}
+          end
+          return {item = c, group = l.group, rect = {l.x0, l.y0, l.x1, l.y1}, lines = l.lines, w = l.w}
+        end
+      end
+      return nil
+    end
+    return g
+  end
+  function CHART.treemap(o, tm, x0, y0, x1, y1, opts)
+    return draw(o, tm, x0, y0, x1, y1, opts, 1, buildTreemap)
+  end
+
+  ---------------------------------------------------------------- yield curve
+  CHART.TENORS = {1, 2, 3, 4, 6, 12, 24, 36, 60, 84, 120, 240, 360}   -- months: the US Treasury par curve
+  function CHART.tenorLabel(mo)
+    if mo < 12 then return fmt("%dM", mo) end
+    return fmt("%dY", mo / 12)
+  end
+  -- 0..1 along the tenor axis: log(1 + months), so the short end gets room.
+  function CHART.tenorFrac(mo, m0, m1)
+    return (log(1 + mo) - log(1 + m0)) / (log(1 + m1) - log(1 + m0))
+  end
+  local function tenorIndex(tenors, mo)
+    for i, t in ipairs(tenors) do
+      if t == mo then return i end
+    end
+  end
+  -- Spreads in basis points of one curve (y by tenor index): 2s10s = 10Y - 2Y, 3m10y = 10Y - 3M. nil when missing.
+  function CHART.spreads(y, tenors)
+    tenors = tenors or CHART.TENORS
+    local i2, i10, i3 = tenorIndex(tenors, 24), tenorIndex(tenors, 120), tenorIndex(tenors, 3)
+    local y10 = i10 and y[i10]
+    local s1 = y10 and i2 and y[i2] and (y10 - y[i2]) * 100
+    local s2 = y10 and i3 and y[i3] and (y10 - y[i3]) * 100
+    return s1, s2
+  end
+
+  -- yc = {tenors = months (default CHART.TENORS), curves = {{label, y = {yield % by tenor index}}, ...}} where the
+  -- first curve is today (amber, solid) and up to 3 more are history (grey, dashed, a different dash each), dec = 2.
+  local function buildYield(o, yc, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local tenors = yc.tenors or CHART.TENORS
+    local nt = #tenors
+    local curves = {}
+    for i = 1, min(4, #yc.curves) do curves[i] = yc.curves[i] end
+    local dec = yc.dec or 2
+    local rowH = fs + 5
+    local tableH = o.noTable and 0 or rowH * 3 + 4
+    local legendH = fs + 8
+    local px0, px1 = x0 + 4, x1 - 40
+    local py0, py1 = y0 + legendH, y1 - tableH - (fs + 8)
+    local lo, hi
+    for _, c in ipairs(curves) do
+      for i = 1, nt do
+        local v = c.y[i]
+        if v and v == v then
+          lo = lo and min(lo, v) or v
+          hi = hi and max(hi, v) or v
+        end
+      end
+    end
+    local ops, top, gl = {}, {}, {}
+    local g = {ops = ops, top = top, clip = {px0, py0, px1, py1}, px0 = px0, py0 = py0, px1 = px1, py1 = py1, xs = {}}
+    if not lo then
+      top[1] = {text, (x0 + x1) / 2, (y0 + y1) / 2 - 8, "No data", P.off, fs + 2, "center", am}
+      return g
+    end
+    local pad = max((hi - lo) * 0.12, 0.05)
+    lo, hi = lo - pad, hi + pad
+    local ph = py1 - py0
+    local function Y(v) return py1 - (v - lo) / (hi - lo) * ph end
+    local ix0, ix1 = px0 + 12, px1 - 12
+    local m0, m1 = tenors[1], tenors[nt]
+    local X = {}
+    for i = 1, nt do X[i] = ix0 + CHART.tenorFrac(tenors[i], m0, m1) * (ix1 - ix0) end
+    g.xs = X
+    g.Y = Y
+    local segs = {}
+    local ticks = CHART.ticks(lo, hi, 5)
+    yAxis(top, segs, ticks.ticks, Y, px0, px1, fs, am, function(v) return fmt("%." .. max(1, ticks.dec) .. "f", v) end)
+    for i = 1, nt do segs[#segs + 1], segs[#segs + 2], segs[#segs + 3], segs[#segs + 4] = floor(X[i]) + 0.5, py0, floor(X[i]) + 0.5, py1 end
+    ops[#ops + 1] = {D.segments, segs, col(P.grid, 0.8, am), 1}
+    -- tenor labels, skipping any that would touch the previous one
+    local lastRight = -1e9
+    for i = 1, nt do
+      local s = CHART.tenorLabel(tenors[i])
+      local w = measure(s, fs)
+      if X[i] - w / 2 > lastRight + 4 then
+        top[#top + 1] = {text, X[i], py1 + 4, s, P.white, fs, "center", am}
+        lastRight = X[i] + w / 2
+      end
+    end
+    -- history first (dashed grey), today last on top
+    for ci = #curves, 1, -1 do
+      local c = curves[ci]
+      local pts = {}
+      for i = 1, nt do
+        local v = c.y[i]
+        if v and v == v then
+          pts[#pts + 1] = X[i]
+          pts[#pts + 1] = Y(v)
+        end
+      end
+      if #pts >= 4 then
+        if ci == 1 then
+          ops[#ops + 1] = {D.polyline, pts, col(P.amber, 1, am), 2, {outline = col(P.black, 0.85, am), outlineWidth = 1.5}}
+          local mk = {}
+          for k = 1, #pts - 1, 2 do
+            mk[#mk + 1], mk[#mk + 2], mk[#mk + 3], mk[#mk + 4] = pts[k] - 2.5, pts[k + 1] - 2.5, pts[k] + 2.5, pts[k + 1] + 2.5
+          end
+          ops[#ops + 1] = {D.rects, mk, col(P.amber, 1, am), {outline = col(P.black, 1, am), outlineWidth = 1}}
+        else
+          local dd = HIST_DASH[ci - 1]
+          ops[#ops + 1] = {D.segments, dashed(pts, dd[1], dd[2], {}), col(HIST_RGB[ci - 1], 1, am), 1.5}
+        end
+      end
+    end
+    -- today's values at 3M, 2Y, 10Y and 30Y
+    local today = curves[1].y
+    for _, mo in ipairs({3, 24, 120, 360}) do
+      local i = tenorIndex(tenors, mo)
+      if i and today[i] then
+        local s = fmt("%." .. dec .. "f", today[i])
+        top[#top + 1] = {text, X[i], Y(today[i]) - fs - 6, s, P.amber, fs, "center", am}
+      end
+    end
+    -- legend row: a sample of each line's dash pattern and its label
+    local lx = x0 + 4
+    for ci, c in ipairs(curves) do
+      local dd = ci == 1 and DASH[1] or HIST_DASH[ci - 1]
+      local rgb = ci == 1 and P.amber or HIST_RGB[ci - 1]
+      local ly = y0 + legendH / 2 - 1
+      top[#top + 1] = {D.segments, dashed({lx, ly, lx + 26, ly}, dd[1], dd[2], {}), col(rgb, 1, am), ci == 1 and 2 or 1.5}
+      top[#top + 1] = {text, lx + 31, y0 + 1, c.label or "", ci == 1 and P.amber or P.white, fs, "left", am}
+      lx = lx + 31 + measure(c.label or "", fs) + 16
+    end
+    -- the spread table: 2s10s and 3m10y in basis points for every curve, with a sign, a triangle and INV when inverted
+    if tableH > 0 then
+      local ty = y1 - tableH + 2
+      local labW = measure("3m10y", fs) + 12
+      local colW = (px1 - px0 - labW) / #curves
+      top[#top + 1] = {text, px0, ty, "Spread", P.off, fs, "left", am}
+      for ci, c in ipairs(curves) do
+        top[#top + 1] = {text, px0 + labW + (ci - 0.5) * colW, ty, c.label or "", ci == 1 and P.amber or P.off, fs, "center", am}
+      end
+      local s1, s2 = {}, {}
+      g.spreads = {}
+      for ci, c in ipairs(curves) do
+        s1[ci], s2[ci] = CHART.spreads(c.y, tenors)
+        g.spreads[ci] = {s2s10s = s1[ci], s3m10y = s2[ci]}
+      end
+      for ri, row in ipairs({{"2s10s", s1}, {"3m10y", s2}}) do
+        local ry = ty + ri * rowH
+        top[#top + 1] = {text, px0, ry, row[1], P.white, fs, "left", am}
+        for ci = 1, #curves do
+          local v = row[2][ci]
+          local cx = px0 + labW + (ci - 0.5) * colW
+          if v then
+            local s = fmt("%+.0f bp", v)
+            if v < 0 then s = s .. " INV" end
+            signedText(top, gl, cx, ry, s, v, fs, am, v < 0 and P.down or P.up, "center")
+          else
+            top[#top + 1] = {text, cx, ry, "-", P.off, fs, "center", am}
+          end
+        end
+      end
+    end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    return g
+  end
+  function CHART.yield(o, yc, x0, y0, x1, y1, opts)
+    return draw(o, yc, x0, y0, x1, y1, opts, 0.5, buildYield)
+  end
+
+  ---------------------------------------------------------------- bars
+  -- b = {labels = {category labels}, series = {{name, v = {numbers, nil allowed}, color = rgb, style = "outline"}, ...},
+  -- signColor (default: true for one series), fmt = function(v) -> string, rev}. Zero is always on the scale and
+  -- negative values hang below it: a solid series draws its negative bars hollow with a minus sign and a down triangle.
+  local function buildBars(o, b, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local nc, ns = #b.labels, #b.series
+    local fv = b.fmt or U.fmtCompact
+    local lo, hi = 0, 0
+    for _, s in ipairs(b.series) do
+      for i = 1, nc do
+        local v = s.v[i]
+        if v and v == v then
+          lo, hi = min(lo, v), max(hi, v)
+        end
+      end
+    end
+    if hi == lo then hi = 1 end
+    local ticks = CHART.ticks(lo, hi, 5)
+    local ops, top, gl = {}, {}, {}
+    local lw = 0
+    for _, v in ipairs(ticks.ticks) do lw = max(lw, (measure(fv(v), fs))) end
+    local legH = ns > 1 and (fs + 8) or 0
+    local px0, px1 = x0 + 4, x1 - lw - 12
+    local py0, py1 = y0 + legH + fs + 6, y1 - fs - 8
+    local span = hi - lo
+    local ph = py1 - py0
+    -- headroom: value labels sit outside the bars
+    local function Y(v) return py1 - fs - 4 - (v - lo) / span * (ph - 2 * (fs + 4)) end
+    local g = {ops = ops, top = top, clip = {px0, py0 - fs - 6, px1, py1 + 1}, px0 = px0, py0 = py0, px1 = px1, py1 = py1,
+      Y = Y, bars = {}, lo = lo, hi = hi}
+    local segs = {}
+    yAxis(top, segs, ticks.ticks, Y, px0, px1, fs, am, fv)
+    ops[#ops + 1] = {D.segments, segs, col(P.grid, 0.8, am), 1}
+    local y0z = floor(Y(0)) + 0.5
+    if lo < 0 then ops[#ops + 1] = {D.segments, {px0, y0z, px1, y0z}, col(P.white, 0.7, am), 1} end
+    local slot = (px1 - px0) / max(1, nc)
+    local gw = slot * 0.72
+    local bw = gw / max(1, ns)
+    local signColor = b.signColor
+    if signColor == nil then signColor = ns == 1 end
+    for si, s in ipairs(b.series) do
+      local rgb = s.color or LINE_RGB[si] or P.white
+      local solid, sc, hollow = {}, {}, {}
+      for i = 1, nc do
+        local v = s.v[i]
+        if v and v == v then
+          local bx = px0 + (i - 1) * slot + (slot - gw) / 2 + (si - 1) * bw
+          local bx1 = bx + max(1, bw - (bw > 4 and 1 or 0))
+          local ya, yb = Y(max(v, 0)), Y(min(v, 0))
+          if yb - ya < 1 then yb = ya + 1 end
+          local c = signColor and (v >= 0 and P.up or P.down) or rgb
+          g.bars[#g.bars + 1] = {si = si, i = i, v = v, x0 = bx, y0 = ya, x1 = bx1, y1 = yb}
+          if s.style == "outline" then
+            hollow[#hollow + 1] = {bx, ya, bx1, yb, c}
+          elseif v < 0 then
+            hollow[#hollow + 1] = {bx, ya, bx1, yb, c}
+          else
+            local n = #solid
+            solid[n + 1], solid[n + 2], solid[n + 3], solid[n + 4] = bx, ya, bx1, yb
+            sc[#sc + 1] = col(c, 1, am)
+          end
+          local str = fv(v)
+          local sw = measure(str, fs)
+          local gs = max(3, floor(fs * 0.32))
+          local withGlyph = v < 0 or signColor
+          local need = sw + (withGlyph and 2 * gs + 3 or 0)
+          if need <= slot / ns * 1.15 or i == nc then
+            local ly = v >= 0 and (Y(v) - fs - 3) or (Y(v) + 3)
+            signedText(top, gl, bx + (bx1 - bx) / 2, ly, str, withGlyph and v or 0, fs, am, v < 0 and P.down or P.white,
+              "center", v >= 0 and P.up or P.down)
+          end
+        end
+      end
+      if #solid > 0 then ops[#ops + 1] = {D.rects, solid, sc, {outline = col(P.black, 0.7, am), outlineWidth = 1}} end
+      -- hollow bars (negative values, previous-period series): a faint fill and a full-colour outline, one call per colour
+      local byColor = {}
+      local order = {}
+      for _, hb in ipairs(hollow) do
+        local e = byColor[hb[5]]
+        if not e then
+          e = {}
+          byColor[hb[5]] = e
+          order[#order + 1] = hb[5]
+        end
+        local n = #e
+        e[n + 1], e[n + 2], e[n + 3], e[n + 4] = hb[1], hb[2], hb[3], hb[4]
+      end
+      for _, c in ipairs(order) do
+        ops[#ops + 1] = {D.rects, byColor[c], col(c, 0.22, am), {outline = col(c, 1, am), outlineWidth = 1.5}}
+      end
+      -- legend
+      if ns > 1 then
+        local lx = x0 + 4
+        for k = 1, si - 1 do lx = lx + 14 + measure(b.series[k].name or "", fs) + 14 end
+        top[#top + 1] = {D.rects, {lx, y0 + 3, lx + 10, y0 + 3 + fs - 2}, s.style == "outline" and col(rgb, 0.22, am) or col(rgb, 1, am),
+          {outline = col(rgb, 1, am), outlineWidth = 1.5}}
+        top[#top + 1] = {text, lx + 14, y0 + 1, s.name or "", P.white, fs, "left", am}
+      end
+    end
+    local lastRight = -1e9
+    for i = 1, nc do
+      local s = b.labels[i]
+      local w = measure(s, fs)
+      local cx = px0 + (i - 0.5) * slot
+      if cx - w / 2 > lastRight + 4 then
+        top[#top + 1] = {text, cx, py1 + 3, s, P.white, fs, "center", am}
+        lastRight = cx + w / 2
+      end
+    end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    g.hit = function(px, py)
+      for k = 1, #g.bars do
+        local r = g.bars[k]
+        if px >= px0 + (r.i - 1) * slot and px < px0 + r.i * slot then
+          if px >= r.x0 - 1 and px <= r.x1 + 1 then
+            return {bar = r, rect = {r.x0, r.y0, r.x1, r.y1},
+              lines = {b.labels[r.i], (b.series[r.si].name or "") .. "  " .. fv(r.v)}}
+          end
+        end
+      end
+      return nil
+    end
+    return g
+  end
+  function CHART.bars(o, b, x0, y0, x1, y1, opts)
+    return draw(o, b, x0, y0, x1, y1, opts, 0.5, buildBars)
+  end
+
+  ---------------------------------------------------------------- step chart (funding timeline)
+  -- s = {t = {unix s}, v = {the running total after each event}, labels = {name of each event}, unit = "$", rev,
+  -- tEnd = right edge}. The line holds its value until the next event; each event gets a marker, its name and its
+  -- signed change with a triangle.
+  local function buildSteps(o, s, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local n = #s.t
+    local fv = s.fmt or U.fmtCompact
+    local ops, top, gl = {}, {}, {}
+    local g = {ops = ops, top = top}
+    if n == 0 then
+      top[1] = {text, (x0 + x1) / 2, (y0 + y1) / 2 - 8, "No data", P.off, fs + 2, "center", am}
+      return g
+    end
+    local vmax = 0
+    for i = 1, n do vmax = max(vmax, s.v[i]) end
+    if vmax <= 0 then vmax = 1 end
+    local tEnd = s.tEnd or (s.t[n] + max((s.t[n] - s.t[1]) * 0.1, 86400 * 90))
+    local tA = s.t[1] - (tEnd - s.t[1]) * 0.03
+    local top0 = vmax * 1.25
+    local ticks = CHART.ticks(0, top0, 5)
+    local lw = 0
+    for _, v in ipairs(ticks.ticks) do lw = max(lw, (measure((s.unit or "") .. fv(v), fs))) end
+    local px0, px1 = x0 + 4, x1 - lw - 12
+    local py0, py1 = y0 + 4, y1 - fs - 8
+    local function X(t) return px0 + (t - tA) / (tEnd - tA) * (px1 - px0) end
+    local function Y(v) return py1 - v / top0 * (py1 - py0) end
+    g.px0, g.py0, g.px1, g.py1, g.X, g.Y = px0, py0, px1, py1, X, Y
+    g.clip = {px0, py0, px1, py1 + 1}
+    local segs = {}
+    yAxis(top, segs, ticks.ticks, Y, px0, px1, fs, am, function(v) return (s.unit or "") .. fv(v) end)
+    ops[#ops + 1] = {D.segments, segs, col(P.grid, 0.8, am), 1}
+    local dt = CHART.dateTicks(tA, tEnd, max(2, floor((px1 - px0) / 70)))
+    local vs = {}
+    for _, k in ipairs(dt) do
+      local x = floor(X(k.t)) + 0.5
+      vs[#vs + 1], vs[#vs + 2], vs[#vs + 3], vs[#vs + 4] = x, py0, x, py1
+      top[#top + 1] = {text, x, py1 + 4, k.label, k.major and P.white or P.off, fs, "center", am}
+    end
+    ops[#ops + 1] = {D.segments, vs, col(P.grid, 0.5, am), 1}
+    -- the fill under each step, the stepped line, the markers
+    local fills, pts = {}, {X(s.t[1]), Y(0)}
+    for i = 1, n do
+      local xa = X(s.t[i])
+      local xb = X(i < n and s.t[i + 1] or tEnd)
+      local fn = #fills
+      fills[fn + 1], fills[fn + 2], fills[fn + 3], fills[fn + 4] = xa, Y(s.v[i]), xb, Y(0)
+      if i > 1 then
+        pts[#pts + 1], pts[#pts + 2] = xa, Y(s.v[i - 1])
+      end
+      pts[#pts + 1], pts[#pts + 2] = xa, Y(s.v[i])
+    end
+    pts[#pts + 1], pts[#pts + 2] = X(tEnd), Y(s.v[n])
+    ops[#ops + 1] = {D.rects, fills, col(P.amber, 0.14, am)}
+    ops[#ops + 1] = {D.polyline, pts, col(P.amber, 1, am), 2, {outline = col(P.black, 0.85, am), outlineWidth = 1.5}}
+    local mk = {}
+    g.events = {}
+    local lanes = {-1e9, -1e9}
+    for i = 1, n do
+      local mx, my = X(s.t[i]), Y(s.v[i])
+      mk[#mk + 1], mk[#mk + 2], mk[#mk + 3], mk[#mk + 4] = mx - 3, my - 3, mx + 3, my + 3
+      g.events[i] = {x = mx, y = my}
+    end
+    ops[#ops + 1] = {D.rects, mk, col(P.white, 1, am), {outline = col(P.black, 1, am), outlineWidth = 1}}
+    for i = 1, n do
+      local mx, my = X(s.t[i]), Y(s.v[i])
+      local lab = s.labels and s.labels[i] or ""
+      local delta = s.v[i] - (i > 1 and s.v[i - 1] or 0)
+      local ds = (s.unit or "") .. U.fmtCompact(abs(delta))
+      ds = (delta < 0 and "-" or "+") .. ds
+      local w = max(measure(lab, fs), measure(ds, fs) + 2 * max(3, floor(fs * 0.32)) + 3) + 6
+      local lane
+      for l = 1, 2 do
+        if mx - w / 2 > lanes[l] then lane = l break end
+      end
+      if lane then
+        lanes[lane] = mx + w / 2
+        local ly = my - 2 * (fs + 3) - 6 - (lane - 1) * (2 * fs + 8)
+        if ly < py0 then ly = py0 end
+        local cx = U.clamp(mx, px0 + w / 2, px1 - w / 2)
+        top[#top + 1] = {text, cx, ly, lab, P.white, fs, "center", am}
+        signedText(top, gl, cx, ly + fs + 2, ds, delta, fs, am, delta < 0 and P.down or P.up, "center")
+      end
+    end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    return g
+  end
+  function CHART.steps(o, s, x0, y0, x1, y1, opts)
+    return draw(o, s, x0, y0, x1, y1, opts, 0.3, buildSteps)
+  end
+
+  ---------------------------------------------------------------- comparison rebased to 100
+  local function firstAtOrAfter(ts, t)
+    local lo, hi = 1, #ts + 1
+    while lo < hi do
+      local mid = (lo + hi) // 2
+      if ts[mid] >= t then hi = mid else lo = mid + 1 end
+    end
+    return lo
+  end
+  -- Returns the rebased values of one series from tStart: ts (the times kept) and ys (close / base * 100).
+  function CHART.rebase(sr, tStart)
+    local i0 = firstAtOrAfter(sr.t, tStart)
+    local ts, ys = {}, {}
+    local base
+    for i = i0, #sr.t do
+      local v = sr.c[i]
+      if v and v == v and v ~= 0 then
+        base = base or v
+        ts[#ts + 1], ys[#ys + 1] = sr.t[i], v / base * 100
+      end
+    end
+    return ts, ys
+  end
+
+  -- c = {series = {{label, t = {unix s}, c = {closes}}, ...} (the first 5), from = unix s (optional), rev}. Every line
+  -- starts at 100 on the latest first date of all series (or c.from). Lines differ by colour AND dash pattern, and the
+  -- right gutter lists each last value with its signed change and a triangle.
+  local function buildComp(o, c, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local ns = min(5, #c.series)
+    local ops, top, gl = {}, {}, {}
+    local g = {ops = ops, top = top, lines = {}}
+    local tStart = c.from or -math.huge
+    local tEnd = -math.huge
+    for i = 1, ns do
+      local sr = c.series[i]
+      if #sr.t > 0 then
+        tStart = max(tStart, sr.t[1])
+        tEnd = max(tEnd, sr.t[#sr.t])
+      end
+    end
+    if ns == 0 or tEnd == -math.huge or not (tEnd > tStart) then
+      top[1] = {text, (x0 + x1) / 2, (y0 + y1) / 2 - 8, "No data", P.off, fs + 2, "center", am}
+      return g
+    end
+    local data = {}
+    local lo, hi = 100, 100
+    for i = 1, ns do
+      local ts, ys = CHART.rebase(c.series[i], tStart)
+      data[i] = {ts, ys}
+      for _, v in ipairs(ys) do
+        lo, hi = min(lo, v), max(hi, v)
+      end
+    end
+    local gut = 0
+    local endTxt = {}
+    for i = 1, ns do
+      local ys = data[i][2]
+      local pct = #ys > 0 and ys[#ys] - 100 or nil
+      endTxt[i] = pct and U.fmtChg(pct, 1) .. "%" or "-"
+      local w = measure(c.series[i].label or "", fs) + measure(endTxt[i], fs) + 2 * max(3, floor(fs * 0.32)) + 36
+      gut = max(gut, w)
+    end
+    local lw = 0
+    local pad = (hi - lo) * 0.06
+    lo, hi = lo - pad, hi + pad
+    local ticks = CHART.ticks(lo, hi, 6)
+    for _, v in ipairs(ticks.ticks) do lw = max(lw, (measure(fmt("%.0f", v), fs))) end
+    local px0 = x0 + 4
+    local px1 = x1 - gut - lw - 10
+    local py0, py1 = y0 + 4, y1 - fs - 8
+    local function X(t) return px0 + (t - tStart) / (tEnd - tStart) * (px1 - px0) end
+    local function Y(v) return py1 - (v - lo) / (hi - lo) * (py1 - py0) end
+    g.px0, g.py0, g.px1, g.py1, g.X, g.Y, g.tStart, g.tEnd = px0, py0, px1, py1, X, Y, tStart, tEnd
+    g.clip = {px0, py0, px1, py1 + 1}
+    local segs = {}
+    for _, v in ipairs(ticks.ticks) do
+      local y = floor(Y(v)) + 0.5
+      segs[#segs + 1], segs[#segs + 2], segs[#segs + 3], segs[#segs + 4] = px0, y, px1, y
+      top[#top + 1] = {text, px1 + 6, y - fs / 2 - 1, fmt("%.0f", v), P.off, fs, "left", am}
+    end
+    ops[#ops + 1] = {D.segments, segs, col(P.grid, 0.8, am), 1}
+    local vs = {}
+    for _, k in ipairs(CHART.dateTicks(tStart, tEnd, max(2, floor((px1 - px0) / 70)))) do
+      local x = floor(X(k.t)) + 0.5
+      vs[#vs + 1], vs[#vs + 2], vs[#vs + 3], vs[#vs + 4] = x, py0, x, py1
+      top[#top + 1] = {text, x, py1 + 4, k.label, k.major and P.white or P.off, fs, "center", am}
+    end
+    ops[#ops + 1] = {D.segments, vs, col(P.grid, 0.5, am), 1}
+    -- the 100 line
+    local y100 = floor(Y(100)) + 0.5
+    ops[#ops + 1] = {D.segments, dashed({px0, y100, px1, y100}, 4, 4, {}), col(P.white, 0.6, am), 1}
+    local ends = {}
+    for i = ns, 1, -1 do
+      local ts, ys = data[i][1], data[i][2]
+      local cnt = #ys
+      if cnt >= 1 then
+        local stride = max(1, ceil(cnt / max(1, px1 - px0)))
+        local pts = {}
+        for k = 1, cnt, stride do
+          pts[#pts + 1], pts[#pts + 2] = X(ts[k]), Y(ys[k])
+        end
+        if (cnt - 1) % stride ~= 0 then pts[#pts + 1], pts[#pts + 2] = X(ts[cnt]), Y(ys[cnt]) end
+        local rgb = LINE_RGB[i]
+        local dd = DASH[i]
+        if #pts >= 4 then
+          if dd[2] == 0 then
+            ops[#ops + 1] = {D.polyline, pts, col(rgb, 1, am), 2.2, {outline = col(P.black, 0.85, am), outlineWidth = 1.5}}
+          else
+            ops[#ops + 1] = {D.segments, dashed(pts, dd[1], dd[2], {}), col(rgb, 1, am), 1.8}
+          end
+        end
+        ends[#ends + 1] = {i = i, y = Y(ys[cnt]), pct = ys[cnt] - 100, ys = ys}
+        g.lines[i] = {label = c.series[i].label, last = ys[cnt], pct = ys[cnt] - 100, n = cnt, color = rgb, dash = dd}
+      end
+    end
+    -- the gutter: sorted by height and pushed apart so the labels do not overlap
+    table.sort(ends, function(a, b) return a.y < b.y end)
+    local lh = fs + 4
+    local prev = -1e9
+    for _, e in ipairs(ends) do
+      local ly = max(e.y, prev + lh, py0 + lh / 2)
+      e.ly = ly
+      prev = ly
+    end
+    for k = #ends, 1, -1 do
+      local e = ends[k]
+      local lim = (ends[k + 1] and ends[k + 1].ly - lh or py1 + lh)
+      if e.ly > lim then e.ly = lim end
+    end
+    local gx = px1 + lw + 14
+    for _, e in ipairs(ends) do
+      local rgb, dd = LINE_RGB[e.i], DASH[e.i]
+      top[#top + 1] = {D.segments, dashed({gx, e.ly, gx + 18, e.ly}, dd[1], dd[2], {}), col(rgb, 1, am), 2}
+      top[#top + 1] = {text, gx + 22, e.ly - fs / 2 - 1, c.series[e.i].label or "", rgb, fs, "left", am}
+      local lx = gx + 22 + measure(c.series[e.i].label or "", fs) + 6
+      signedText(top, gl, lx, e.ly - fs / 2 - 1, U.fmtChg(e.pct, 1) .. "%", e.pct, fs, am, e.pct < 0 and P.down or P.up, "left")
+    end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    return g
+  end
+  function CHART.comp(o, c, x0, y0, x1, y1, opts)
+    return draw(o, c, x0, y0, x1, y1, opts, 0.7, buildComp)
+  end
+
+  ---------------------------------------------------------------- RV scatter
+  local GROUP_RGB = {P.cyan, P.violet, P.yellow, P.white, P.off}
+  -- A marker shape (kind 1 circle, 2 square, 3 triangle up, 4 triangle down, 5 diamond), radius r, as triangles in gl.
+  local function shape(gl, cx, cy, r, kind, rgba)
+    local function tri(ax, ay, bx, by, cx2, cy2)
+      local n = #gl
+      gl[n + 1], gl[n + 2], gl[n + 3] = ax, ay, rgba
+      gl[n + 4], gl[n + 5], gl[n + 6] = bx, by, rgba
+      gl[n + 7], gl[n + 8], gl[n + 9] = cx2, cy2, rgba
+    end
+    if kind == 2 then
+      tri(cx - r, cy - r, cx + r, cy - r, cx - r, cy + r)
+      tri(cx + r, cy - r, cx + r, cy + r, cx - r, cy + r)
+    elseif kind == 3 then tri(cx, cy - r, cx - r, cy + r * 0.8, cx + r, cy + r * 0.8)
+    elseif kind == 4 then tri(cx - r, cy - r * 0.8, cx + r, cy - r * 0.8, cx, cy + r)
+    elseif kind == 5 then
+      tri(cx, cy - r, cx + r, cy, cx, cy + r)
+      tri(cx, cy - r, cx, cy + r, cx - r, cy)
+    else
+      local k = 0.7071 * r
+      local ring = {cx + r, cy, cx + k, cy + k, cx, cy + r, cx - k, cy + k, cx - r, cy, cx - k, cy - k, cx, cy - r,
+        cx + k, cy - k}
+      for i = 1, 16, 2 do
+        local j = (i + 1) % 16 + 1
+        tri(cx, cy, ring[i], ring[i + 1], ring[j], ring[j + 1])
+      end
+    end
+  end
+
+  -- s = {points = {{label, x, y, group = 1..5, subject = true}, ...}, groups = {names}, xlabel, ylabel,
+  -- xfmt, yfmt (functions), fit = true (least squares line and R squared), median = true, rev}. Groups differ by
+  -- colour and marker shape; the subject is amber and larger; with a fit, the subject's label carries the signed gap
+  -- to the line and a triangle (above or below).
+  local function buildScatter(o, s, x0, y0, x1, y1, am)
+    local fs = o.fontSize
+    local pts = s.points
+    local n = min(#pts, 120)
+    local xf = s.xfmt or function(v) return fmt("%.4g", v) end
+    local yf = s.yfmt or function(v) return fmt("%.4g", v) end
+    local ops, top, gl = {}, {}, {}
+    local g = {ops = ops, top = top, dots = {}}
+    local xlo, xhi, ylo, yhi
+    for i = 1, n do
+      local p = pts[i]
+      if p.x and p.y and p.x == p.x and p.y == p.y then
+        xlo, xhi = xlo and min(xlo, p.x) or p.x, xhi and max(xhi, p.x) or p.x
+        ylo, yhi = ylo and min(ylo, p.y) or p.y, yhi and max(yhi, p.y) or p.y
+      end
+    end
+    if not xlo then
+      top[1] = {text, (x0 + x1) / 2, (y0 + y1) / 2 - 8, "No data", P.off, fs + 2, "center", am}
+      return g
+    end
+    local px, py = (xhi - xlo) * 0.08, (yhi - ylo) * 0.08
+    if px == 0 then px = max(abs(xlo) * 0.05, 1) end
+    if py == 0 then py = max(abs(ylo) * 0.05, 1) end
+    xlo, xhi, ylo, yhi = xlo - px, xhi + px, ylo - py, yhi + py
+    local yt, xt = CHART.ticks(ylo, yhi, 6), CHART.ticks(xlo, xhi, 7)
+    local lw = 0
+    for _, v in ipairs(yt.ticks) do lw = max(lw, (measure(yf(v), fs))) end
+    local ng = s.groups and #s.groups or 0
+    local legH = ng > 0 and (fs + 8) or 0
+    local px0, px1 = x0 + 4, x1 - lw - 12
+    local py0, py1 = y0 + legH + 4, y1 - 2 * fs - 14
+    local function X(v) return px0 + (v - xlo) / (xhi - xlo) * (px1 - px0) end
+    local function Y(v) return py1 - (v - ylo) / (yhi - ylo) * (py1 - py0) end
+    g.px0, g.py0, g.px1, g.py1, g.X, g.Y = px0, py0, px1, py1, X, Y
+    g.clip = {px0, py0, px1, py1}
+    local segs = {}
+    yAxis(top, segs, yt.ticks, Y, px0, px1, fs, am, yf)
+    for _, v in ipairs(xt.ticks) do
+      local x = floor(X(v)) + 0.5
+      segs[#segs + 1], segs[#segs + 2], segs[#segs + 3], segs[#segs + 4] = x, py0, x, py1
+      top[#top + 1] = {text, x, py1 + 4, xf(v), P.off, fs, "center", am}
+    end
+    ops[#ops + 1] = {D.segments, segs, col(P.grid, 0.8, am), 1}
+    if s.xlabel then top[#top + 1] = {text, (px0 + px1) / 2, py1 + fs + 8, s.xlabel, P.white, fs, "center", am} end
+    -- the fit
+    local sx, sy, sxx, sxy, syy, cnt = 0, 0, 0, 0, 0, 0
+    for i = 1, n do
+      local p = pts[i]
+      if p.x and p.y and p.x == p.x and p.y == p.y then
+        sx, sy, sxx, sxy, syy, cnt = sx + p.x, sy + p.y, sxx + p.x * p.x, sxy + p.x * p.y, syy + p.y * p.y, cnt + 1
+      end
+    end
+    local slope, icpt, r2
+    if s.fit and cnt >= 3 then
+      local den = cnt * sxx - sx * sx
+      if abs(den) > 1e-12 then
+        slope = (cnt * sxy - sx * sy) / den
+        icpt = (sy - slope * sx) / cnt
+        local vy = cnt * syy - sy * sy
+        r2 = vy > 1e-12 and (cnt * sxy - sx * sy) ^ 2 / (den * vy) or 1
+        local fa = {X(xlo), Y(icpt + slope * xlo), X(xhi), Y(icpt + slope * xhi)}
+        ops[#ops + 1] = {D.segments, dashed(fa, 8, 4, {}), col(P.white, 0.85, am), 1.5}
+        g.fit = {slope = slope, intercept = icpt, r2 = r2}
+        top[#top + 1] = {text, px1 - 4, py0 + 3, fmt("fit R2 %.2f", r2), P.white, fs, "right", am}
+      end
+    end
+    if s.median and cnt >= 2 then
+      local xs, ys = {}, {}
+      for i = 1, n do
+        if pts[i].x and pts[i].y then
+          xs[#xs + 1], ys[#ys + 1] = pts[i].x, pts[i].y
+        end
+      end
+      table.sort(xs)
+      table.sort(ys)
+      local mx, my = xs[(#xs + 1) // 2], ys[(#ys + 1) // 2]
+      local dm = dashed({X(mx), py0, X(mx), py1}, 2, 4, {})
+      dashed({px0, Y(my), px1, Y(my)}, 2, 4, dm)
+      ops[#ops + 1] = {D.segments, dm, col(P.off, 0.9, am), 1}
+    end
+    -- the markers: group shapes first, the subject on top with a dark ring
+    local placed = {}
+    local order = {}
+    for i = 1, n do order[i] = i end
+    table.sort(order, function(a, b)
+      local sa, sb = pts[a].subject and 1 or 0, pts[b].subject and 1 or 0
+      if sa ~= sb then return sa < sb end
+      return a < b
+    end)
+    local tris = {}
+    for _, i in ipairs(order) do
+      local p = pts[i]
+      if p.x and p.y and p.x == p.x and p.y == p.y then
+        local cx, cy = X(p.x), Y(p.y)
+        local grp = p.group or 1
+        local r = p.subject and ceil(fs * 0.55) or ceil(fs * 0.36)
+        if p.subject then shape(tris, cx, cy, r + 2, ((grp - 1) % 5) + 1, col(P.black, 1, am)) end
+        shape(tris, cx, cy, r, ((grp - 1) % 5) + 1, col(p.subject and P.amber or GROUP_RGB[((grp - 1) % 5) + 1], 1, am))
+        g.dots[#g.dots + 1] = {i = i, x = cx, y = cy, r = r + 3}
+        placed[#placed + 1] = {cx - r, cy - r, cx + r, cy + r}
+      end
+    end
+    ops[#ops + 1] = {D.tris, tris}
+    -- labels, declutterred: right, left, above, below of the marker; the first spot that is free
+    local function free(x, y, w, h)
+      if x < px0 or x + w > px1 + lw or y < py0 or y + h > py1 then return false end
+      for _, r in ipairs(placed) do
+        if x < r[3] and x + w > r[1] and y < r[4] and y + h > r[2] then return false end
+      end
+      return true
+    end
+    for _, d in ipairs(g.dots) do
+      local p = pts[d.i]
+      local lab = p.label
+      if lab and lab ~= "" then
+        local gap = ""
+        local dir = 0
+        if p.subject and slope then
+          local resid = p.y - (icpt + slope * p.x)
+          gap = " " .. U.fmtChg(resid, 2)
+          dir = resid > 0 and 1 or resid < 0 and -1 or 0
+        end
+        local w = measure(lab .. gap, fs) + (dir ~= 0 and 2 * max(3, floor(fs * 0.32)) + 3 or 0) + 2
+        local h = fs + 2
+        local spots = {{d.x + d.r, d.y - h / 2}, {d.x - d.r - w, d.y - h / 2}, {d.x - w / 2, d.y - d.r - h},
+          {d.x - w / 2, d.y + d.r}}
+        for _, sp in ipairs(spots) do
+          if free(sp[1], sp[2], w, h) then
+            placed[#placed + 1] = {sp[1], sp[2], sp[1] + w, sp[2] + h}
+            if dir ~= 0 then
+              top[#top + 1] = {text, sp[1], sp[2], lab, p.subject and P.amber or P.white, fs, "left", am}
+              signedText(top, gl, sp[1] + measure(lab, fs) + 4, sp[2], gap:sub(2), dir, fs, am, dir > 0 and P.up or P.down, "left")
+            else
+              top[#top + 1] = {text, sp[1] + 1, sp[2], lab, p.subject and P.amber or P.white, fs, "left", am}
+            end
+            break
+          end
+        end
+      end
+    end
+    -- the legend: each group's marker shape and name
+    if ng > 0 then
+      local lx = x0 + 4
+      for gi = 1, ng do
+        shape(gl, lx + 5, y0 + legH / 2, 4, ((gi - 1) % 5) + 1, col(GROUP_RGB[((gi - 1) % 5) + 1], 1, am))
+        top[#top + 1] = {text, lx + 13, y0 + 1, s.groups[gi], P.white, fs, "left", am}
+        lx = lx + 13 + measure(s.groups[gi], fs) + 14
+      end
+    end
+    if s.ylabel then top[#top + 1] = {text, x1 - 2, y0 + 1, s.ylabel, P.off, fs, "right", am} end
+    if #gl > 0 then top[#top + 1] = {D.tris, gl} end
+    g.hit = function(cx, cy)
+      for _, d in ipairs(g.dots) do
+        if abs(cx - d.x) <= d.r and abs(cy - d.y) <= d.r then
+          local p = pts[d.i]
+          return {point = p, rect = {d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r},
+            lines = {p.label or "?", (s.xlabel or "x") .. " " .. xf(p.x), (s.ylabel or "y") .. " " .. yf(p.y)}}
+        end
+      end
+      return nil
+    end
+    return g
+  end
+  function CHART.scatter(o, s, x0, y0, x1, y1, opts)
+    return draw(o, s, x0, y0, x1, y1, opts, 0.5, buildScatter)
+  end
+
+  ---------------------------------------------------------------- debug: demo data and a sheet
+  -- Deterministic demo data for the in-game check (CHOAM.debugMore), never shown to players. Titles say "demo data".
+  local function lcg(seed)
+    local st = seed
+    return function()
+      st = (st * 1103515245 + 12345) % 2147483648
+      return st / 2147483648
+    end
+  end
+  local DEMO = {}
+  CHART.demo2 = DEMO
+  local SECTORS = {
+    {"Technology", {{"NVDA", 4.3}, {"MSFT", 3.9}, {"AAPL", 3.8}, {"AVGO", 1.4}, {"ORCL", 0.6}, {"CRM", 0.3}, {"AMD", 0.3}, {"CSCO", 0.3}, {"ADBE", 0.2}, {"IBM", 0.25}, {"QCOM", 0.18}, {"TXN", 0.17}}},
+    {"Financials", {{"JPM", 0.8}, {"V", 0.65}, {"MA", 0.5}, {"BAC", 0.34}, {"WFC", 0.26}, {"GS", 0.2}, {"MS", 0.2}, {"AXP", 0.2}, {"C", 0.17}, {"BLK", 0.16}}},
+    {"Comm. Services", {{"GOOGL", 3.4}, {"META", 1.8}, {"NFLX", 0.5}, {"DIS", 0.2}, {"CMCSA", 0.14}, {"T", 0.2}, {"VZ", 0.18}}},
+    {"Cons. Discr.", {{"AMZN", 2.4}, {"TSLA", 1.3}, {"HD", 0.4}, {"MCD", 0.22}, {"NKE", 0.12}, {"LOW", 0.14}, {"BKNG", 0.17}}},
+    {"Health Care", {{"LLY", 0.9}, {"JNJ", 0.45}, {"ABBV", 0.38}, {"UNH", 0.3}, {"MRK", 0.22}, {"TMO", 0.2}, {"ABT", 0.22}, {"PFE", 0.14}, {"AMGN", 0.16}}},
+    {"Cons. Staples", {{"WMT", 0.75}, {"COST", 0.42}, {"PG", 0.38}, {"KO", 0.3}, {"PEP", 0.2}, {"PM", 0.25}, {"MO", 0.1}}},
+    {"Industrials", {{"GE", 0.3}, {"CAT", 0.25}, {"RTX", 0.2}, {"HON", 0.15}, {"UNP", 0.14}, {"BA", 0.14}, {"LMT", 0.12}, {"DE", 0.12}}},
+    {"Energy", {{"XOM", 0.5}, {"CVX", 0.28}, {"COP", 0.12}, {"SLB", 0.06}}},
+    {"Utilities", {{"NEE", 0.15}, {"SO", 0.1}, {"DUK", 0.09}}},
+    {"Materials", {{"LIN", 0.2}, {"SHW", 0.09}, {"FCX", 0.06}}},
+    {"Real Estate", {{"PLD", 0.1}, {"AMT", 0.09}, {"EQIX", 0.08}}},
+  }
+  function DEMO.imap()
+    local rnd = lcg(11)
+    local items = {}
+    for _, sec in ipairs(SECTORS) do
+      local ch = {}
+      local drift = (rnd() - 0.5) * 2.4
+      for _, st in ipairs(sec[2]) do
+        ch[#ch + 1] = {label = st[1], value = st[2] * 1e12, chg = drift + (rnd() - 0.5) * 3.6}
+      end
+      items[#items + 1] = {label = sec[1], children = ch}
+    end
+    return {items = items, max = 3}
+  end
+  function DEMO.fxc()
+    local cur = {"USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "CNY"}
+    local rnd = lcg(5)
+    local mv = {}
+    for i = 1, #cur do mv[i] = i == 1 and 0 or (rnd() - 0.5) * 1.6 end
+    local v = {}
+    for r = 1, #cur do
+      v[r] = {}
+      for c = 1, #cur do
+        if r ~= c then v[r][c] = mv[r] - mv[c] end
+      end
+    end
+    return {rows = cur, cols = cur, v = v, max = 1}
+  end
+  function DEMO.gc()
+    local base = {4.35, 4.33, 4.30, 4.25, 4.12, 3.95, 3.75, 3.70, 3.72, 3.85, 3.98, 4.40, 4.50}
+    local function shift(d, tilt)
+      local y = {}
+      for i, v in ipairs(base) do y[i] = v + d + tilt * (i - 6) / 7 end
+      return y
+    end
+    return {curves = {{label = "Today", y = base}, {label = "1W", y = shift(0.06, 0.05)},
+      {label = "1M", y = shift(0.22, -0.04)}, {label = "1Y", y = shift(0.65, -0.52)}}}
+  end
+  function DEMO.fa(neg)
+    local rnd = lcg(3)
+    local labels, rev, ni = {}, {}, {}
+    local q = {"Q1 25", "Q2 25", "Q3 25", "Q4 25", "Q1 26", "Q2 26", "Q3 26", "Q4 26"}
+    for i = 1, 8 do
+      labels[i] = q[i]
+      rev[i] = (26 + i * 3.4 + rnd() * 2) * 1e9
+      ni[i] = rev[i] * (0.48 + rnd() * 0.08)
+    end
+    if neg then ni[3], ni[6] = -2.2e9, -0.8e9 end
+    return {labels = labels, series = {{name = "Revenue", v = rev, color = P.amber}, {name = "Net income", v = ni, color = P.cyan}}}
+  end
+  function DEMO.eco()
+    local labels = {"Jun", "Jul", "Aug", "Sep", "Oct", "Nov"}
+    local act = {0.4, -0.3, 0.2, -0.1, 0.3, -0.2}
+    local prev = {0.3, 0.4, -0.3, 0.2, -0.1, 0.3}
+    return {labels = labels, signColor = false, fmt = function(v) return fmt("%+.1f", v) end,
+      series = {{name = "Actual", v = act, color = P.amber}, {name = "Previous", v = prev, color = P.off, style = "outline"}}}
+  end
+  function DEMO.comp()
+    local now = os.time()
+    local out = {series = {}}
+    for i, d in ipairs({{"NVDA", 120, 20261126}, {"AMD", 140, 77}, {"ANT", 90, 9001}}) do
+      local sr = CHART.demoSeries("1Y", now, d[2], d[3])
+      out.series[i] = {label = d[1], t = sr.t, c = sr.c}
+    end
+    return out
+  end
+  function DEMO.steps()
+    local function ts(y, m) return U.nyToUtc(y, m, 15, 12, 0, 0) end
+    return {t = {ts(2021, 5), ts(2022, 4), ts(2023, 3), ts(2023, 10), ts(2025, 3), ts(2026, 2)},
+      v = {0.12e9, 0.7e9, 1.5e9, 5.5e9, 14e9, 28e9},
+      labels = {"Series A", "Series B", "Series C", "Strategic", "Series D", "Series E"}, unit = "$"}
+  end
+  function DEMO.scatter()
+    local rnd = lcg(21)
+    local names = {"NVDA", "AMD", "AVGO", "INTC", "QCOM", "TXN", "MU", "ARM", "TSM", "ASML", "AMAT", "LRCX"}
+    local pts = {}
+    for i, nm in ipairs(names) do
+      local g = (i % 3) + 1
+      local x = 8 + rnd() * 30
+      pts[i] = {label = nm, x = x, y = 5 + x * 0.9 + (rnd() - 0.5) * 14, group = g, subject = nm == "NVDA"}
+    end
+    return {points = pts, groups = {"Design", "Foundry", "Equipment"}, xlabel = "EV / Sales", ylabel = "Growth %",
+      fit = true, median = true, xfmt = function(v) return fmt("%.0fx", v) end, yfmt = function(v) return fmt("%.0f", v) end}
+  end
+  function DEMO.spark(n, seed)
+    local rnd = lcg(seed or 1)
+    local v = {}
+    local px = 100
+    for i = 1, n or 78 do
+      px = px * (1 + (rnd() - 0.49) * 0.01)
+      v[i] = px
+    end
+    return v
+  end
+
+  local dbg2 = {on = false}
+  CHART._dbg2 = dbg2
+  local function debugDraw2()
+    if not dbg2.on then return end
+    local c0 = os.clock()
+    local W, H = 1920, 1080
+    if wum.render and wum.render.windowSize then W, H = wum.render.windowSize() end
+    local r = dbg2.rect or {W * 0.04, H * 0.06, W * 0.96, H * 0.94}
+    wum.draw.hudRect(r[1], r[2], r[3], r[4], col(P.bg, 1), true)
+    wum.draw.hudText(r[1] + 8, r[2] + 5, dbg2.title, col(P.amber), 14, {shadow = false})
+    local x0, y0, x1, y1 = floor(r[1] + 8), floor(r[2] + 28), floor(r[3] - 8), floor(r[4] - 8)
+    local opts = {region = "choam.dbg2", cursor = dbg2.cursor}
+    local k = dbg2.kind
+    if k == "spark" then
+      -- a W-like list of 48x16 sparklines
+      for i = 1, 14 do
+        local yy = y0 + (i - 1) * 24
+        wum.draw.hudText(x0, yy + 2, "DEMO" .. i, col(P.white), 12, {shadow = false})
+        CHART.spark("dbg" .. i, dbg2.data[i], x0 + 90, yy, 48, 16, opts)
+      end
+    elseif k == "imap" then dbg2.geo = CHART.treemap(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "fxc" then dbg2.geo = CHART.heat(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "gc" then dbg2.geo = CHART.yield(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "fa" or k == "faneg" or k == "eco" then dbg2.geo = CHART.bars(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "comp" then dbg2.geo = CHART.comp(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "steps" then dbg2.geo = CHART.steps(dbg2.o, dbg2.data, x0, y0, x1, y1, opts)
+    elseif k == "scatter" then dbg2.geo = CHART.scatter(dbg2.o, dbg2.data, x0, y0, x1, y1, opts) end
+    dbg2.frames = dbg2.frames + 1
+    local ms = (os.clock() - c0) * 1000
+    dbg2.msSum = dbg2.msSum + ms
+    dbg2.msMax = max(dbg2.msMax, ms)
+    dbg2.calls = stats.calls
+  end
+
+  -- CHOAM.debugMore{kind = "imap" | "fxc" | "gc" | "fa" | "faneg" | "eco" | "comp" | "steps" | "scatter" | "spark",
+  -- fontSize, rect = {x0, y0, x1, y1}, cursor = {x, y}} draws that chart over the screen with demo data until
+  -- debugMore(false); debugMore() returns the report (frames, Lua ms, calls, builds, hover).
+  function CHOAM.debugMore(spec)
+    if not (CFG.get and CFG.get("debug")) then return nil, "turn on the Debug hooks setting first" end
+    if spec == false then
+      dbg2.on = false
+      return true
+    end
+    if spec == nil then
+      local g = dbg2.geo
+      local rep = {kind = dbg2.kind, frames = dbg2.frames,
+        msAvg = dbg2.frames and dbg2.frames > 0 and dbg2.msSum / dbg2.frames or nil, msMax = dbg2.msMax,
+        calls = dbg2.calls, moreBuilds = stats.moreBuilds, sparkBuilds = stats.sparkBuilds, deferred = stats.deferred,
+        hover = dbg2.o and dbg2.o.hover and dbg2.o.hover.lines}
+      if g and g.spreads then rep.spreads = g.spreads end
+      if g and g.lines then
+        rep.lines = {}
+        for i, l in pairs(g.lines) do rep.lines[i] = {l.label, l.last, l.pct} end
+      end
+      return rep
+    end
+    local k = spec.kind or "imap"
+    local d = DEMO[k == "faneg" and "fa" or k]
+    if not d then return nil, "unknown kind " .. tostring(k) end
+    dbg2.kind = k
+    dbg2.title = "DEMO " .. k:upper() .. " (demo data)"
+    if k == "spark" then
+      dbg2.data = {}
+      for i = 1, 14 do dbg2.data[i] = DEMO.spark(78, i * 7) end
+    else
+      dbg2.data = d(k == "faneg")
+    end
+    dbg2.o = CHART.obj{fontSize = spec.fontSize or 12}
+    dbg2.rect, dbg2.cursor = spec.rect, spec.cursor
+    dbg2.frames, dbg2.msSum, dbg2.msMax = 0, 0, 0
+    if not dbg2.handle then dbg2.handle = wum.draw.on(spec.stage or "hud", U.guard("chart.debug2", debugDraw2)) end
+    dbg2.on = true
+    return true
+  end
 end
 
 -- ==== src/70_widgets.lua ====
@@ -5872,6 +10025,42 @@ do
     local m = type(mods) == "table" and mods or {}
     W.inject({kind = "key", key = tostring(name), down = true, ctrl = m.ctrl == true, shift = m.shift == true})
     return true
+  end
+
+  -- Debug hook for the data layer before the terminal exists: CHOAM.debugQuotes() subscribes NVDA, ANT, SPX and BTC
+  -- (polled while subscribed, even with the terminal closed) and returns one line per security: what the cell would
+  -- say, the last price, the change and the age of the data. CHOAM.debugQuotes(false) unsubscribes.
+  local dbgAt
+  function CHOAM.debugQuotes(on)
+    if on == false then
+      NET.unsubscribe("debug")
+      return "debug quotes off"
+    end
+    if not NET.subscription("debug") then
+      local secs = {}
+      for _, text in ipairs{"NVDA", "ANT", "SPX", "BTC"} do
+        local r = CMD.parse(text, {})
+        if r and r.sec then secs[#secs + 1] = r.sec end
+      end
+      NET.subscribe("debug", {kind = "quote", secs = secs, always = true, every = 30})
+      dbgAt = os.time()
+      NET.tick(os.time())
+    end
+    local now, lines = os.time(), {}
+    for _, e in ipairs(NET.subscription("debug").secs) do
+      local state, text = NET.priceState(e, now)
+      local q = MODEL.quote(e.sym)
+      local row = e.ticker .. " " .. state
+      if q and q.last then
+        row = row .. " " .. U.fmtPrice(q.last) .. " " .. U.fmtPct(q.chgPct) .. " " .. U.fmtAge(now - (q.fetchedAt or now))
+          .. " via " .. tostring(q.src)
+        if dbgAt and q.firstAt then row = row .. " (first data " .. (q.firstAt - dbgAt) .. " s after subscribe)" end
+      elseif text then
+        row = row .. " " .. text
+      end
+      lines[#lines + 1] = row
+    end
+    return table.concat(lines, "; ")
   end
 
   if wum.net then
