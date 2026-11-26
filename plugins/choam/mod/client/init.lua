@@ -8408,7 +8408,8 @@ do
     local c = fxCache[q]
     if c and c.rev == q.rev then return c end
     local pct = q.chgPct
-    c = {rev = q.rev, price = fmtPx(q.sym, q.last), chg = q.chg and U.fmtChg(q.chg) or "-",
+    c = {rev = q.rev, price = fmtPx(q.sym, q.last),
+      chg = q.chg and U.fmtChg(q.chg, isFx(q.sym) and fxDec(q.last) or nil) or "-",
       pct = pct and (glyph(pct) .. U.fmtNum(abs(pct), 2) .. "%") or "-", rgbChg = dirRgb(q.chg or pct),
       rgbPct = dirRgb(pct)}
     c.both = (pct and c.pct or "") .. "  " .. (q.chg and c.chg or "")
