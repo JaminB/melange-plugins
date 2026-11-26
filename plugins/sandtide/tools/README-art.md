@@ -69,3 +69,9 @@ peak at -6 dBFS with their RMS at most -18 dBFS, loops at an RMS of -24 dBFS. `_
 | `sdt_glass_crack.wav` | 0.9 s | each new crack stage on the hourglass |
 | `sdt_glass_shatter.wav` | 2.6 s | the hourglass shattering at the strike |
 | `sdt_tick.wav`, `sdt_tock.wav` | 0.25 s | the hourglass tick in the last 15 s; alternate them |
+| `sdt_stone_crack.wav` | 0.9 s | stone splitting: each heave of a break-out, and at the tear |
+| `sdt_strain.wav` | 1.4 s | the worm straining at its tail (Rend and Heave heaves) |
+| `sdt_gnaw.wav` | 1.6 s | teeth on stone (Gnaw's chews) |
+| `sdt_glass_saw.wav` | 1.5 s | the hourglass shard sawing (Shard's strokes) |
+| `sdt_tear.wav` | 1.8 s | the tail coming off |
+| `sdt_sand_trickle_loop.wav` | 3.0 s loop | sand running from the stump while the break-out plays (sand fallback only; stopped by the show's end or an abort) |

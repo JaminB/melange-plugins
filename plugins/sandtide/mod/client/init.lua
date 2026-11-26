@@ -282,7 +282,7 @@ end)()
 if not (wum and wum.draw and wum.draw.on and wum.game and wum.events and wum.timers) then return end
 
 local U = {}          -- utilities
-local CFG = { tour = true, fx = "dramatic", scale = 1, vol = 0.6, at = -1,
+local CFG = { tour = true, fx = "dramatic", scale = 1, vol = 0.6, at = -1, blood = 1,
               fxk = { shake = 1, parts = 1, petrify = 1 } }
 local TX = { cache = {}, fail = {} }
 local AU = { h = {}, fail = {}, loops = {}, ok = nil }
@@ -364,6 +364,8 @@ function CFG.refresh()
     CFG.scale = U.clamp(tonumber(get("hourglassScale", 1)) or 1, 0.5, 2)
     -- "Sound volume", 0 to 100 (default 60): scales the whole mix (AU.MIX).
     CFG.vol = U.clamp(tonumber(get("volume", 60)) or 60, 0, 100) / 100
+    -- "Blood": how much of a tail tear's gore Bloodsand is asked for (off 0, light 0.6, heavy 1, absurd 1.6).
+    CFG.blood = ({ off = 0, light = 0.6, heavy = 1, absurd = 1.6 })[tostring(get("blood", "heavy"))] or 1
     local k = CFG.fxk
     if CFG.fx == "subtle" then k.shake, k.parts, k.petrify = 0.25, 0.4, 0.85
     elseif CFG.fx == "full" then k.shake, k.parts, k.petrify = 0.65, 0.75, 1
@@ -397,9 +399,12 @@ end
 AU.MIX = {
     glass_crack = 0.35, glass_shatter = 0.45, tick = 0.16, tock = 0.16, sand_pour_loop = 0.12,
     rumble = 0.4, drone_loop = 0.3, wind_loop = 0.2, sand_grind = 0.4, dust_burst = 0.3, crunch = 0.45,
+    -- the break-out's (section 7): stone splitting, the worm straining, teeth, the glass shard, the tail coming off, sand
+    -- running from the stump
+    stone_crack = 0.4, strain = 0.4, gnaw = 0.4, glass_saw = 0.3, tear = 0.5, sand_trickle_loop = 0.12,
 }
 AU.CAP = { glass_crack = 3, glass_shatter = 1, tick = 2, tock = 2, rumble = 1, sand_grind = 3, dust_burst = 3,
-           crunch = 3 }
+           crunch = 3, stone_crack = 3, strain = 2, gnaw = 2, glass_saw = 2, tear = 1 }
 AU.recent = {}
 
 function AU.ready()
@@ -1517,7 +1522,16 @@ function CU.update()
         if rec.final then rec.level, rec.mound = 1, max(rec.mound, rec.crumble and 0 or 1) end
         local linger = rec.drown and (rec.drown + CU.LINGER) or nil
         local shown = alive or (linger ~= nil and G.now < linger)
-        Petrify.setWorm(slot, shown and rec.level or 0, rec.seed, rec.dz, linger)
+        local lv, dzv = shown and rec.level or 0, rec.dz
+        local fr = BRK.freed[slot]
+        if fr then
+            -- the tail torn off: the cast drops to a thin crust at the stump and dissolves over 2 s
+            if fr.tearT then
+                local e = (G.now - fr.tearT) / 2
+                if e >= 1 then lv = 0 else lv, dzv = min(lv, 0.18), max(dzv, e) end
+            elseif fr.late then lv = 0 end
+        end
+        Petrify.setWorm(slot, lv, rec.seed, dzv, linger)
     end
 end
 CU.LINGER = 1.8
@@ -2453,6 +2467,11 @@ end
 function BRK.log(fmt, ...) U.log(string.format("sandtide: brk " .. fmt, ...)) end
 
 function BRK.reset()
+    if BRK.cur and not BRK.cur.done then BRK.emit("tear", { phase = "abort", slot = BRK.cur.slot }) end
+    for slot, fr in pairs(BRK.freed) do
+        if fr.maimedOn then BRK.emit("maimed", { slot = slot, on = false, amount = 0 }) end
+    end
+    AU.stop("trickle")
     if BRK.cur or BRK.rel then
         if BRK.camSet then pcall(wum.render.cameraOverride, nil) end
         if BRK.cur and BRK.cur.slot then pcall(wum.render.wormPose, BRK.cur.slot, nil) end
@@ -2463,14 +2482,235 @@ function BRK.reset()
     BRK.cur, BRK.freed, BRK.stubs, BRK.flying, BRK.seen, BRK.toll = nil, {}, {}, {}, {}, {}
     BRK.letter, BRK.wipe, BRK.flash, BRK.shake, BRK.rel, BRK.camSet, BRK.co = 0, 0, 0, 0, nil, false, nil
     BRK.caps, BRK.stumpWhy, BRK.hidden = nil, {}, false
+    BRK.pours = {}
+    for i = 1, BRK.TR.N do BRK.TR.ring[i] = nil end
 end
 
 -- Bloodsand says whether its gore is on (mod.bloodsand.state, every 2 s); the cap at the break is raw flesh only then.
+-- Gore is Bloodsand's when it answered within 8 s, its Blood is on and it is 1.7 or newer (its state carries tear = true: it
+-- takes mod.sandtide.tear and .maimed), and the player's own "Blood" setting is not off. Anything else is sand and dust
+-- only: Sandtide never draws red itself. BRK.force ("sand" or "blood", SANDTIDE_BRKFX) is a look-check override.
 function BRK.hearBloodsand(p)
     if type(p) ~= "table" then return end
-    BRK.bs.at, BRK.bs.on = G.now, p.on == true
+    BRK.bs.at, BRK.bs.on, BRK.bs.tear = G.now, p.on == true, p.tear == true
 end
-function BRK.gore() return G.now - BRK.bs.at < 8 and BRK.bs.on end
+function BRK.gore()
+    if BRK.force then return BRK.force == "blood" end
+    return G.now - BRK.bs.at < 8 and BRK.bs.on and BRK.bs.tear == true and CFG.blood > 0
+end
+-- A tail tear is 0.8 of an execution's gore, times the player's Blood setting (Bloodsand then scales it by its own).
+function BRK.amount() return 0.8 * CFG.blood end
+function BRK.emit(name, t)
+    if wum.events and wum.events.emit then pcall(wum.events.emit, name, t) end
+end
+
+-- ---------------------------------------------------------------- the FX that are Sandtide's own
+-- With Bloodsand's gore on, the blood at the tear, the pumping stump and the red smear trail are Bloodsand's (it hears
+-- mod.sandtide.tear and .maimed). Everything else is here: stone chips and a dust ring at the tear, and, whenever the gore
+-- is not Bloodsand's, sand pouring from the stump, a sand-streak trail behind the freed worm (a ring of 64 low meshes,
+-- fading over 90 s) and a still pool where it stands.
+BRK.SAND = { 0xEED09A, 0xD8B987, 0xB89A70 }
+BRK.STONE = { 0xA89878, 0x8C7B66, 0xC4B08A }
+BRK.TR = { ring = {}, head = 0, N = 64, STEP = 3, FADE = 90, still = 1.5 }
+BRK.pours = {}
+
+-- Where the tail came off a worm: a little behind its feet, at the tail's root height.
+function BRK.stumpPos(w)
+    local x, y, z = U.vx(w.pos)
+    if not x then return nil end
+    local yaw = tonumber(w.yaw) or 0
+    return x - sin(yaw) * 2.5, y + 3, z - cos(yaw) * 2.5
+end
+
+function BRK.tearFx(j, dir)
+    local k = CFG.fxk.parts
+    -- chips of the stone, thrown out and a little along the tail
+    for _ = 1, floor(26 * k) do
+        local a = math.random() * 6.28
+        local sp = U.rand(25, 80)
+        PT.spawn(1, j[1] + cos(a) * 2, j[2] + U.rand(0, 3), j[3] + sin(a) * 2, cos(a) * sp + dir[1] * 22, U.rand(30, 90),
+            sin(a) * sp + dir[3] * 22, U.rand(0.9, 1.6), U.rand(1.3, 2.6), BRK.STONE[math.random(1, #BRK.STONE)], 1, -2.6, 0.15)
+    end
+    -- a dust ring rolling out low from the break
+    local n = max(6, floor(16 * k))
+    local a0 = math.random() * 6.28
+    for i = 1, n do
+        local a = a0 + i / n * 6.283
+        PT.spawn(2, j[1] + cos(a) * 4, j[2] - 1.5, j[3] + sin(a) * 4, cos(a) * 24, U.rand(1, 5), sin(a) * 24, U.rand(1.6, 2.6),
+            U.rand(9, 14), 0xD8B987, U.rand(0.4, 0.6), 0.02, 1.1, 1.6)
+    end
+end
+
+-- Sand running from a stump (grains falling, a few thrown out).
+function BRK.pourSand(x, y, z, n)
+    for _ = 1, n do
+        local a = math.random() * 6.28
+        PT.spawn(1, x + cos(a) * 1.2, y + U.rand(-1, 1), z + sin(a) * 1.2, cos(a) * U.rand(2, 9), U.rand(2, 12), sin(a) * U.rand(2, 9),
+            U.rand(0.8, 1.5), U.rand(0.7, 1.3), BRK.SAND[math.random(1, #BRK.SAND)], 0.95, -1.7, 0.25)
+    end
+end
+
+-- One flat unit quad (x, z in -0.5 .. 0.5), shared by every trail piece and pool.
+function BRK.quad()
+    if BRK.quadMesh ~= nil then return BRK.quadMesh or nil end
+    BRK.quadMesh = false
+    if not wum.draw.newMesh then return nil end
+    local v, idx = {}, { 1, 2, 3, 1, 3, 4 }
+    local c = { { -0.5, -0.5, 0, 0 }, { 0.5, -0.5, 1, 0 }, { 0.5, 0.5, 1, 1 }, { -0.5, 0.5, 0, 1 } }
+    for i, q in ipairs(c) do
+        local o = (i - 1) * 12
+        v[o + 1], v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[o + 6], v[o + 7], v[o + 8] = q[1], 0, q[2], 0, 1, 0, q[3], q[4]
+        v[o + 9], v[o + 10], v[o + 11], v[o + 12] = 1, 1, 1, 1
+    end
+    local ok, h = pcall(wum.draw.newMesh, v, idx, "pntc")
+    if ok and h then BRK.quadMesh = h; return h end
+    U.warn("sandtide: trail quad mesh: " .. tostring(h))
+    return nil
+end
+
+-- The ground under (x, z) near height y: its height and a normal tilted half way (as CU.ground).
+function BRK.groundAt(x, y, z)
+    if wum.game.landRay then
+        local ok, t, nx, ny, nz = pcall(wum.game.landRay, x, y + 8, z, x, y - 8, z)
+        if ok and type(t) == "number" and ny and ny > 0.3 then
+            local ux, uy, uz = nx * 0.55, ny * 0.55 + 0.45, nz * 0.55
+            local l = sqrt(ux * ux + uy * uy + uz * uz)
+            return y + 8 - 16 * t, { ux / l, uy / l, uz / l }
+        end
+    end
+    return y, { 0, 1, 0 }
+end
+
+function BRK.piece(x, y, z, yaw, w, l, a)
+    local TR = BRK.TR
+    TR.head = TR.head % TR.N + 1
+    local gy, up = BRK.groundAt(x, y, z)
+    TR.ring[TR.head] = { x = x, y = gy, z = z, yaw = yaw, w = w, l = l, a = a, at = G.now, up = up, m = {} }
+end
+
+-- Every frame: each freed worm's trail (a piece every STEP units while it walks on the ground; a pool once it has stood
+-- still), the sand from its stump, and the "maimed" message Bloodsand's smear trail wants every 2 s.
+function BRK.trailUpdate()
+    local TR, dt = BRK.TR, G.dt
+    local sandy = not BRK.gore()
+    local cur = BRK.cur
+    for slot, fr in pairs(BRK.freed) do
+        local w = G.byslot[slot]
+        local x, y, z
+        if w then x, y, z = U.vx(w.pos) end
+        local alive = w ~= nil and w.alive == true
+        -- Bloodsand's forced smear trail, kept alive every 2 s (on = false once when the worm is gone or the blood is off)
+        local amount = BRK.amount()
+        local want = alive and amount > 0
+        if G.now - (fr.maimedAt or -10) >= 2 or (fr.maimedOn and not want) then
+            if want or fr.maimedOn then BRK.emit("maimed", { slot = slot, on = want, amount = amount }) end
+            fr.maimedAt, fr.maimedOn = G.now, want
+        end
+        if alive and x and dt > 0 and not (cur and cur.slot == slot and not cur.done) then
+            if fr.lx then
+                local dx, dz = x - fr.lx, z - fr.lz
+                local d = sqrt(dx * dx + dz * dz)
+                local vy = (y - fr.ly) / dt
+                if d > 25 then
+                    fr.speed, fr.acc, fr.still = 0, 0, 0            -- a placement, not a walk
+                else
+                    fr.speed = (fr.speed or 0) + (d / dt - (fr.speed or 0)) * min(1, dt * 8)
+                    if d > 0.05 then fr.dx, fr.dz = dx / d, dz / d end
+                    if fr.speed > 4 and abs(vy) < 25 then
+                        fr.still = 0
+                        if fr.pool then
+                            if fr.pool.r > 1 then BRK.piece(fr.pool.x, fr.pool.y - 0.35, fr.pool.z, 0, fr.pool.r * 2, fr.pool.r * 2, 0.5) end
+                            fr.pool = nil
+                        end
+                        fr.acc = (fr.acc or 0) + d
+                        while fr.acc >= TR.STEP do
+                            fr.acc = fr.acc - TR.STEP
+                            if sandy and fr.dx then
+                                local bx, bz = x - fr.dx * 3, z - fr.dz * 3
+                                BRK.piece(bx, y, bz, math.atan(fr.dx, fr.dz), U.rand(2.1, 3.0), U.rand(4.2, 5.2), U.rand(0.55, 0.75))
+                            end
+                        end
+                    elseif fr.speed < 4 then
+                        fr.still = (fr.still or 0) + dt
+                        if sandy and fr.still > TR.still and not fr.pool then
+                            fr.pool = { x = x, y = (BRK.groundAt(x, y, z)), z = z, r = 0, at = G.now }
+                        end
+                    end
+                end
+                if fr.pool then fr.pool.r = 7 * (1 - exp(-(G.now - fr.pool.at) / 3)) end
+                -- grains trickling from the stump
+                if sandy and w then
+                    fr.tacc = (fr.tacc or 0) + dt * ((fr.speed or 0) > 4 and 9 or 3) * CFG.fxk.parts
+                    if fr.tacc >= 1 then
+                        local sx, sy, sz = BRK.stumpPos(w)
+                        local n = floor(fr.tacc)
+                        fr.tacc = fr.tacc - n
+                        if sx then BRK.pourSand(sx, sy, sz, n) end
+                    end
+                end
+            end
+            fr.lx, fr.ly, fr.lz = x, y, z
+        elseif x then
+            fr.lx, fr.ly, fr.lz, fr.speed, fr.acc = x, y, z, 0, 0
+        end
+    end
+    -- the pour at the tear (sand fallback), 4 s long
+    for i = #BRK.pours, 1, -1 do
+        local pr = BRK.pours[i]
+        local w = G.byslot[pr.slot]
+        if G.now > pr.untilT or not w then table.remove(BRK.pours, i)
+        else
+            local x, y, z = BRK.stumpPos(w)
+            if x then
+                local k = U.sat((pr.untilT - G.now) / 4)
+                pr.acc = (pr.acc or 0) + dt * (14 + 46 * k) * CFG.fxk.parts
+                local n = floor(pr.acc)
+                pr.acc = pr.acc - n
+                BRK.pourSand(x, y, z, n)
+            end
+        end
+    end
+end
+
+function BRK.drawTrail()
+    local TR = BRK.TR
+    local any = false
+    for i = 1, TR.N do if TR.ring[i] then any = true; break end end
+    if not any then
+        for _, fr in pairs(BRK.freed) do if fr.pool then any = true; break end end
+        if not any then return end
+    end
+    local mesh, tex = BRK.quad(), TX.get("dust_puff")
+    if not (mesh and tex) then return end
+    local opts = { lit = true, ambient = 0.7, cull = false, depthWrite = false, blend = "alpha" }
+    for i = 1, TR.N do
+        local p = TR.ring[i]
+        if p then
+            local age = G.now - p.at
+            if age >= TR.FADE then TR.ring[i] = nil
+            else
+                local a = U.sat(p.a * 1.25) * (1 - age / TR.FADE) ^ 1.3 * U.sat(age * 4)
+                -- a dark drag furrow with a pale spill of sand along it, so the streak reads on sand-coloured ground too
+                local m = CU.matrix(p.m, p.x, p.y + 0.3, p.z, p.up, p.yaw, p.w * 1.35, 1, p.l * 1.1)
+                pcall(wum.draw.mesh, mesh, tex, m, { 0.42, 0.30, 0.17, a * 0.8 }, opts)
+                p.m2 = CU.matrix(p.m2 or {}, p.x, p.y + 0.45, p.z, p.up, p.yaw, p.w * 0.55, 1, p.l * 0.85)
+                pcall(wum.draw.mesh, mesh, tex, p.m2, { 1.0, 0.94, 0.74, a }, opts)
+            end
+        end
+    end
+    for _, fr in pairs(BRK.freed) do
+        local pl = fr.pool
+        if pl and pl.r > 0.3 then
+            pl.m = CU.matrix(pl.m or {}, pl.x, pl.y + 0.35, pl.z, { 0, 1, 0 }, 0, pl.r * 2, 1, pl.r * 2)
+            pcall(wum.draw.mesh, mesh, tex, pl.m, { 0.90, 0.77, 0.55, 0.5 * U.sat(pl.r / 2) }, opts)
+        end
+    end
+end
+
+function BRK.trickleOwner()
+    local b = BRK.cur
+    return b ~= nil and b.torn == true and not b.done
+end
 
 -- Which pose layers work here (once a match), and whether poses are worth trying at all.
 function BRK.layers()
@@ -2507,7 +2747,7 @@ function BRK.msg(p)
             b.simTear, b.hp1 = tonumber(f[4]), tonumber(f[5])
             BRK.log("t id=%d slot=%d sim tick=%s client tick=%.0f T=%.1f (tear at %d) hp1=%s", id, slot, tostring(f[4]), G.tick,
                 b.T or -1, b.tear, tostring(f[5]))
-            if not b.torn then BRK.tearNow(b, "t line") end
+            if not b.torn and not b.done then BRK.tearNow(b, "t line") elseif b.done and not b.torn then BRK.markFreed(slot, nil) end
         else
             BRK.markFreed(slot, nil)
         end
@@ -2547,7 +2787,7 @@ end
 
 function BRK.markFreed(slot, tech)
     local fr = BRK.freed[slot]
-    if not fr then fr = { at = G.now }; BRK.freed[slot] = fr end
+    if not fr then fr = { at = G.now, late = true }; BRK.freed[slot] = fr end
     fr.tech = fr.tech or tech
 end
 
@@ -2610,6 +2850,7 @@ function BRK.begin(f, fromState)
     b.capture = 0
     local sp = b.spec
     BAN.show("BREAKING OUT", sp.name .. ": " .. sp.sub, COLS.sand, 2.4, 0.15)
+    BRK.emit("tear", { phase = "start", slot = slot, tech = b.tech, tearIn = max(0, tear - age) / 50, amount = BRK.amount() })
     AU.play("rumble", 0.8, 1.15)
     BRK.shake = 0.35
     -- the shots are planned over the next frames (a coroutine; the land rays are budgeted per frame)
@@ -3143,10 +3384,21 @@ function BRK.tearNow(b, how)
         b.t0 + b.tear, G.tick, G.tick - (b.t0 + b.tear))
     BRK.shake = max(BRK.shake, 1.3)
     BRK.flash = 1
-    AU.play("crunch", 1.2, 0.8)
+    AU.play("tear", 1)
+    AU.play("stone_crack", 0.9, 0.85)
     AU.play("dust_burst", 1, 0.9)
     local j = b.tail and b.tail[1] or b.feet
     PT.burst({ x = j[1], y = j[2], z = j[3], gy = j[2] }, 0.8)
+    local ax, az = b.axis and b.axis[1] or sin(b.yaw + pi), b.axis and b.axis[3] or cos(b.yaw + pi)
+    BRK.tearFx(j, { ax, 0, az })
+    BRK.emit("tear", { phase = "tear", slot = b.slot, x = j[1], y = j[2], z = j[3], dx = ax, dy = 0.25, dz = az, amount = BRK.amount() })
+    local fr = BRK.freed[b.slot]
+    if fr then fr.tearT, fr.late = G.now, nil end
+    if not BRK.gore() then
+        -- the sand fallback: sand pours from the stump (a loop under it for as long as the show runs, particles after)
+        BRK.pours[#BRK.pours + 1] = { slot = b.slot, untilT = G.now + 4 }
+        AU.loop("trickle", "sand_trickle_loop", 1, 1, 7, BRK.trickleOwner)
+    end
     if b.tech == "heave" and b.tube then
         -- the stone stays standing in the mound for the rest of the match (drawn by BRK.drawWorld from the end of the show)
         b.tube.kept = true
@@ -3160,8 +3412,16 @@ function BRK.beats(b, T)
         if T >= hk and not ev["h" .. i] then
             ev["h" .. i] = true
             BRK.shake = max(BRK.shake, 0.55 + 0.15 * i)
-            AU.play("sand_grind", 0.9, 0.8 + 0.08 * i, { x = j[1], y = j[2], z = j[3] })
-            if i == #b.spec.heaves then AU.play("crunch", 0.7, 1.2) end
+            local at = { x = j[1], y = j[2], z = j[3] }
+            if b.tech == "gnaw" then AU.play("gnaw", 1, 0.9 + 0.05 * i, at)
+            elseif b.tech == "shard" then AU.play("glass_saw", 1, 0.9 + 0.05 * i, at)
+            else AU.play("strain", 1, 0.85 + 0.1 * i, at) end
+            AU.play("stone_crack", 0.5 + 0.15 * i, 0.9 + 0.08 * i, at)
+            AU.play("sand_grind", 0.45, 0.8 + 0.08 * i, at)
+            BRK.emit("tear", { phase = "strain", slot = b.slot, x = j[1], y = j[2], z = j[3], k = U.sat(0.4 + 0.6 * i / #b.spec.heaves) })
+            if b.tech == "gnaw" and b.mouth then
+                BRK.emit("tear", { phase = "mouth", slot = b.slot, x = b.mouth[1], y = b.mouth[2], z = b.mouth[3] })
+            end
             PT.burst({ x = j[1], y = j[2], z = j[3], gy = j[2] }, 0.18 + 0.08 * i)
         end
     end
@@ -3349,6 +3609,8 @@ function BRK.finish(b, why)
     if b.done then return end
     b.done = true
     if not b.torn and why ~= "abort" then BRK.tearNow(b, "end") end
+    AU.stop("trickle")
+    BRK.emit("tear", { phase = why == "abort" and "abort" or "end", slot = b.slot })
     local gx, gy, gz = nil, nil, nil
     if G.gcam then gx, gy, gz = U.vx(G.gcam.pos) end
     BRK.rel = { b = b, at = G.now, ts = G.m and G.m.turnsStarted, w = BRK.wipe, gx = gx, gy = gy, gz = gz, pose = b.pose, why = why }
@@ -3376,6 +3638,9 @@ function BRK.abort(b, why)
     end
     BRK.finish(b, "abort")
     BRK.rel.why = "abort " .. tostring(why)
+    local n = 0
+    for _ in pairs(AU.loops) do n = n + 1 end
+    BRK.log("abort id=%d (%s): break-out loop stopped=%s, loops still playing=%d", b.id, tostring(why), tostring(AU.loops.trickle == nil), n)
     if not b.torn then BRK.freed[b.slot] = nil end
 end
 
@@ -3416,6 +3681,7 @@ end
 function BRK.update()
     -- the stumps of every freed worm, every frame, for the rest of the match
     for slot in pairs(BRK.freed) do BRK.setStump(slot, true) end
+    BRK.trailUpdate()
     local b = BRK.cur
     if b and b.swapped and not b.torn and not b.done then BRK.setStump(b.slot, true) end
     BRK.shake = BRK.shake * exp(-G.dt * 3.2)
@@ -3519,6 +3785,7 @@ end
 function BRK.drawWorld()
     local sand = TX.get("sand_albedo", { wrap = "repeat" })
     local lit = { lit = true, ambient = 0.5, cull = false }
+    BRK.drawTrail()
     for _, s in ipairs(BRK.stubs) do pcall(wum.draw.mesh, s.mesh, sand, s.m, 0xffffffff, lit) end
     for _, f in ipairs(BRK.flying) do
         f.m = BRK.model(f.m, f.cols[1], f.cols[2], f.cols[3], f.piv, f.at)
@@ -3570,16 +3837,26 @@ function SANDTIDE_BREAK(slot, tech)
     return string.format("break-out %s on slot %d (test id %d)", t, w.slot, BRK.testId)
 end
 
+-- SANDTIDE_BRKFX("sand" | "blood") forces the FX mode of the break-out (a look check without Bloodsand, or with it off);
+-- SANDTIDE_BRKFX() lets Bloodsand decide again and reports the mode.
+function SANDTIDE_BRKFX(mode)
+    BRK.force = (mode == "sand" or mode == "blood") and mode or nil
+    return string.format("fx %s (force=%s bloodsand on=%s tear=%s age=%.1f blood=%.1f)", BRK.gore() and "blood" or "sand",
+        tostring(BRK.force), tostring(BRK.bs.on), tostring(BRK.bs.tear), G.now - BRK.bs.at, CFG.blood)
+end
+
 -- SANDTIDE_BRK() summarises the director's state; SANDTIDE_BONES(slot) tracks a worm and reports its tail and wrists
 -- relative to its feet in its own frame (right, up, forward), for the measured constants above.
 function SANDTIDE_BRK()
     local b = BRK.cur
+    local tr = 0
+    for i = 1, BRK.TR.N do if BRK.TR.ring[i] then tr = tr + 1 end end
     local fr = {}
     for s in pairs(BRK.freed) do fr[#fr + 1] = tostring(s) .. ":" .. tostring(BRK.stumpWhy[s]) end
-    return string.format("cur=%s T=%.1f shot=%s torn=%s swapped=%s done=%s cam=%s rel=%s freed=%s stubs=%d flying=%d letter=%.2f wipe=%.2f planned=%s posed=%s",
+    return string.format("cur=%s T=%.1f shot=%s torn=%s swapped=%s done=%s cam=%s rel=%s freed=%s stubs=%d flying=%d letter=%.2f wipe=%.2f planned=%s posed=%s trail=%d fx=%s loops=%s",
         b and (b.tech .. "#" .. b.id .. "@" .. b.slot) or "-", b and b.T or -1, b and tostring(b.shotName) or "-",
         tostring(b and b.torn), tostring(b and b.swapped), tostring(b and b.done), tostring(BRK.camSet), tostring(BRK.rel ~= nil),
-        table.concat(fr, ","), #BRK.stubs, #BRK.flying, BRK.letter, BRK.wipe, tostring(b and b.planned), tostring(b and b.posed))
+        table.concat(fr, ","), #BRK.stubs, #BRK.flying, BRK.letter, BRK.wipe, tostring(b and b.planned), tostring(b and b.posed), tr, BRK.gore() and "blood" or "sand", tostring(AU.loops.trickle ~= nil))
 end
 function SANDTIDE_BONES(slot)
     slot = math.tointeger(tonumber(slot) or -1) or -1

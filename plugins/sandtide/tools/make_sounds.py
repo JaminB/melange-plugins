@@ -483,6 +483,113 @@ def drone_loop():
     return stereo_finish(*out)
 
 
+def stone_crack():
+    """0.9 s. Stone splitting under strain: a hard crack, a short thump, a run of dry splinters and a low creak of
+    the stone settling after it."""
+    n = ms(0.9)
+    r = random.Random(6101)
+    x = zeros(n)
+    add(x, mul(noise_band(r, ms(0.015), "hp", 1800), env(ms(0.015), 0.0003, 0.003)), 0, 1.0)
+    add(x, mul(sweep_sine(n, 150, 55, 0.05, 0.2), env(n, 0.002, 0.09)), 0, 0.8)
+    grains(x, r, 60, 0.0, 0.35, 500, 4200, 0.004, 0.022, 0.55, q=2.2, bias=2.2)
+    for t in (0.03, 0.06, 0.11):
+        m = ms(0.05)
+        add(x, mul(crackle(r, m, 1800, 2400, 2.0), env(m, 0.0005, 0.01)), t, 0.5)
+    creak = noise_band(r, ms(0.45), "bp", lambda i: 420 - 150 * i / ms(0.45), 7.0)
+    add(x, mul(creak, env(ms(0.45), 0.02, 0.12)), 0.05, 0.3)
+    return finish(sat(x, 1.3))
+
+
+def strain():
+    """1.4 s. The worm heaving at its own tail: a low groan (a detuned saw pair gliding up from 62 to 96 Hz through a
+    closing band-pass), a grinding of stone under it that stutters, and the gasp of the effort at the top."""
+    n = ms(1.4)
+    r = random.Random(6201)
+    x = zeros(n)
+    glide = [62.0 + 34.0 * min(i / (1.0 * SR), 1.0) ** 1.4 for i in range(n)]
+    voice = zeros(n)
+    for det, a in ((1.0, 1.0), (1.013, 0.8), (0.5, 0.6)):
+        add(voice, saw(n, 1.0, [g * det / 1.0 for g in glide]), 0, a)
+    voice = biquad(voice, "lp", lambda i: 260 + 520 * min(i / (1.0 * SR), 1.0), 1.4)
+    add(x, mul(scaled(voice), shape(n, [(0, 0), (0.12, 0.8), (1.0, 1.0), (1.4, 0)])), 0, 0.8)
+    stutter = slow_noise(r, n, 26.0)
+    grind = noise_band(r, n, "bp", 520, 1.4)
+    for i in range(n):
+        x[i] += grind[i] * (0.35 + 0.35 * max(stutter[i], -0.5)) * min(i / (0.9 * SR), 1.0) * 0.5
+    gasp = noise_band(r, ms(0.38), "bp", lambda i: 1800 + 900 * i / ms(0.38), 1.2)
+    add(x, mul(gasp, shape(ms(0.38), [(0, 0), (0.08, 1), (0.38, 0)])), 0.96, 0.22)
+    return finish(sat(x, 1.15))
+
+
+def gnaw():
+    """1.6 s. Teeth working on stone: four chomps, each a crunch of dense grains over a dull knock, with the grind of
+    the bite between them."""
+    n = ms(1.6)
+    r = random.Random(6301)
+    x = zeros(n)
+    for k, t in enumerate((0.02, 0.42, 0.80, 1.18)):
+        g = 1.0 - 0.1 * k
+        m = ms(0.3)
+        add(x, mul(noise_band(r, m, "bp", lambda i: 1500 - 900 * i / m, 0.9), env(m, 0.002, 0.05)), t, 0.8 * g)
+        add(x, mul(sweep_sine(m, 140, 70, 0.04), env(m, 0.002, 0.06)), t, 0.7 * g)
+        grains(x, r, 40, t, 0.18, 600, 5200, 0.004, 0.016, 0.6 * g, q=2.0, bias=2.0)
+        add(x, mul(noise_band(r, ms(0.22), "bp", 700, 2.5), shape(ms(0.22), [(0, 0), (0.1, 1), (0.22, 0)])), t + 0.14, 0.25)
+    return finish(sat(x, 1.4))
+
+
+def glass_saw():
+    """1.5 s. A shard of glass drawn back and forth across stone: strokes at a quickening 2 to 3.3 Hz, each a bright
+    scrape that rings, with a glassy partial the stroke pushes up in pitch."""
+    n = ms(1.5)
+    r = random.Random(6401)
+    x = zeros(n)
+    ph = 0.0
+    stroke = zeros(n)
+    for i in range(n):
+        ph += (2.0 + 1.3 * i / n) / SR
+        stroke[i] = abs(math.sin(math.pi * ph)) ** 0.8
+    scrape = noise_band(r, n, "bp", lambda i: 2600 + 1400 * stroke[i], 1.6)
+    for i in range(n):
+        x[i] += scrape[i] * stroke[i] * 0.8
+    ring = partials(n, [2140, 3480, 5120], [0.5, 0.4, 0.3], [0.6, 0.4, 0.3], r)
+    for i in range(n):
+        x[i] += ring[i] * stroke[i] * stroke[i] * 0.12
+    grains(x, r, 120, 0.0, 1.4, 3000, 8000, 0.002, 0.007, 0.15, q=2.0)
+    return finish(sat(x, 1.1))
+
+
+def tear():
+    """1.8 s. The tail coming off: a rip of grit whose band climbs from 300 Hz to 2.4 kHz as the stone tears across,
+    a crack at its end, a heavy thump falling to 40 Hz, and rubble pattering down in a large space."""
+    n = ms(1.8)
+    r = random.Random(6501)
+    x = zeros(n)
+    rip = noise_band(r, ms(0.5), "bp", lambda i: 300 + 2100 * (i / ms(0.5)) ** 1.5, 0.8)
+    add(x, mul(rip, shape(ms(0.5), [(0, 0), (0.05, 0.6), (0.42, 1.0), (0.5, 0)])), 0, 0.7)
+    add(x, mul(crackle(r, ms(0.5), 900, 1800, 1.4), shape(ms(0.5), [(0, 0.1), (0.45, 1.0), (0.5, 0)])), 0, 0.4)
+    add(x, mul(noise_band(r, ms(0.03), "hp", 2000), env(ms(0.03), 0.0003, 0.005)), 0.46, 1.0)
+    add(x, mul(sweep_sine(n, 130, 40, 0.07, 0.25), env(n, 0.002, 0.30)), 0.46, 1.0)
+    add(x, mul(noise_band(r, n, "lp", lambda i: 260 + 1800 * math.exp(-i / (0.06 * SR)), 1.0), env(n, 0.001, 0.14)), 0.46, 0.6)
+    grains(x, r, 130, 0.5, 1.2, 400, 4500, 0.005, 0.03, 0.35, q=2.2, bias=1.8)
+    x = echoes(x, [(0.10, 0.28, 2400), (0.21, 0.18, 1600), (0.37, 0.12, 900)])
+    return finish(sat(x, 1.4))
+
+
+def sand_trickle_loop():
+    """3.0 s loop: sand running from the torn stump. Sparse fine grains (about 340 a second, 3 to 8 kHz) over a faint
+    low hush, much thinner than the hourglass's pour."""
+    loop, xf = ms(3.0), ms(0.4)
+    n = loop + xf
+    r = random.Random(6601)
+    x = zeros(n)
+    grains(x, r, int(340 * n / SR), 0.0, n / SR, 3000, 8000, 0.002, 0.006, 0.3, q=1.6)
+    hush = noise_band(r, n, "bp", 1400, 0.6)
+    wob = slow_noise(r, n, 2.0)
+    for i in range(n):
+        x[i] += hush[i] * (0.07 + 0.03 * wob[i])
+    return scaled(loop_close(x, loop, xf), PEAK)
+
+
 SOUNDS = [
     ("sdt_wind_loop", wind_loop),
     ("sdt_rumble", rumble),
@@ -495,6 +602,12 @@ SOUNDS = [
     ("sdt_tick", tick),
     ("sdt_tock", tock),
     ("sdt_drone_loop", drone_loop),
+    ("sdt_stone_crack", stone_crack),
+    ("sdt_strain", strain),
+    ("sdt_gnaw", gnaw),
+    ("sdt_glass_saw", glass_saw),
+    ("sdt_tear", tear),
+    ("sdt_sand_trickle_loop", sand_trickle_loop),
 ]
 
 
