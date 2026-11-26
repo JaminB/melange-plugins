@@ -59,6 +59,7 @@ do
   end
   for _, name in ipairs{"key", "char", "paste"} do
     wum.events.on("melange.input." .. name, U.guard("w." .. name, function(p)
+      if name == "key" then W.ctrl = p.ctrl == true and p.down ~= false end   -- best effort: a click with Ctrl held
       if W.acceptKeys and U.now() >= muteUntil and #keyq < MAX_KEYQ then
         p.kind = name
         keyq[#keyq + 1] = p

@@ -55,6 +55,9 @@ do
     if not ok then U.log("warn", "could not save the panels", err) end
   end
 
+  -- Saves the panels' commands (a function that changed its own options in place calls it).
+  function SHELL.save() savePanels() end
+
   -- Runs a parsed command in a panel (no history entry): the panel leaves its old function and joins the new one.
   local function apply(p, res)
     FN.detach(p)
@@ -710,7 +713,9 @@ do
     local ct = parts.content
     if ct[4] - ct[2] > 10 * s then
       SKIN.clip(ct[1], ct[2], ct[3], ct[4])
+      local t0 = SHELL.perf and os.clock()
       local ok, err = pcall(FN.draw, p, ct[1], ct[2], ct[3], ct[4])
+      if t0 then SHELL.perf[p.fn or "-"] = (SHELL.perf[p.fn or "-"] or 0) + (os.clock() - t0) * 1000 end
       SKIN.clipEnd()
       if not ok then
         p.drawErrors = (p.drawErrors or 0) + 1

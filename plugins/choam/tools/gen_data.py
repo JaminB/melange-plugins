@@ -123,6 +123,21 @@ def generate() -> str:
         lines.append(f"    {lua_key(t)} = {lua_val(plist)},")
     lines.append("  }")
     lines.append("  DATA.foreignFilers = {" + ", ".join(f"{lua_key(f)} = true" for f in peers["foreignFilers"]) + "}")
+    ant = load("anthropic.json")
+    for sec in ("ipo", "filings", "rounds", "models"):
+        for it in ant[sec]:
+            if not it.get("src") or not it.get("checkedAt"):
+                raise SystemExit(f"gen_data: anthropic.json {sec} item without src or checkedAt: {it}")
+    if not ant["company"].get("src"):
+        raise SystemExit("gen_data: anthropic.json company has no src")
+    lines.append("  DATA.ant = {")
+    lines.append("    company = " + lua_val(ant["company"]) + ",")
+    for sec in ("ipo", "filings", "rounds", "models"):
+        lines.append(f"    {sec} = {{")
+        for it in ant[sec]:
+            lines.append("      " + lua_table(it) + ",")
+        lines.append("    },")
+    lines.append("  }")
     lines.append("end")
     assert keys
     return "\n".join(lines) + "\n"

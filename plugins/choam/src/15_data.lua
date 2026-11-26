@@ -296,4 +296,42 @@ do
     ANT = {"MSFT", "GOOGL", "META", "AMZN", "ORCL", "CRM"},
   }
   DATA.foreignFilers = {TSM = true, ARM = true}
+  DATA.ant = {
+    company = {checkedAt = "2026-11-26", cik = "0002130357", exchange = "Nasdaq Global Select Market", name = "Anthropic, PBC", src = "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/0001628280-26-074944-index.htm", ticker = "ANT"},
+    ipo = {
+      {checkedAt = "2026-11-26", key = "listed", label = "Listing date", src = "https://www.anthropic.com/news/ipo-close", value = "19 Nov 2026"},
+      {checkedAt = "2026-11-26", key = "venue", label = "Exchange", src = "https://www.anthropic.com/news/anthropic-prices-initial-public-offering", value = "Nasdaq Global Select Market, symbol ANT (Class A common stock)"},
+      {checkedAt = "2026-11-26", key = "price", label = "IPO price", num = 83.0, src = "https://www.anthropic.com/news/anthropic-prices-initial-public-offering", value = "$83.00"},
+      {checkedAt = "2026-11-26", key = "shares", label = "Shares offered", src = "https://www.anthropic.com/news/anthropic-prices-initial-public-offering", value = "980,000,000 Class A (956,351,354 by the company, 23,648,646 by selling stockholders); 30-day option for 147,000,000 more"},
+      {checkedAt = "2026-11-26", key = "sold", label = "Shares sold at closing", src = "https://www.anthropic.com/news/ipo-close", value = "1,127,000,000 Class A, including the full 147,000,000 option"},
+      {checkedAt = "2026-11-26", key = "proceeds", label = "Gross proceeds (IPO)", src = "https://www.anthropic.com/news/ipo-close", value = "about $93.5 billion, about $91.6 billion to the company"},
+      {checkedAt = "2026-11-26", key = "placement", label = "Private placement", src = "https://www.anthropic.com/news/ipo-close", value = "313,253,007 Class N shares at $83.00, about $26.0 billion, to AMD, Broadcom, Google, Micron, Microsoft, NVIDIA and TSMC Partners"},
+      {checkedAt = "2026-11-26", key = "open", label = "First-day open", num = 111.5, src = "https://www.techrepublic.com/article/news-anthropic-ipo-nasdaq-trading-debut/ ; https://www.money365.market/articles/anthropic-ipo-first-day-lockups-software-stocks", value = "$111.50"},
+      {checkedAt = "2026-11-26", key = "close", label = "First-day close", num = 97.17, src = "https://www.money365.market/articles/anthropic-ipo-first-day-lockups-software-stocks ; https://beninwebtv.bj/en/anthropic-lists-on-nasdaq-with-record-81-3-billion-ipo/", value = "$97.17"},
+      {checkedAt = "2026-11-26", key = "structure", label = "Structure", src = "https://www.anthropic.com/news/christopher-stubbs-joins-long-term-benefit-trust", value = "Anthropic, PBC is a public benefit corporation. Its Long-Term Benefit Trust has the authority to appoint a majority of the board."},
+    },
+    filings = {
+      {checkedAt = "2026-11-26", date = "2026-10-26", form = "S-1", src = "https://www.anthropic.com/news/s1-sec"},
+      {accession = "0001628280-26-074944", checkedAt = "2026-11-26", date = "2026-11-19", form = "424B4", src = "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/0001628280-26-074944-index.htm"},
+    },
+    rounds = {
+      {checkedAt = "2026-11-26", date = "2025-03-03", label = "Series E", post = 61.5, raised = "$3.5B", src = "https://www.anthropic.com/news/anthropic-raises-series-e-at-usd61-5b-post-money-valuation"},
+      {checkedAt = "2026-11-26", date = "2025-09-02", label = "Series F", post = 183, raised = "$13B", src = "https://www.anthropic.com/news/anthropic-raises-series-f-at-usd183b-post-money-valuation"},
+      {checkedAt = "2026-11-26", date = "2026-02-12", label = "Series G", post = 380, raised = "$30B", src = "https://www.anthropic.com/news/anthropic-raises-30-billion-series-g-funding-380-billion-post-money-valuation"},
+    },
+    models = {
+      {checkedAt = "2026-11-26", date = "2024-03-04", name = "Claude 3", src = "https://www.anthropic.com/news/claude-3-family", title = "Introducing the next generation of Claude"},
+      {checkedAt = "2026-11-26", date = "2025-02-24", name = "Claude 3.7 Sonnet", src = "https://www.anthropic.com/news/claude-3-7-sonnet", title = "Claude 3.7 Sonnet and Claude Code"},
+      {checkedAt = "2026-11-26", date = "2025-05-22", name = "Claude 4", src = "https://www.anthropic.com/news/claude-4", title = "Introducing Claude 4"},
+      {checkedAt = "2026-11-26", date = "2025-09-29", name = "Claude Sonnet 4.5", src = "https://www.anthropic.com/news/claude-sonnet-4-5", title = "Introducing Claude Sonnet 4.5"},
+      {checkedAt = "2026-11-26", date = "2025-11-24", name = "Claude Opus 4.5", src = "https://www.anthropic.com/news/claude-opus-4-5", title = "Introducing Claude Opus 4.5"},
+      {checkedAt = "2026-11-26", date = "2026-02-05", name = "Claude Opus 4.6", src = "https://www.anthropic.com/news/claude-opus-4-6", title = "Introducing Claude Opus 4.6"},
+      {checkedAt = "2026-11-26", date = "2026-02-17", name = "Claude Sonnet 4.6", src = "https://www.anthropic.com/news/claude-sonnet-4-6", title = "Introducing Claude Sonnet 4.6"},
+      {checkedAt = "2026-11-26", date = "2026-04-16", name = "Claude Opus 4.7", src = "https://www.anthropic.com/news/claude-opus-4-7", title = "Introducing Claude Opus 4.7"},
+      {checkedAt = "2026-11-26", date = "2026-09-22", name = "Claude Opus 5.5", src = "https://www.anthropic.com/news/claude-opus-5-5", title = "Introducing Claude Opus 5.5"},
+      {checkedAt = "2026-11-26", date = "2026-09-28", name = "Claude Sonnet 5.5", src = "https://www.anthropic.com/news/claude-sonnet-5-5", title = "Introducing Claude Sonnet 5.5"},
+      {checkedAt = "2026-11-26", date = "2026-10-07", name = "Claude Haiku 5.5", src = "https://www.anthropic.com/news/claude-haiku-5-5", title = "Introducing Claude Haiku 5.5"},
+      {checkedAt = "2026-11-26", date = "2026-11-09", name = "Claude Fable 5.2 and Mythos 5.2", src = "https://www.anthropic.com/news/claude-fable-and-mythos-5-2", title = "Introducing Claude Fable 5.2 and Claude Mythos 5.2"},
+    },
+  }
 end

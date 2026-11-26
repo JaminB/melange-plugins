@@ -30,6 +30,7 @@
 --   net.setAvailable(true | false, reason)         what wum.net.available() answers (default true)
 --   net.sourceState[id] = "ok" | "needs-key" | ...  what wum.net.sources() reports (default "ok")
 --   net.flush()               delivers everything queued now
+--   net.mintLinks = true      mint link ids for the https items of an "rss" answer, as core does; net.links[id] = URL
 --
 -- Time is virtual. mock.frame(dt) advances it, then delivers queued events (as the game does, at the next frame),
 -- net results, runs due timers, and runs the draw callbacks of the "hud" and "screen" stages, in that order.
@@ -326,6 +327,56 @@ function M.new(opts)
     end
   end
   for _, n in ipairs{"hudRect", "hudLine", "hudText", "hudImage", "hudImageUV", "hudNine"} do recorder(n) end
+  -- The batched calls of Melange 0.18 (opts.noBatch leaves them out, an older core), checked like the core does: a flat
+  -- array of numbers in the right multiple, a positive width, and per-rect colours matching the rect count.
+  -- mock.validateBatch = false skips the element checks (they run in Lua here, in C in the core), for cost tests.
+  mock.validateBatch = true
+  local function flat(t, mult, what, cap)
+    assert(type(t) == "table", what .. ": table expected")
+    local n = #t
+    if not mock.validateBatch then return n end
+    for i = 1, n do assert(type(t[i]) == "number", what .. ": number expected at " .. i) end
+    for k in pairs(t) do assert(math.type(k) == "integer" and k >= 1 and k <= n, what .. ": not a flat array") end
+    assert(n % mult == 0, what .. ": count " .. n .. " is not a multiple of " .. mult)
+    assert(n // mult <= cap, what .. ": too many")
+    return n
+  end
+  local function colour(c, what)
+    assert(type(c) == "number" or type(c) == "string", what .. ": colour expected")
+  end
+  if not opts.noBatch then
+    recorder("hudPolyline", function(pts, color, width, o)
+      local n = flat(pts, 2, "hudPolyline", 8192)
+      assert(n >= 4, "hudPolyline: at least 2 points")
+      colour(color, "hudPolyline")
+      assert(width == nil or width > 0, "hudPolyline: width")
+      if o then
+        for k in pairs(o) do
+          assert(({join = 1, cap = 1, closed = 1, outline = 1, outlineWidth = 1})[k], "hudPolyline: option " .. k)
+        end
+      end
+    end)
+    recorder("hudSegments", function(segs, color, width)
+      flat(segs, 4, "hudSegments", 16384)
+      colour(color, "hudSegments")
+      assert(width == nil or width > 0, "hudSegments: width")
+    end)
+    recorder("hudRects", function(rects, colors, o)
+      local n = flat(rects, 4, "hudRects", 16384)
+      if type(colors) == "table" then
+        assert(#colors == n // 4, "hudRects: " .. #colors .. " colours for " .. n // 4 .. " rects")
+      else
+        colour(colors, "hudRects")
+      end
+      if o then
+        for k in pairs(o) do assert(({outline = 1, outlineWidth = 1})[k], "hudRects: option " .. k) end
+      end
+    end)
+    recorder("hudTris", function(verts, o)
+      if o and o.format == "xy" then flat(verts, 6, "hudTris", 49152)
+      else flat(verts, 9, "hudTris", 49152) end
+    end)
+  end
   function wum.draw.texture(rel, o)
     if mock.missingTextures and mock.missingTextures[rel] then return nil, "missing file" end
     nextTex = nextTex + 1
@@ -507,7 +558,7 @@ function M.new(opts)
   end
 
   ---------------------------------------------------------------- wum.net (a fake that replays fixtures)
-  local net = {fixtures = {}, queue = {}, requests = {}, nextId = 0, delay = 1, sourceState = {}, failures = {},
+  local net = {fixtures = {}, queue = {}, requests = {}, links = {}, nextId = 0, delay = 1, sourceState = {}, failures = {},
     available = true, reason = nil}
   mock.net = net
   local declaredSources, sourceList = {}, {}
@@ -556,6 +607,18 @@ function M.new(opts)
             res = {ok = true, status = 200, data = deepcopy(data), fetchedAt = mock.epoch + math.floor(mock.now),
               age = 0, cached = false, stale = false, bytes = 0, source = req.source}
             if req.decode == "text" then res.body, res.data = res.data, nil end
+            -- net.mintLinks: as core, every https item link of a decoded feed gets a session link id (item.linkId and
+            -- res.linkIds). Off by default, so fixtures keep the ids they carry.
+            if net.mintLinks and req.decode == "rss" and type(res.data) == "table" and type(res.data.items) == "table" then
+              res.linkIds = {}
+              for _, it in ipairs(res.data.items) do
+                if type(it) == "table" and type(it.link) == "string" and it.link:sub(1, 8) == "https://" then
+                  net.links[#net.links + 1] = it.link
+                  it.linkId = #net.links
+                  res.linkIds[it.link] = it.linkId
+                end
+              end
+            end
           else
             res = err or {ok = false, error = "status", status = 404, message = "fixture gave nothing"}
           end

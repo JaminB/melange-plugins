@@ -173,11 +173,21 @@ do
   local measures, nMeasures = {}, 0
 
   function SKIN.measure(text, size, kind)
-    text = tostring(text)
+    if type(text) ~= "string" then text = tostring(text) end
     size = math.floor(size * 2 + 0.5) / 2
     kind = kind or "mono"
-    local key = kind .. "\0" .. size .. "\0" .. text
-    local m = measures[key]
+    -- nested tables, not a joined key: the grid asks for hundreds of measures a frame and a concatenation each costs
+    local byKind = measures[kind]
+    if not byKind then
+      byKind = {}
+      measures[kind] = byKind
+    end
+    local bySize = byKind[size]
+    if not bySize then
+      bySize = {}
+      byKind[size] = bySize
+    end
+    local m = bySize[text]
     if m then return m[1], m[2] end
     local f = fontFor(kind, size)
     local ok, w, h
@@ -185,8 +195,13 @@ do
     else ok, w, h = pcall(wum.draw.textSize, text, size) end
     if not ok or type(w) ~= "number" then w, h = #text * size * 0.6, size end
     if type(h) ~= "number" then h = size end
-    if nMeasures >= MEASURE_CAP then measures, nMeasures = {}, 0 end
-    measures[key] = {w, h}
+    if nMeasures >= MEASURE_CAP then
+      measures, nMeasures = {}, 0
+      byKind, bySize = {}, {}
+      measures[kind] = byKind
+      byKind[size] = bySize
+    end
+    bySize[text] = {w, h}
     nMeasures = nMeasures + 1
     return w, h
   end

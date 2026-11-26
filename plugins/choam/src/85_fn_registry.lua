@@ -44,11 +44,36 @@ do
     elseif NET.unsubscribe then
       pcall(NET.unsubscribe, panel.owner)
     end
+    FN.dropSubs(panel)
+  end
+
+  -- A subscription of a panel under its own owner name plus a suffix (a panel may need a quote, a series and a meta at
+  -- once; the scheduler keeps one subscription per owner). "" is the panel's own owner. They follow the panel: hidden
+  -- panels stop polling and a new command drops them.
+  function FN.sub(panel, suffix, spec)
+    if not NET.subscribe then return nil end
+    local owner = panel.owner .. (suffix or "")
+    panel.subs = panel.subs or {}
+    panel.subs[owner] = true
+    local ok, s = pcall(NET.subscribe, owner, spec)
+    if not ok then U.log("error", "subscribe", owner, s) return nil end
+    if panel.visible == false then pcall(NET.setVisible, owner, false) end
+    return s
+  end
+
+  function FN.dropSubs(panel)
+    if not (panel.subs and NET.unsubscribe) then return end
+    for owner in pairs(panel.subs) do pcall(NET.unsubscribe, owner) end
+    panel.subs = nil
   end
 
   -- Whether a panel's subscriptions may poll (it is shown and the terminal is open).
   function FN.setVisible(panel, visible)
-    if NET.setVisible then pcall(NET.setVisible, panel.owner, visible) end
+    panel.visible = visible
+    if NET.setVisible then
+      pcall(NET.setVisible, panel.owner, visible)
+      for owner in pairs(panel.subs or {}) do pcall(NET.setVisible, owner, visible) end
+    end
   end
 
   function FN.title(panel)
