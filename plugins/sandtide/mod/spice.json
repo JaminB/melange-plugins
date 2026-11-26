@@ -28,7 +28,9 @@
     "Sandtide.Line",
     "Sandtide.Curse",
     "Sandtide.Clock",
-    "Sandtide.State"
+    "Sandtide.State",
+    "Sandtide.Break",
+    "Sandtide.Debug"
   ],
   "schemes": [
     {
