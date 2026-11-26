@@ -34,7 +34,7 @@ do
     busy = "Spotify is still answering; try again in a moment",
     locked = "The host locked your edits",
     pack = "The host needs the media pack to add links",
-    ["pack-update"] = "That needs Melange 0.18 and its media pack update",
+    ["pack-update"] = "That needs Melange 0.18 and the updated media pack",
     ["short-link"] = "Paste the full SoundCloud link, not the short one",
     ["unsupported-url"] = "Holo cannot play that link",
     unplayable = "That link does not play",

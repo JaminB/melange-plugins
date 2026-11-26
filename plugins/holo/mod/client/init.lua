@@ -7802,7 +7802,7 @@ do
     busy = "Spotify is still answering; try again in a moment",
     locked = "The host locked your edits",
     pack = "The host needs the media pack to add links",
-    ["pack-update"] = "That needs Melange 0.18 and its media pack update",
+    ["pack-update"] = "That needs Melange 0.18 and the updated media pack",
     ["short-link"] = "Paste the full SoundCloud link, not the short one",
     ["unsupported-url"] = "Holo cannot play that link",
     unplayable = "That link does not play",
@@ -9321,7 +9321,7 @@ do
     elseif type(x.tags) == "string" and x.tags:find("etree", 1, true) then badge = "Etree" end
     return {url = x.url, title = U.trim(x.title, 80), artist = U.trim(x.artist, 80),
       durationMs = math.floor(U.clamp(U.num(x.durationMs) or 0, 0, 7200000)), live = x.live == true,
-      bitrate = math.floor(U.num(x.bitrate) or 0), codec = U.trim(x.codec, 8), country = U.trim(x.country, 4),
+      bitrate = math.floor(U.num(x.bitrate) or 0), codec = U.trim(x.codec, 8), country = (function(c) c = tostring(c or ""):gsub("^[Tt]he ", "") return #c <= 12 and U.trim(c, 12) or "" end)(x.country),
       licence = badge, kind = x.kind}
   end
 
