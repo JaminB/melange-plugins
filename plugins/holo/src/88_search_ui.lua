@@ -50,7 +50,12 @@ do
     if cc then badge = "CC " .. cc:upper()
     elseif l:find("publicdomain", 1, true) then badge = "Public domain"
     elseif type(x.tags) == "string" and x.tags:find("etree", 1, true) then badge = "Etree" end
-    return {url = x.url, title = U.trim(x.title, 80), artist = U.trim(x.artist, 80),
+    -- a station has no artist: its first tags say what it plays
+    local artist = U.trim(x.artist, 80)
+    if artist == "" and x.live == true and type(x.tags) == "string" then
+      artist = U.trim(x.tags:gsub(",%s*", ", "), 60)
+    end
+    return {url = x.url, title = U.trim(x.title, 80), artist = artist,
       durationMs = math.floor(U.clamp(U.num(x.durationMs) or 0, 0, 7200000)), live = x.live == true,
       bitrate = math.floor(U.num(x.bitrate) or 0), codec = U.trim(x.codec, 8), country = (function(c) c = tostring(c or ""):gsub("^[Tt]he ", "") return #c <= 12 and U.trim(c, 12) or "" end)(x.country),
       licence = badge, kind = x.kind}
@@ -132,7 +137,7 @@ do
     end
     if #list == 0 then return say("Already in the music queue", "warn") end
     local n, why = MUSIC.addMediaRows(list)
-    if n == nil then return say(MUI.WHY[why] or ("Could not add that (" .. tostring(why) .. ")"), "error") end
+    if n == nil then return say(MUI.whyText(why), "error") end
     if n == true then
       say("Sent " .. (#list > 1 and (#list .. " songs") or U.trim(list[1].title, 40)) .. " to "
         .. U.trim(PARTY.hostName(), 24), "info")
@@ -219,8 +224,13 @@ do
     local rows = srch.rows
     local rowH = ROW * s
     local viewH = ly1 - ly0 - 12 * s
-    local maxScroll = math.max(0, #rows * ROW - viewH / s)
-    srch.scroll = U.clamp(srch.scroll - W.wheel("music.search.list") * ROW * 1.5, 0, maxScroll)
+    -- whole rows only: no half-cut row at the bottom; the wheel scrolls by rows
+    local fit = math.max(1, math.floor(viewH / rowH + 0.01))
+    local maxScroll = math.max(0, #rows - fit) * ROW
+    local wv = W.wheel("music.search.list")
+    local step = wv > 0 and math.ceil(wv) or (wv < 0 and -math.ceil(-wv) or 0)
+    srch.scroll = U.clamp((math.floor(srch.scroll / ROW + 0.5) - step) * ROW, 0, maxScroll)
+    local cy1 = ly0 + 6 * s + fit * rowH
     local cx = (lx0 + lx1) / 2
     if #rows == 0 then
       if srch.loading then
@@ -234,13 +244,13 @@ do
       end
     else
       local first = math.floor(srch.scroll / ROW) + 1
-      local last = math.min(#rows, first + math.ceil(viewH / rowH) + 1)
-      SKIN.clip(lx0 + 6 * s, ly0 + 6 * s, lx1 - 6 * s, ly1 - 6 * s)
+      local last = math.min(#rows, first + fit - 1)
+      SKIN.clip(lx0 + 6 * s, ly0 + 6 * s, lx1 - 6 * s, math.min(cy1, ly1 - 6 * s))
       for i = first, last do
         local row = rows[i]
         local ry0 = ly0 + 6 * s + (i - 1) * rowH - srch.scroll * s
         local ry1 = ry0 + rowH
-        local vis = ry0 >= ly0 and ry1 <= ly1
+        local vis = ry0 >= ly0 and ry1 <= cy1 + 1
         local was = W.active
         W.active = was and vis
         local right = lx1 - 16 * s
@@ -260,14 +270,14 @@ do
           right = right - SKIN.measure(d, 13 * s, "body") - 10 * s
         end
         if row.licence then
-          local bw = SKIN.badge(right - SKIN.measure(row.licence, 12 * s, "body") - 17 * s,
+          local bw = SKIN.badge(right - SKIN.badgeW(row.licence, 12 * s),
             ry0 + (rowH - 19 * s) / 2, row.licence, 12 * s, C.gold)
           right = right - bw - 10 * s
         end
         local lx = lx0 + 18 * s
         SKIN.text(lx, ry0 + 4 * s, row.title, 16 * s, C.cream, {maxWidth = right - lx})
         if row.artist ~= "" then SKIN.text(lx, ry0 + 24 * s, row.artist, 13 * s, C.offText, {maxWidth = right - lx}) end
-        if i < #rows then SKIN.part("divider", lx0 + 20 * s, ry1 - 3 * s, lx1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
+        if i < last then SKIN.part("divider", lx0 + 20 * s, ry1 - 3 * s, lx1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
       end
       SKIN.clipEnd()
     end

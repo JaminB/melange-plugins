@@ -61,9 +61,23 @@ do
   function MUI.status() return status, statusKind end
   MUI.say = say
 
+  -- Melange 0.18 with media pack v1: radio, SoundCloud, Bandcamp, archive.org and Jamendo wait for the pack update (a
+  -- small download; the click on the link under the add bar is the consent). "offer" or "busy" and the pack, or nil
+  -- (Melange 0.17 has no updateAvailable; pack v2 has nothing to update).
+  local function packUpdate()
+    local ok, pk = pcall(wum.media.pack)
+    if not ok or type(pk) ~= "table" then return nil end
+    if pk.state == "updating" then return "busy", pk end
+    if pk.updateAvailable == true and pk.state == "ready" then return "offer", pk end
+    return nil
+  end
+  MUI.packUpdate = packUpdate
+
   local function whyText(why)
+    if why == "pack-update" and packUpdate() then return "That needs the media pack update: press Update under the link box" end
     return WHY[why] or SPOT.WHY[why] or ("Could not do that (" .. tostring(why) .. ")")
   end
+  MUI.whyText = whyText
 
   U.on("music.addResult", function(ok, why, c)
     if ok and why == "listing" and (c or 0) == 0 then
@@ -1108,7 +1122,7 @@ do
   -- A source badge (a text pill, never a brand mark): w x h at x, y.
   local function badge(k, x, y, w, h)
     SKIN.nine("bar_fill", x, y, x + w, y + h, {tint = k and KIND_TINT[k] or C.ok})
-    SKIN.text(x + w / 2, y, k and KIND_BADGE[k] or "SPOT", h * 0.55, C.ink, {align = "center", vcenter = h})
+    SKIN.text(x + w / 2, y, k and KIND_BADGE[k] or "SPOT", h * 0.55, C.ink, {align = "center", vcenter = h, kind = "tag"})
   end
   MUI.badge = badge
 
@@ -1304,11 +1318,24 @@ do
     local hy = y0 + bh + 3 * s
     local n = MUSIC.checking()
     local hw = x1 - x0 - 8 * s
+    local rx = x1
+    local up, pk = packUpdate()
+    if up == "busy" then
+      local ut = "Updating the media pack " .. math.floor(U.clamp(U.num(pk.progress) or 0, 0, 1) * 100) .. "%"
+      SKIN.text(rx, hy, ut, 13 * s, C.offText, {align = "right"})
+      rx = rx - SKIN.measure(ut, 13 * s, "body") - 16 * s
+    elseif up == "offer" then
+      local ut = (pk.updateError and "Update failed: try again" or "Update the media pack for radio and more")
+        .. " (" .. math.floor(U.num(pk.downloadMB) or 8) .. " MB)"
+      if W.link("music.packupdate", rx, hy, ut, 13 * s, {align = "right"}) then PARTY.installPack() end
+      rx = rx - SKIN.measure(ut, 13 * s, "body") - 16 * s
+    end
     if n > 0 then
       local ct = "Checking " .. n .. (n == 1 and " link" or " links") .. "..."
-      SKIN.text(x1, hy, ct, 13 * s, C.offText, {align = "right"})
-      hw = hw - SKIN.measure(ct, 13 * s, "body") - 12 * s
+      SKIN.text(rx, hy, ct, 13 * s, C.offText, {align = "right"})
+      rx = rx - SKIN.measure(ct, 13 * s, "body") - 12 * s
     end
+    hw = rx - x0 - 8 * s
     if mayAdd then SKIN.text(x0 + 6 * s, hy, label, 13 * s, lcol, {maxWidth = hw}) end
     return hy + 16 * s
   end
@@ -1321,8 +1348,12 @@ do
     local ix0, iy0, ix1, iy1 = x0 + 8 * s, y0 + 6 * s, x1 - 8 * s, y1 - 6 * s
     local viewH = iy1 - iy0
     local total = #items * ROW
-    local maxScroll = math.max(0, total - viewH / s)
-    scroll = U.clamp(scroll - W.wheel("music.list") * ROW * 1.5, 0, maxScroll)
+    -- whole rows only: no half-cut row at the bottom; the wheel scrolls by rows
+    local fit = math.max(1, math.floor(viewH / rowH + 0.01))
+    local maxScroll = math.max(0, #items - fit) * ROW
+    local wv = W.wheel("music.list")
+    local step = wv > 0 and math.ceil(wv) or (wv < 0 and -math.ceil(-wv) or 0)
+    scroll = U.clamp((math.floor(scroll / ROW + 0.5) - step) * ROW, 0, maxScroll)
     if #items == 0 then
       SKIN.text((x0 + x1) / 2, iy0 + 16 * s, "The music queue is empty: paste a link or press Search", 16 * s,
         C.offText, {align = "center"})
@@ -1331,10 +1362,10 @@ do
     local scrollbar = maxScroll > 0
     if scrollbar then ix1 = ix1 - 12 * s end
     local first = math.floor(scroll / ROW) + 1
-    local last = math.min(#items, first + math.ceil(viewH / rowH) + 1)
+    local last = math.min(#items, first + fit - 1)
     local st = MUSIC.state()
     local curId = st.s ~= "stop" and st.i or nil
-    SKIN.clip(ix0, iy0, ix1, iy1)
+    SKIN.clip(ix0, iy0, ix1, math.min(iy1, iy0 + fit * rowH))
     for i = first, last do
       local it = items[i]
       if not it then break end                -- a remove in this loop shortened the list
@@ -1382,7 +1413,7 @@ do
       local sub = it.artists
       if it.by then sub = (sub ~= "" and (sub .. " · ") or "") .. "by " .. U.trim(it.by, 24) end
       SKIN.text(tx, ry0 + 28 * s, sub, 13 * s, C.offText, {maxWidth = right - tx})
-      if i < #items then SKIN.part("divider", ix0 + 20 * s, ry1 - 3 * s, ix1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
+      if i < last then SKIN.part("divider", ix0 + 20 * s, ry1 - 3 * s, ix1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
     end
     SKIN.clipEnd()
     if scrollbar then

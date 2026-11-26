@@ -340,7 +340,7 @@ do
         local isOld = tonumber(maj) < 1 or (tonumber(maj) == 1 and tonumber(min) < 3)
         old = old or isOld
         local label = "Holo " .. maj .. "." .. min
-        local cw = SKIN.measure(label, 11 * s, "body") + 11 * 1.4 * s
+        local cw = SKIN.badgeW(label, 11 * s)
         local cx = ix1 - iw - 10 * s - cw
         SKIN.badge(cx, y + (rowH - 11 * 1.6 * s) / 2, label, 11 * s, isOld and C.warn or C.ok)
         nameMax = cx - x - 6 * s

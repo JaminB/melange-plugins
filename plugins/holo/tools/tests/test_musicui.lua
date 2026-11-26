@@ -394,9 +394,10 @@ do
   local s = A.mock.searches[#A.mock.searches]
   check(s.o.source == "radio" and s.o.tag == "jazz" and s.o.q == "", "a radio tag search")
   s.fn({source = "radio", items = {{url = RADIO, kind = "radio", title = "Jazz FM", artist = "", live = true,
-    bitrate = 128, codec = "mp3", country = "DE", tags = "jazz"}}})
+    bitrate = 128, codec = "mp3", country = "DE", tags = "jazz,smooth jazz"}}})
   A.mock.frames(2)
   check(has(A, "Jazz FM") and has(A, "LIVE · 128k MP3 · DE"), "the result row shows LIVE, bitrate, codec and country")
+  check(has(A, "jazz, smooth jazz"), "a station's tags stand in for its artist")
   check(press(A, "music.search.add.1"), "click +")
   A.mock.frames(2)
   local u = searchOf(A, UUID)
@@ -441,6 +442,43 @@ do
   check(#errors{A} == 0, "no errors: " .. table.concat(errors{A}, "; "))
 end
 
+---------------------------------------------------------------- 3b. long result lists show whole rows only
+
+for _, scale in ipairs{80, 130} do
+  local A = machine("A")
+  open(A, scale)
+  check(press(A, "music.search"), scale .. ": Search")
+  check(press(A, "music.search.src.radio"), scale .. ": Radio tab")
+  A.mock.frames(100)
+  check(press(A, "music.search.tag.jazz"), scale .. ": jazz")
+  local items = {}
+  for k = 1, 25 do
+    items[k] = {url = string.format("radio:96062a7b-0601-11e8-ae97-%012d", k), kind = "radio", title = "Station " .. k,
+      live = true, tags = "jazz"}
+  end
+  A.mock.searches[#A.mock.searches].fn({source = "radio", items = items, next = true})
+  A.mock.frames(2)
+  local rs = regions(A)
+  local list = rs["music.search.list"]
+  local shown, firstShown = 0, nil
+  for k = 1, 25 do
+    local r = rs["music.search.add." .. k]
+    if r then
+      shown = shown + 1
+      firstShown = firstShown or k
+      check(r.y1 <= list.y1 and r.y0 >= list.y0, scale .. ": row " .. k .. "'s + inside the list")
+    end
+  end
+  check(shown >= 4 and firstShown == 1, scale .. ": whole rows from the first (" .. shown .. ")")
+  check(has(A, "Station " .. shown .. "\n") and not has(A, "Station " .. (shown + 1) .. "\n"),
+    scale .. ": no half row under the last one")
+  A.mock.emitNow("melange.input.wheel", {region = "music.search.list", delta = -1})
+  A.mock.frames(2)
+  check(regions(A)["music.search.add.1"] == nil and regions(A)["music.search.add.2"] ~= nil
+    and regions(A)["music.search.add." .. (shown + 1)] ~= nil, scale .. ": the wheel scrolls one row")
+  check(#errors{A} == 0, scale .. ": no errors: " .. table.concat(errors{A}, "; "))
+end
+
 ---------------------------------------------------------------- 4. Melange 0.17: no Search, Link adds YouTube
 
 do
@@ -459,6 +497,46 @@ do
   A.mock.frames(2)
   check(has(A, "That needs Melange 0.18"), "a SoundCloud link asks for the update")
   check(#errors{A} == 0, "no errors")
+end
+
+---------------------------------------------------------------- 4b. Melange 0.18 with media pack v1: the update link
+
+do
+  local A = machine("A", "A")
+  local pk = A.mock.pack
+  pk.updateAvailable, pk.downloadMB = true, 8
+  local installs = 0
+  -- 0.18: install() on a ready v1 pack with an update starts the update (state "updating"), from a click only
+  A.wum.media.install = function()
+    installs = installs + 1
+    pk.state, pk.progress = "updating", 0.25
+    return true
+  end
+  open(A)
+  check(has(A, "Update the media pack for radio and more (8 MB)"), "the update link shows")
+  check(A.ns.MUI.packUpdate() == "offer", "packUpdate offers")
+  local box = A.ns.MUI.linkBox()
+  box.text, box.caret = SC, #SC
+  A.mock.frames(2)
+  press(A, "music.addlink")
+  A.mock.frames(2)
+  check(has(A, "That needs the media pack update"), "a SoundCloud add points at the update")
+  check(press(A, "music.packupdate") and installs == 1, "the click starts the update")
+  A.mock.frames(2)
+  check(has(A, "Updating the media pack 25%") and regions(A)["music.packupdate"] == nil, "the progress replaces the link")
+  pk.state, pk.updateAvailable, pk.proto = "ready", nil, 2
+  pk.features = {audio = true, sources = true, search = true, radio = true}
+  A.mock.frames(2)
+  check(not has(A, "Update the media pack") and not has(A, "Updating the media pack") and A.ns.MUI.packUpdate() == nil,
+    "nothing once the pack is updated")
+  layoutOk(A, "pack update", "music.")
+  check(#errors{A} == 0, "no errors: " .. table.concat(errors{A}, "; "))
+end
+
+do -- Melange 0.17 (no updateAvailable): no link
+  local A = machine("A", "A17")
+  open(A)
+  check(A.ns.MUI.packUpdate() == nil and regions(A)["music.packupdate"] == nil, "no update link on 0.17")
 end
 
 ---------------------------------------------------------------- 5. a member
