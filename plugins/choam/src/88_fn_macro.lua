@@ -329,6 +329,13 @@ do
     end
   end
 
+  -- FX prices need their own decimals: 1.0975, 19.680, 159.26.
+  local function fxPrice(v)
+    if not v then return "-" end
+    local a = abs(v)
+    return U.fmtNum(v, a >= 100 and 2 or a >= 10 and 3 or 4)
+  end
+
   local function quoteCell(id, it, x0, y0, x1, y1, s, col)
     if not it.sec then return false end
     local c = cellOf(it.sec)
@@ -337,7 +344,8 @@ do
     elseif id == "name" then
       textCell(col, x0, y0, x1, y1, s, it.name or "", C.white, 13)
     elseif id == "last" then
-      textCell(col, x0, y0, x1, y1, s, c.last and priceText(c.last) or noDataText(c), c.stale and C.off or C.white)
+      textCell(col, x0, y0, x1, y1, s, c.last and (it.fx and fxPrice(c.last) or priceText(c.last)) or noDataText(c),
+        c.stale and C.off or C.white)
     elseif id == "chg" then
       textCell(col, x0, y0, x1, y1, s, c.last and U.fmtChg(c.chg, abs(c.last or 0) < 10 and 4 or 2) or "", signRgb(c.chg))
     elseif id == "pct" then
@@ -448,7 +456,7 @@ do
     {id = "state", label = "OPEN / LOCAL TIME", w = 190, prio = 3},
     {id = "spark", label = "1D", w = 58, prio = 2},
     {id = "ytd", label = "YTD", w = 72, prio = 4, align = "right"},
-    {id = "chg", label = "CHG", w = 74, prio = 5, align = "right"},
+    {id = "chg", label = "CHG", w = 92, prio = 5, align = "right"},
     {id = "name", label = "NAME", w = 160, prio = 6, flex = true},
   }
 
@@ -605,7 +613,7 @@ do
     {id = "last", label = "LAST", w = 100, prio = 1, align = "right"},
     {id = "pct", label = "%CHG", w = 76, prio = 1, align = "right"},
     {id = "spark", label = "1D", w = 58, prio = 2},
-    {id = "chg", label = "CHG", w = 80, prio = 3, align = "right"},
+    {id = "chg", label = "CHG", w = 92, prio = 3, align = "right"},
     {id = "name", label = "NAME", w = 160, prio = 4, flex = true},
   }
 
@@ -643,11 +651,26 @@ do
       for _, r in ipairs(universeOf("CRNCY")) do
         local sec = secOf(r.t .. " Curncy")
         if sec then
-          rows[#rows + 1] = {sec = sec, ticker = r.t, name = r.n, pid = "fx"}
+          rows[#rows + 1] = {sec = sec, ticker = r.t, name = r.n, pid = "fx", fx = true}
           secs[#secs + 1] = sec
         end
       end
       fxCache = {rows = rows, secs = secs}
+    end
+    -- "EURUSD Curncy FX" puts that pair first
+    local pick = panel and panel.sec and panel.sec.sym
+    if pick and fxCache.pick ~= pick then
+      local rows = {}
+      for _, it in ipairs(fxCache.base or fxCache.rows) do rows[#rows + 1] = it end
+      fxCache.base = fxCache.base or fxCache.rows
+      for i, it in ipairs(rows) do
+        if it.sec.sym == pick then
+          table.remove(rows, i)
+          table.insert(rows, 1, it)
+          break
+        end
+      end
+      fxCache.rows, fxCache.pick = rows, pick
     end
     return fxCache.rows, fxCache.secs
   end
@@ -708,7 +731,7 @@ do
   function M.fetchCoinGecko(cb)
     SRC.call("coingecko", {
       path = "/api/v3/coins/markets", ttl = 300,
-      query = {vs_currency = "usd", order = "market_cap_desc", per_page = "50", page = "1", sparkline = "true",
+      query = {vs_currency = "usd", order = "market_cap_desc", per_page = "100", page = "1", sparkline = "true",
         price_change_percentage = "24h,7d"},
     }, function(res)
       if not res.ok then return cb(nil, res) end
@@ -884,8 +907,8 @@ do
             SKIN.text(rx0 + cx[2] * s, ry0, "no data", 13 * s, C.off, {vcenter = h})
           end
         else
-          SKIN.text(rx0 + 4 * s, ry0, it.id, 13 * s, C.white, {vcenter = h, maxWidth = cx[2] * s + 80 * s})
-          SKIN.text(rx0 + (cx[2] + 90) * s, ry0, fmt("%.3f%%", it.v), 14 * s, C.white, {vcenter = h})
+          SKIN.text(rx0 + 4 * s, ry0, it.id, 13 * s, C.white, {vcenter = h, maxWidth = (cx[2] + 150) * s})
+          SKIN.text(rx0 + (cx[2] + 170) * s, ry0, fmt("%.3f%%", it.v), 14 * s, C.white, {vcenter = h})
         end
       end)
       local fa = d.data.rates and d.data.rates.SOFR and d.data.rates.SOFR.fetchedAt or d.at
@@ -1107,7 +1130,7 @@ do
         data.rev = d.rev
         CHART.heat(fxcState.obj, data, hx0 + 2 * s, hy0, hx1 - 2 * s, hy1, {alpha = SKIN.alpha})
       end
-      local note = d.err and errText(d.err, "refresh") or (view == "stack" and "" or "Tab switches matrix / heat map")
+      local note = d.err and errText(d.err, "refresh") or (view ~= "stack" and "Tab switches matrix / heat map" or nil)
       setStatus(panel, {src = "ECB reference rates, daily", fetchedAt = d.at, stale = d.err ~= nil, note = note,
         attribution = attrOf{"frankfurter"}})
       FN.footer(x0, y1, x1)
@@ -1479,6 +1502,33 @@ do
       for k, v in pairs(DS) do out[#out + 1] = k .. ":" .. (v.data and "data" or v.err and ("err " .. tostring(v.err.error)) or "none") end
       table.sort(out)
       return table.concat(out, " ")
+    end
+    if name == "wei" then
+      local n, withQuote, withSpark, open = 0, 0, 0, 0
+      for _, it in ipairs(M.weiItems()) do
+        n = n + 1
+        local q = MODEL.quote(it.sym)
+        if q and q.last then withQuote = withQuote + 1 end
+        local sp = MODEL.spark(it.sym)
+        if sp and #sp > 1 then withSpark = withSpark + 1 end
+        if M.marketState(it.sym, os.time()) == "open" then open = open + 1 end
+      end
+      local ytd = 0
+      for _ in pairs(M.ytd) do ytd = ytd + 1 end
+      local spx = MODEL.quote("^GSPC")
+      return fmt("indices=%d quotes=%d sparks=%d open=%d ytd=%d SPX=%s ytdSPX=%s", n, withQuote, withSpark, open, ytd,
+        spx and spx.last, M.ytd["^GSPC"] and M.ytd["^GSPC"].pct)
+    elseif name == "crypto" then
+      local q = MODEL.quote("BTC-USD")
+      return fmt("BTC last=%s src=%s fetchedAt=%s now=%s", q and q.last, q and q.src, q and q.fetchedAt, os.time())
+    elseif name == "imap" then
+      local c = imapSecs()
+      local n = 0
+      for _, sec in ipairs(c.secs) do
+        local q = MODEL.quote(sec.sym)
+        if q and q.last then n = n + 1 end
+      end
+      return fmt("secs=%d quotes=%d stocks=%d", #c.secs, n, #c.stocks)
     end
     if not d or not d.data then return nil, d and d.err and tostring(d.err.error) or "no data" end
     if name == "gc" then
