@@ -1,0 +1,10 @@
+{
+  "_note": "Synthetic: written from Twelve Data's documented /time_series shape (newest first, numbers as strings). The values are made up.",
+  "meta": {"symbol": "NVDA", "interval": "1day", "currency": "USD", "exchange_timezone": "UTC", "exchange": "NASDAQ", "type": "Common Stock"},
+  "values": [
+    {"datetime": "2026-11-25", "open": "150.00", "high": "151.20", "low": "148.10", "close": "149.30", "volume": "35000000"},
+    {"datetime": "2026-11-24", "open": "154.00", "high": "156.00", "low": "153.00", "close": "155.38", "volume": "31000000"},
+    {"datetime": "2026-11-21", "open": "152.00", "high": "155.00", "low": "151.00", "close": "154.20", "volume": "29000000"}
+  ],
+  "status": "ok"
+}
