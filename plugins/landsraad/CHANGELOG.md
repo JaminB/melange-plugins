@@ -5,3 +5,4 @@
 - In a lobby the host's rules show read-only for everyone else, with what changed since you last looked in gold, a toast when the host changes them, and a pill that reads "Agreed 2/3". In a match F8 shows a compact read-only card on other players' turns.
 - The rules editor, weapons grid, presets and Claude tabs arrive in later commits of this release.
 - Needs Melange 0.18.0 or later.
+- AI tools: Claude Code (and the in-game prompt) can read the rules and build a proposal with 16 tools. A proposal is separate from the host's rules; the host accepts it, or applies it at once with the Apply setting on direct. Only the host can change anything.

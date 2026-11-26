@@ -23,6 +23,10 @@
   "entry": {
     "client": "client/init.lua"
   },
+  "mcp": {
+    "tools": "mcp/tools.json",
+    "instructions": "mcp/instructions.md"
+  },
   "settings": [
     {"key": "keyOpen", "type": "enum", "default": "F8", "options": ["F8", "Ctrl+Shift+L", "Alt+L"], "label": "Open the rules panel"},
     {"key": "uiScale", "type": "int", "default": 100, "min": 80, "max": 130, "label": "Panel size (%)"},
