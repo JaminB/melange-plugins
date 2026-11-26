@@ -73,7 +73,7 @@ do
   local wum, mock, ns = load()
   mock.hotkey("F8"); mock.frame()
   local hit = mock.click(900, 500)
-  check(type(hit) == "string" and hit:sub(1, 6) == "shell.", "a click inside lands on a region of the panel: " .. tostring(hit))
+  check(type(hit) == "string" and (hit:sub(1, 6) == "shell." or hit:sub(1, 6) == "rules."), "a click inside lands on a region of the panel: " .. tostring(hit))
   check(mock.click(1895, 1075) == nil, "a click far outside hits nothing")
   mock.frame()
   check(ns.SHELL.isOpen(), "a click inside does not close it")

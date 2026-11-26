@@ -219,12 +219,19 @@ do
   end
 
   -- Makes nd the working document (one undo step labelled `label`). Returns true, or false and a reason.
-  function ST.commit(nd, label)
+  -- mergeKey: commits with the same key within a second and a half of each other are one undo step (a stepper held
+  -- down, a run of clicks on one field).
+  function ST.commit(nd, label, mergeKey)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
-    undo[#undo + 1] = {doc = doc, label = label or "change"}
+    local top, t = undo[#undo], U.now()
+    if mergeKey and top and top.key == mergeKey and t - top.at < 1500 then
+      top.at = t
+    else
+      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t}
+    end
     if #undo > UNDO_MAX then table.remove(undo, 1) end
     redo = {}
     doc = U.copy(nd)
@@ -419,6 +426,8 @@ do
   local function unitText(v, unit)
     if type(v) ~= "number" then return tostring(v) end
     if unit == "ms" then return seconds(v) end
+    if unit == "hp" then return string.format("%d hp", v) end
+    if unit == "s" then return v < 0 and "Random" or string.format("%d s", v) end
     if unit == "permille" then return string.format("%g%%", v / 10) end
     if unit == "percent" then return string.format("%g%%", v) end
     return tostring(v)

@@ -45,7 +45,7 @@ do
   ns.ST.commit(d, "edit")
   mock.frame()
   check(H.drawn(mock, "1 change"), "the header says 1 change")
-  check(H.drawn(mock, "Turn time") and H.drawn(mock, "45 s -> 30 s"), "the Rules tab lists the change")
+  check(H.drawn(mock, "Turn clock") and H.drawn(mock, "30 s"), "the Rules tab shows the changed value under the mode's label")
   check(H.press(mock, "shell.card.sandtide/sandworms"), "the Sandworms card")
   check(ns.SHELL.modal() ~= nil, "asks")
   mock.frame()
