@@ -1,0 +1,33 @@
+{
+  "spiceVersion": 1,
+  "id": "landsraad",
+  "version": "1.0.0",
+  "name": "Landsraad",
+  "authors": [
+    "Melange"
+  ],
+  "description": "The lobby rules panel: pick a mode and edit the scheme, weapons and mode settings in a themed in-game panel, in local games and network lobbies. Peers see the host's rules read-only. Needs Melange 0.18.",
+  "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/landsraad",
+  "kind": "client-only",
+  "melange": {
+    "range": ">=0.18.0"
+  },
+  "permissions": {
+    "unsafe": false,
+    "filesystem": "none",
+    "rules": "edit",
+    "modSettings": true
+  },
+  "dependencies": [],
+  "conflicts": [],
+  "entry": {
+    "client": "client/init.lua"
+  },
+  "settings": [
+    {"key": "keyOpen", "type": "enum", "default": "F8", "options": ["F8", "Ctrl+Shift+L", "Alt+L"], "label": "Open the rules panel"},
+    {"key": "uiScale", "type": "int", "default": 100, "min": 80, "max": 130, "label": "Panel size (%)"},
+    {"key": "confirmDelete", "type": "bool", "default": true, "label": "Ask before deleting a preset"},
+    {"key": "peerToast", "type": "bool", "default": true, "label": "Tell me when the host changes the rules"},
+    {"key": "aiApply", "type": "enum", "default": "confirm", "options": ["confirm", "direct"], "label": "Apply Claude's proposed rules"}
+  ]
+}

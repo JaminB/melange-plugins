@@ -1,0 +1,26 @@
+{
+  "holoCommit": "b1cee88d2afcc76e7d1fad563013b9615ac79e73",
+  "files": {
+    "src/55_atlas.lua": "b4026356d19fd0688d3512ae9b349e14942653310b03687bfdd2a406ca8fb0ff",
+    "src/60_skin.lua": "0c14282575bde37446a75a6bff87425f4b75a5c79293d8f233bfaff510fe3284",
+    "src/70_widgets.lua": "c9da2a39770ce30215251ddedccb6adff58e0273a48f04a7b52b3c5ce0d538e6",
+    "mod/fonts/OFL.txt": "17cc0c9fb210c3536b686356766645650d8d5fa55bd1455f2ad5e1cb1286fcb9",
+    "mod/fonts/body.json": "512ea8fb396f5d47e167f0b976dbca417401d20eee4f0c43275cb86e709cdad1",
+    "mod/fonts/body.png": "9cca373221b186d8f329d19c4baad11cc1af0f056337974a582b42e66b408ea9",
+    "mod/fonts/body_s.json": "f49696ce34ad341a66b37dea0ac3131108d1b5371b4146b512e2ebf586d9b6d5",
+    "mod/fonts/body_s.png": "2304ba56eba393607e18e05fbf7a58c6a82f7ceb0d27d18677c72951092b59bf",
+    "mod/fonts/display_s.json": "4acc9547b249f60e7ac0d9b1aae484742299a3610544d17cfbc68cb1d5511ec3",
+    "mod/fonts/display_s.png": "4b2c8f1c30b639648d846471b10374d2276ff707d32bd2cf114650697c0b524a",
+    "mod/fonts/tag.json": "5e16a0e32d85f049a1b4c35a4a35b33d2ec59237e62cfb096e087bc696deecd7",
+    "mod/fonts/tag.png": "05eb6856d38f0914a8dca1945676a9ab35bfa4f3f8931583d6d5671c9e7f179e",
+    "mod/textures/ui/cursor.png": "9345cf742a0c49a9ae9230c9eb42808b28d2c850fae7c8e01f33c2b97cb10536",
+    "mod/textures/ui/icons.png": "e70d6f54bf61343e878b87696ef734565653ae9a4a243eaaad5f28d12095e0af",
+    "mod/textures/ui/panels.png": "b5b6772a4bce61c92eefc6bca4e9eb6f48f776351037e43694cf6771a4ea5e02",
+    "tools/_art.py": "544b08df2ef387095853e224c9a3fe12f2cbfee25b9d7acb38eca10f2e3b79cb",
+    "tools/fonts.lock.json": "1e884e60d82fabd41d447559cb11214b1c87ee1fbaa58ded99f0845e029400b8",
+    "tools/make_font.py": "39cdaf80f09c0a0eb8b98a982ec9adf7e98498eb1333863403eb2db73718059c",
+    "tools/make_icons.py": "8c3500599b041c071e787aef3bcb28d521041535db1b86da92448b14d9988b25",
+    "tools/make_panels.py": "4a9fcd66dfad0f87b32e4be8e05b229496763d15bc02d4b12f299d115890cd04"
+  },
+  "diverged": {}
+}

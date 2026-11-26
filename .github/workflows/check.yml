@@ -29,3 +29,33 @@ jobs:
 
       - name: Verify newly-added releases
         run: python tools/store.py verify-release --changed --base "origin/${{ github.base_ref }}"
+
+  landsraad:
+    runs-on: ubuntu-latest
+    env:
+      MELANGE_LUA: /usr/bin/lua5.4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lua 5.4
+        run: sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Generated init.lua is up to date
+        run: python plugins/landsraad/tools/build_lua.py --check
+
+      - name: Vendored Holo kit is unchanged
+        run: python plugins/landsraad/tools/sync_kit.py --check
+
+      - name: Changelog fits the Store
+        run: python plugins/landsraad/tools/check_changelog.py
+
+      - name: Plugin tests
+        run: |
+          python plugins/landsraad/tools/tests/run_tests.py
+          python plugins/landsraad/tools/tests/test_sync_kit.py
