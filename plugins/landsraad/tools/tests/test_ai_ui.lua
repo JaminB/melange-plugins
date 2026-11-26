@@ -171,6 +171,10 @@ do
   check(H.drawn(mock, "Another tool") ~= nil, "an external MCP client's step shows")
   propose(tool)
   A.emit{type = "step", kind = "tool", tool = "mcp__melange__landsraad_propose", summary = "{}"}
+  mock.frame()
+  local np = 0
+  for _, r in ipairs(ns.AI.ui.S.rows) do if r.tool == "propose" then np = np + 1 end end
+  check(np == 1, "a call that finished before its step event arrived is one row, not two (" .. np .. ")")
   A.emit{type = "done", text = "Proposed Blades First.", usage = {inputTokens = 100, outputTokens = 50, cacheRead = 900, costUSD = 0.138}, turns = 5}
   mock.frame()
   check(ns.AI.ui.S.job == nil, "done ends the job")

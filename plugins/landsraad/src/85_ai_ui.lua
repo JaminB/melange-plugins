@@ -251,6 +251,13 @@ do
       dropThinking()
       job.steps = job.steps + 1
       local tool = shortTool(p.tool)
+      -- the call can finish in the game before its step event is delivered: that row exists already
+      for _, r in ipairs(S.rows) do
+        if r.early and r.tool == tool and not r.ext then
+          r.early = nil
+          return
+        end
+      end
       addRow{text = labelOf(tool), state = "run", tool = tool}
     elseif p.kind == "tool-error" then
       for i = #S.rows, 1, -1 do
@@ -277,7 +284,7 @@ do
           return
         end
       end
-      addRow{text = labelOf(tool), state = e.ok and "ok" or "fail", tool = tool,
+      addRow{text = labelOf(tool), state = e.ok and "ok" or "fail", tool = tool, early = true,
         detail = (not e.ok) and U.trim(tostring(e.summary or ""), 80) or nil}
     else
       addRow{text = "Another tool: " .. labelOf(tool):lower(), state = e.ok and "ok" or "fail", ext = true, tool = tool,
@@ -788,9 +795,12 @@ do
     elseif r and r.ok and not it and r.text ~= "" then
       ey = drawWrapped(x0 + pad, ty0, "Claude: " .. r.text, 17 * s, C.cream, (x1 - x0) - 2 * pad, 3, 22 * s) + 4 * s
     end
-    local cardTop = y1 - 204 * s
-    local rowsBottom = it and (cardTop - 6 * s) or (y1 - 8 * s)
-    if #S.rows > 0 then drawRows(x0 + pad, ey, x1 - pad, math.min(rowsBottom, ey + (it and 4 or 12) * 21 * s)) end
+    -- with a card the steps shrink to the last two (while Claude works, four) and the card takes the rest
+    local keep = it and (busy and 4 or 2) or 12
+    local shown = math.min(#S.rows, keep)
+    local cardTop = math.min(ey + shown * 21 * s + 8 * s, y1 - 150 * s)
+    local rowsBottom = it and cardTop or (y1 - 8 * s)
+    if #S.rows > 0 then drawRows(x0 + pad, ey, x1 - pad, math.min(rowsBottom, ey + shown * 21 * s)) end
     if it then
       drawCard(x0, cardTop, x1, y1 - 6 * s, it)
     elseif #S.rows == 0 and not (r and (r.ok or r.reason)) and not busy then
