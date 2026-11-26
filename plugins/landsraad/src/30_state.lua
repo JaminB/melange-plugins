@@ -166,7 +166,10 @@ do
   local function problemText(problems)
     local p = type(problems) == "table" and problems[1]
     if type(p) == "table" then
-      return (p.path and (p.path .. ": ") or "") .. tostring(p.message or p.code or "invalid")
+      local msg = tostring(p.message or p.code or "invalid")
+      -- the core's messages often start with the path already ("scheme.TurnTime outside 5000..300000")
+      if type(p.path) ~= "string" or p.path == "" or msg:sub(1, #p.path) == p.path then return msg end
+      return p.path .. ": " .. msg
     end
     return tostring(problems or "invalid")
   end

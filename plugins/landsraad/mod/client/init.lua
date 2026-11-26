@@ -401,7 +401,10 @@ do
   local function problemText(problems)
     local p = type(problems) == "table" and problems[1]
     if type(p) == "table" then
-      return (p.path and (p.path .. ": ") or "") .. tostring(p.message or p.code or "invalid")
+      local msg = tostring(p.message or p.code or "invalid")
+      -- the core's messages often start with the path already ("scheme.TurnTime outside 5000..300000")
+      if type(p.path) ~= "string" or p.path == "" or msg:sub(1, #p.path) == p.path then return msg end
+      return p.path .. ": " .. msg
     end
     return tostring(problems or "invalid")
   end
@@ -2059,7 +2062,9 @@ do
     SKIN.text(px + 28 * s, py + 14 * s, title, (ro and 28 or 34) * s, C.title, {kind = "display", maxWidth = 420 * s})
     local view = ST.view()
     if not ro then
-      local label = "Preset: " .. ((view and view.name) and view.name or "none")
+      -- the preset loaded or saved last names the draft (a Save as leaves the draft's own name unchanged)
+      local pname = (ST.preset and ST.preset.name) or (view and view.name)
+      local label = "Preset: " .. (pname and tostring(pname) or "none")
       local bx0, by0, bx1, by1 = px + 450 * s, py + 14 * s, px + 720 * s, py + 58 * s
       if W.button("shell.preset", bx0, by0, bx1, by1, label, {size = 18 * s}) then
         local items = {}
@@ -2721,7 +2726,9 @@ do
     local match = it.src == "match"
     local enabled = not (match and ro)
     if idx % 2 == 0 then SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.black, 0.12) end
-    local value = match and matchValue(doc, it.mod, s) or MODE.getPlayer(it.mod, s)
+    -- (not "and ... or": a match setting set to false must not fall through to the player value)
+    local value
+    if match then value = matchValue(doc, it.mod, s) else value = MODE.getPlayer(it.mod, s) end
     local differs = match and not same(value, s.default)
     local pad = 22 * sc
     local dot = 10 * sc

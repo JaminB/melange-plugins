@@ -47,6 +47,7 @@ do
   H.check(H.drawn(mock, "ld-test-a") and H.drawn(mock, "LOADED"), "listed and marked loaded")
   H.check(H.drawn(mock, "Sandworms | 1 change"), "mode and change count: " .. tostring(H.drawn(mock, "Sandworms |")))
   H.check(ns.ST.preset and ns.ST.preset.slug == "ld-test-a", "the loaded preset is remembered")
+  H.check(H.drawn(mock, "Preset: ld-test-a"), "the header names the preset just saved: " .. tostring(H.drawn(mock, "Preset: ")))
   -- modify, then Save: it asks first
   ns.ST.commit({format = FORMAT, mode = "sandtide/sandworms", scheme = {TurnTime = 20000, WormHealth = 150}}, "x")
   mock.frame()

@@ -60,6 +60,13 @@ do
   mock.frame()
   H.check(not H.drawn(mock, "Clock size"), "the dependent setting is hidden")
   H.check(ns.ST.doc().mods.sandtide.showClock == false, "the value is stored")
+  -- a match bool set to false reads as false (it once fell through "and ... or" to the player value, the default)
+  H.check(H.region(mock, "mode.m.sandtide.showClock.reset") ~= nil, "a false bool off its default offers Reset")
+  local offR, outlined = H.region(mock, "mode.m.sandtide.showClock.1"), false
+  for _, c in ipairs(mock.drawOf("hudRect")) do
+    if offR and c.args[6] == false and math.abs(c.args[1] - offR.x0) < 4 and math.abs(c.args[2] - offR.y0) < 4 then outlined = true end
+  end
+  H.check(outlined, "the gold outline sits on Off")
   H.press(mock, "mode.m.sandtide.showClock.2")
   mock.frame()
   H.check(H.drawn(mock, "Clock size"), "and back")

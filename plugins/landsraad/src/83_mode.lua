@@ -384,7 +384,9 @@ do
     local match = it.src == "match"
     local enabled = not (match and ro)
     if idx % 2 == 0 then SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.black, 0.12) end
-    local value = match and matchValue(doc, it.mod, s) or MODE.getPlayer(it.mod, s)
+    -- (not "and ... or": a match setting set to false must not fall through to the player value)
+    local value
+    if match then value = matchValue(doc, it.mod, s) else value = MODE.getPlayer(it.mod, s) end
     local differs = match and not same(value, s.default)
     local pad = 22 * sc
     local dot = 10 * sc
