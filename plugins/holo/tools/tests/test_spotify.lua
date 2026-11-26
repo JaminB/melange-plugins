@@ -44,6 +44,7 @@ end
 local function openMusicTab(m)
   m.ns.PARTY.setSetup(true)
   m.ns.SETUP.setTab("music")
+  m.ns.MUI.openSpotify()
   m.mock.frames(40)                      -- regions exist for more than half a second
 end
 
@@ -61,7 +62,7 @@ do
   openMusicTab(m)
   local t = texts(m)
   check(t:find("Melange 0.13.0 or later", 1, true) ~= nil, "the Music tab names Melange 0.13.0")
-  check(t:find("Music queue (0)", 1, true) ~= nil, "the Music tab draws its queue")
+  check(t:find("Up next (0)", 1, true) ~= nil, "the Music tab draws its queue")
   check(regions(m)["music.link"] == nil, "no Link button without wum.spotify")
   check(#m.mock.logsOf("error") == 0, "no errors: " .. table.concat(m.mock.logsOf("error"), "; "))
   -- the music lane still works for the host

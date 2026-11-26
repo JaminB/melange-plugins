@@ -5676,7 +5676,7 @@ do
     },
     icons = {
       file = "textures/ui/icons.png",
-      w = 888,
+      w = 962,
       h = 962,
       cell = 72,
       states = {"normal", "hover", "press", "off"},
@@ -5684,41 +5684,50 @@ do
         play = {{x = 0, y = 0, w = 72, h = 72}, {x = 74, y = 0, w = 72, h = 72}, {x = 148, y = 0, w = 72, h = 72}, {x = 222, y = 0, w = 72, h = 72}},
         pause = {{x = 296, y = 0, w = 72, h = 72}, {x = 370, y = 0, w = 72, h = 72}, {x = 444, y = 0, w = 72, h = 72}, {x = 518, y = 0, w = 72, h = 72}},
         prev = {{x = 592, y = 0, w = 72, h = 72}, {x = 666, y = 0, w = 72, h = 72}, {x = 740, y = 0, w = 72, h = 72}, {x = 814, y = 0, w = 72, h = 72}},
-        next = {{x = 0, y = 74, w = 72, h = 72}, {x = 74, y = 74, w = 72, h = 72}, {x = 148, y = 74, w = 72, h = 72}, {x = 222, y = 74, w = 72, h = 72}},
-        back10 = {{x = 296, y = 74, w = 72, h = 72}, {x = 370, y = 74, w = 72, h = 72}, {x = 444, y = 74, w = 72, h = 72}, {x = 518, y = 74, w = 72, h = 72}},
-        fwd10 = {{x = 592, y = 74, w = 72, h = 72}, {x = 666, y = 74, w = 72, h = 72}, {x = 740, y = 74, w = 72, h = 72}, {x = 814, y = 74, w = 72, h = 72}},
-        vol0 = {{x = 0, y = 148, w = 72, h = 72}, {x = 74, y = 148, w = 72, h = 72}, {x = 148, y = 148, w = 72, h = 72}, {x = 222, y = 148, w = 72, h = 72}},
-        vol1 = {{x = 296, y = 148, w = 72, h = 72}, {x = 370, y = 148, w = 72, h = 72}, {x = 444, y = 148, w = 72, h = 72}, {x = 518, y = 148, w = 72, h = 72}},
-        vol2 = {{x = 592, y = 148, w = 72, h = 72}, {x = 666, y = 148, w = 72, h = 72}, {x = 740, y = 148, w = 72, h = 72}, {x = 814, y = 148, w = 72, h = 72}},
-        mute = {{x = 0, y = 222, w = 72, h = 72}, {x = 74, y = 222, w = 72, h = 72}, {x = 148, y = 222, w = 72, h = 72}, {x = 222, y = 222, w = 72, h = 72}},
-        speed = {{x = 296, y = 222, w = 72, h = 72}, {x = 370, y = 222, w = 72, h = 72}, {x = 444, y = 222, w = 72, h = 72}, {x = 518, y = 222, w = 72, h = 72}},
-        cc = {{x = 592, y = 222, w = 72, h = 72}, {x = 666, y = 222, w = 72, h = 72}, {x = 740, y = 222, w = 72, h = 72}, {x = 814, y = 222, w = 72, h = 72}},
-        audio = {{x = 0, y = 296, w = 72, h = 72}, {x = 74, y = 296, w = 72, h = 72}, {x = 148, y = 296, w = 72, h = 72}, {x = 222, y = 296, w = 72, h = 72}},
-        quality = {{x = 296, y = 296, w = 72, h = 72}, {x = 370, y = 296, w = 72, h = 72}, {x = 444, y = 296, w = 72, h = 72}, {x = 518, y = 296, w = 72, h = 72}},
-        queue = {{x = 592, y = 296, w = 72, h = 72}, {x = 666, y = 296, w = 72, h = 72}, {x = 740, y = 296, w = 72, h = 72}, {x = 814, y = 296, w = 72, h = 72}},
-        minimise = {{x = 0, y = 370, w = 72, h = 72}, {x = 74, y = 370, w = 72, h = 72}, {x = 148, y = 370, w = 72, h = 72}, {x = 222, y = 370, w = 72, h = 72}},
-        expand = {{x = 296, y = 370, w = 72, h = 72}, {x = 370, y = 370, w = 72, h = 72}, {x = 444, y = 370, w = 72, h = 72}, {x = 518, y = 370, w = 72, h = 72}},
-        hide = {{x = 592, y = 370, w = 72, h = 72}, {x = 666, y = 370, w = 72, h = 72}, {x = 740, y = 370, w = 72, h = 72}, {x = 814, y = 370, w = 72, h = 72}},
-        close = {{x = 0, y = 444, w = 72, h = 72}, {x = 74, y = 444, w = 72, h = 72}, {x = 148, y = 444, w = 72, h = 72}, {x = 222, y = 444, w = 72, h = 72}},
-        up = {{x = 296, y = 444, w = 72, h = 72}, {x = 370, y = 444, w = 72, h = 72}, {x = 444, y = 444, w = 72, h = 72}, {x = 518, y = 444, w = 72, h = 72}},
-        down = {{x = 592, y = 444, w = 72, h = 72}, {x = 666, y = 444, w = 72, h = 72}, {x = 740, y = 444, w = 72, h = 72}, {x = 814, y = 444, w = 72, h = 72}},
-        add = {{x = 0, y = 518, w = 72, h = 72}, {x = 74, y = 518, w = 72, h = 72}, {x = 148, y = 518, w = 72, h = 72}, {x = 222, y = 518, w = 72, h = 72}},
-        check = {{x = 296, y = 518, w = 72, h = 72}, {x = 370, y = 518, w = 72, h = 72}, {x = 444, y = 518, w = 72, h = 72}, {x = 518, y = 518, w = 72, h = 72}},
-        cross = {{x = 592, y = 518, w = 72, h = 72}, {x = 666, y = 518, w = 72, h = 72}, {x = 740, y = 518, w = 72, h = 72}, {x = 814, y = 518, w = 72, h = 72}},
-        spinner1 = {{x = 0, y = 592, w = 72, h = 72}, {x = 74, y = 592, w = 72, h = 72}, {x = 148, y = 592, w = 72, h = 72}, {x = 222, y = 592, w = 72, h = 72}},
-        spinner2 = {{x = 296, y = 592, w = 72, h = 72}, {x = 370, y = 592, w = 72, h = 72}, {x = 444, y = 592, w = 72, h = 72}, {x = 518, y = 592, w = 72, h = 72}},
-        spinner3 = {{x = 592, y = 592, w = 72, h = 72}, {x = 666, y = 592, w = 72, h = 72}, {x = 740, y = 592, w = 72, h = 72}, {x = 814, y = 592, w = 72, h = 72}},
-        spinner4 = {{x = 0, y = 666, w = 72, h = 72}, {x = 74, y = 666, w = 72, h = 72}, {x = 148, y = 666, w = 72, h = 72}, {x = 222, y = 666, w = 72, h = 72}},
-        spinner5 = {{x = 296, y = 666, w = 72, h = 72}, {x = 370, y = 666, w = 72, h = 72}, {x = 444, y = 666, w = 72, h = 72}, {x = 518, y = 666, w = 72, h = 72}},
-        spinner6 = {{x = 592, y = 666, w = 72, h = 72}, {x = 666, y = 666, w = 72, h = 72}, {x = 740, y = 666, w = 72, h = 72}, {x = 814, y = 666, w = 72, h = 72}},
-        spinner7 = {{x = 0, y = 740, w = 72, h = 72}, {x = 74, y = 740, w = 72, h = 72}, {x = 148, y = 740, w = 72, h = 72}, {x = 222, y = 740, w = 72, h = 72}},
-        spinner8 = {{x = 296, y = 740, w = 72, h = 72}, {x = 370, y = 740, w = 72, h = 72}, {x = 444, y = 740, w = 72, h = 72}, {x = 518, y = 740, w = 72, h = 72}},
-        link = {{x = 592, y = 740, w = 72, h = 72}, {x = 666, y = 740, w = 72, h = 72}, {x = 740, y = 740, w = 72, h = 72}, {x = 814, y = 740, w = 72, h = 72}},
-        magnet = {{x = 0, y = 814, w = 72, h = 72}, {x = 74, y = 814, w = 72, h = 72}, {x = 148, y = 814, w = 72, h = 72}, {x = 222, y = 814, w = 72, h = 72}},
-        people = {{x = 296, y = 814, w = 72, h = 72}, {x = 370, y = 814, w = 72, h = 72}, {x = 444, y = 814, w = 72, h = 72}, {x = 518, y = 814, w = 72, h = 72}},
-        warning = {{x = 592, y = 814, w = 72, h = 72}, {x = 666, y = 814, w = 72, h = 72}, {x = 740, y = 814, w = 72, h = 72}, {x = 814, y = 814, w = 72, h = 72}},
-        download = {{x = 0, y = 888, w = 72, h = 72}, {x = 74, y = 888, w = 72, h = 72}, {x = 148, y = 888, w = 72, h = 72}, {x = 222, y = 888, w = 72, h = 72}},
-        crown = {{x = 296, y = 888, w = 72, h = 72}, {x = 370, y = 888, w = 72, h = 72}, {x = 444, y = 888, w = 72, h = 72}, {x = 518, y = 888, w = 72, h = 72}},
+        next = {{x = 888, y = 0, w = 72, h = 72}, {x = 0, y = 74, w = 72, h = 72}, {x = 74, y = 74, w = 72, h = 72}, {x = 148, y = 74, w = 72, h = 72}},
+        back10 = {{x = 222, y = 74, w = 72, h = 72}, {x = 296, y = 74, w = 72, h = 72}, {x = 370, y = 74, w = 72, h = 72}, {x = 444, y = 74, w = 72, h = 72}},
+        fwd10 = {{x = 518, y = 74, w = 72, h = 72}, {x = 592, y = 74, w = 72, h = 72}, {x = 666, y = 74, w = 72, h = 72}, {x = 740, y = 74, w = 72, h = 72}},
+        vol0 = {{x = 814, y = 74, w = 72, h = 72}, {x = 888, y = 74, w = 72, h = 72}, {x = 0, y = 148, w = 72, h = 72}, {x = 74, y = 148, w = 72, h = 72}},
+        vol1 = {{x = 148, y = 148, w = 72, h = 72}, {x = 222, y = 148, w = 72, h = 72}, {x = 296, y = 148, w = 72, h = 72}, {x = 370, y = 148, w = 72, h = 72}},
+        vol2 = {{x = 444, y = 148, w = 72, h = 72}, {x = 518, y = 148, w = 72, h = 72}, {x = 592, y = 148, w = 72, h = 72}, {x = 666, y = 148, w = 72, h = 72}},
+        mute = {{x = 740, y = 148, w = 72, h = 72}, {x = 814, y = 148, w = 72, h = 72}, {x = 888, y = 148, w = 72, h = 72}, {x = 0, y = 222, w = 72, h = 72}},
+        speed = {{x = 74, y = 222, w = 72, h = 72}, {x = 148, y = 222, w = 72, h = 72}, {x = 222, y = 222, w = 72, h = 72}, {x = 296, y = 222, w = 72, h = 72}},
+        cc = {{x = 370, y = 222, w = 72, h = 72}, {x = 444, y = 222, w = 72, h = 72}, {x = 518, y = 222, w = 72, h = 72}, {x = 592, y = 222, w = 72, h = 72}},
+        audio = {{x = 666, y = 222, w = 72, h = 72}, {x = 740, y = 222, w = 72, h = 72}, {x = 814, y = 222, w = 72, h = 72}, {x = 888, y = 222, w = 72, h = 72}},
+        quality = {{x = 0, y = 296, w = 72, h = 72}, {x = 74, y = 296, w = 72, h = 72}, {x = 148, y = 296, w = 72, h = 72}, {x = 222, y = 296, w = 72, h = 72}},
+        queue = {{x = 296, y = 296, w = 72, h = 72}, {x = 370, y = 296, w = 72, h = 72}, {x = 444, y = 296, w = 72, h = 72}, {x = 518, y = 296, w = 72, h = 72}},
+        minimise = {{x = 592, y = 296, w = 72, h = 72}, {x = 666, y = 296, w = 72, h = 72}, {x = 740, y = 296, w = 72, h = 72}, {x = 814, y = 296, w = 72, h = 72}},
+        expand = {{x = 888, y = 296, w = 72, h = 72}, {x = 0, y = 370, w = 72, h = 72}, {x = 74, y = 370, w = 72, h = 72}, {x = 148, y = 370, w = 72, h = 72}},
+        hide = {{x = 222, y = 370, w = 72, h = 72}, {x = 296, y = 370, w = 72, h = 72}, {x = 370, y = 370, w = 72, h = 72}, {x = 444, y = 370, w = 72, h = 72}},
+        close = {{x = 518, y = 370, w = 72, h = 72}, {x = 592, y = 370, w = 72, h = 72}, {x = 666, y = 370, w = 72, h = 72}, {x = 740, y = 370, w = 72, h = 72}},
+        up = {{x = 814, y = 370, w = 72, h = 72}, {x = 888, y = 370, w = 72, h = 72}, {x = 0, y = 444, w = 72, h = 72}, {x = 74, y = 444, w = 72, h = 72}},
+        down = {{x = 148, y = 444, w = 72, h = 72}, {x = 222, y = 444, w = 72, h = 72}, {x = 296, y = 444, w = 72, h = 72}, {x = 370, y = 444, w = 72, h = 72}},
+        add = {{x = 444, y = 444, w = 72, h = 72}, {x = 518, y = 444, w = 72, h = 72}, {x = 592, y = 444, w = 72, h = 72}, {x = 666, y = 444, w = 72, h = 72}},
+        check = {{x = 740, y = 444, w = 72, h = 72}, {x = 814, y = 444, w = 72, h = 72}, {x = 888, y = 444, w = 72, h = 72}, {x = 0, y = 518, w = 72, h = 72}},
+        cross = {{x = 74, y = 518, w = 72, h = 72}, {x = 148, y = 518, w = 72, h = 72}, {x = 222, y = 518, w = 72, h = 72}, {x = 296, y = 518, w = 72, h = 72}},
+        spinner1 = {{x = 370, y = 518, w = 72, h = 72}, {x = 370, y = 518, w = 72, h = 72}, {x = 370, y = 518, w = 72, h = 72}, {x = 370, y = 518, w = 72, h = 72}},
+        spinner2 = {{x = 444, y = 518, w = 72, h = 72}, {x = 444, y = 518, w = 72, h = 72}, {x = 444, y = 518, w = 72, h = 72}, {x = 444, y = 518, w = 72, h = 72}},
+        spinner3 = {{x = 518, y = 518, w = 72, h = 72}, {x = 518, y = 518, w = 72, h = 72}, {x = 518, y = 518, w = 72, h = 72}, {x = 518, y = 518, w = 72, h = 72}},
+        spinner4 = {{x = 592, y = 518, w = 72, h = 72}, {x = 592, y = 518, w = 72, h = 72}, {x = 592, y = 518, w = 72, h = 72}, {x = 592, y = 518, w = 72, h = 72}},
+        spinner5 = {{x = 666, y = 518, w = 72, h = 72}, {x = 666, y = 518, w = 72, h = 72}, {x = 666, y = 518, w = 72, h = 72}, {x = 666, y = 518, w = 72, h = 72}},
+        spinner6 = {{x = 740, y = 518, w = 72, h = 72}, {x = 740, y = 518, w = 72, h = 72}, {x = 740, y = 518, w = 72, h = 72}, {x = 740, y = 518, w = 72, h = 72}},
+        spinner7 = {{x = 814, y = 518, w = 72, h = 72}, {x = 814, y = 518, w = 72, h = 72}, {x = 814, y = 518, w = 72, h = 72}, {x = 814, y = 518, w = 72, h = 72}},
+        spinner8 = {{x = 888, y = 518, w = 72, h = 72}, {x = 888, y = 518, w = 72, h = 72}, {x = 888, y = 518, w = 72, h = 72}, {x = 888, y = 518, w = 72, h = 72}},
+        link = {{x = 0, y = 592, w = 72, h = 72}, {x = 74, y = 592, w = 72, h = 72}, {x = 148, y = 592, w = 72, h = 72}, {x = 222, y = 592, w = 72, h = 72}},
+        magnet = {{x = 296, y = 592, w = 72, h = 72}, {x = 370, y = 592, w = 72, h = 72}, {x = 444, y = 592, w = 72, h = 72}, {x = 518, y = 592, w = 72, h = 72}},
+        people = {{x = 592, y = 592, w = 72, h = 72}, {x = 666, y = 592, w = 72, h = 72}, {x = 740, y = 592, w = 72, h = 72}, {x = 814, y = 592, w = 72, h = 72}},
+        warning = {{x = 888, y = 592, w = 72, h = 72}, {x = 0, y = 666, w = 72, h = 72}, {x = 74, y = 666, w = 72, h = 72}, {x = 148, y = 666, w = 72, h = 72}},
+        download = {{x = 222, y = 666, w = 72, h = 72}, {x = 296, y = 666, w = 72, h = 72}, {x = 370, y = 666, w = 72, h = 72}, {x = 444, y = 666, w = 72, h = 72}},
+        crown = {{x = 518, y = 666, w = 72, h = 72}, {x = 592, y = 666, w = 72, h = 72}, {x = 666, y = 666, w = 72, h = 72}, {x = 740, y = 666, w = 72, h = 72}},
+        shuffle = {{x = 814, y = 666, w = 72, h = 72}, {x = 888, y = 666, w = 72, h = 72}, {x = 0, y = 740, w = 72, h = 72}, {x = 74, y = 740, w = 72, h = 72}},
+        loop = {{x = 148, y = 740, w = 72, h = 72}, {x = 222, y = 740, w = 72, h = 72}, {x = 296, y = 740, w = 72, h = 72}, {x = 370, y = 740, w = 72, h = 72}},
+        loop1 = {{x = 444, y = 740, w = 72, h = 72}, {x = 518, y = 740, w = 72, h = 72}, {x = 592, y = 740, w = 72, h = 72}, {x = 666, y = 740, w = 72, h = 72}},
+        lock = {{x = 740, y = 740, w = 72, h = 72}, {x = 814, y = 740, w = 72, h = 72}, {x = 888, y = 740, w = 72, h = 72}, {x = 0, y = 814, w = 72, h = 72}},
+        unlock = {{x = 74, y = 814, w = 72, h = 72}, {x = 148, y = 814, w = 72, h = 72}, {x = 222, y = 814, w = 72, h = 72}, {x = 296, y = 814, w = 72, h = 72}},
+        undo = {{x = 370, y = 814, w = 72, h = 72}, {x = 444, y = 814, w = 72, h = 72}, {x = 518, y = 814, w = 72, h = 72}, {x = 592, y = 814, w = 72, h = 72}},
+        search = {{x = 666, y = 814, w = 72, h = 72}, {x = 740, y = 814, w = 72, h = 72}, {x = 814, y = 814, w = 72, h = 72}, {x = 888, y = 814, w = 72, h = 72}},
+        radio = {{x = 0, y = 888, w = 72, h = 72}, {x = 74, y = 888, w = 72, h = 72}, {x = 148, y = 888, w = 72, h = 72}, {x = 222, y = 888, w = 72, h = 72}},
+        skip = {{x = 296, y = 888, w = 72, h = 72}, {x = 370, y = 888, w = 72, h = 72}, {x = 444, y = 888, w = 72, h = 72}, {x = 518, y = 888, w = 72, h = 72}},
       },
     },
     cursor = {file = "textures/ui/cursor.png", w = 96, h = 96, hot = {x = 10, y = 5}},
@@ -7749,6 +7758,8 @@ do
   local scroll = 0
   local status, statusKind, statusAt = nil, nil, 0
   local seekDrag = nil
+  local spotm = {open = false, back = false}   -- the Spotify modal; back: the guide opened from it
+  local extra = {}
   -- the library modal
   local lib = {open = false, view = "tracks", id = nil, name = nil, rows = {}, next = false, nextOffset = 0,
     loading = false, err = nil, scroll = 0, req = 0}
@@ -7794,6 +7805,7 @@ do
     status, statusKind, statusAt = text, kind or "info", U.now()
   end
   function MUI.status() return status, statusKind end
+  MUI.say = say
 
   local function whyText(why)
     return WHY[why] or SPOT.WHY[why] or ("Could not do that (" .. tostring(why) .. ")")
@@ -7863,6 +7875,8 @@ do
   function MUI.openLibrary()
     MUI.closeGuide()
     MUI.closeDevices()
+    MUI.closeSpotify()
+    MUI.closeExtra()
     lib.open = true
     load("tracks", nil, nil, 0)
   end
@@ -8371,8 +8385,11 @@ do
   function MUI.openGuide()
     if not SPOT.hasSetup() then return false end
     if not guide.open then
+      guide.fromSpot = spotm.open
       MUI.closeLibrary()
       MUI.closeDevices()
+      MUI.closeSpotify()
+      MUI.closeExtra()
       guide.open = true
       guide.box.text, guide.box.caret, guide.box.anchor, guide.box.scroll = "", 0, nil, 0
       guide.copiedAt, guide.copiedEver, guide.openedAt, guide.err, guide.note = -1e9, false, nil, nil, nil
@@ -8383,6 +8400,8 @@ do
 
   function MUI.closeGuide()
     if guide.box.focused then W.blur() end
+    if guide.open and guide.fromSpot then spotm.open = true end
+    guide.fromSpot = nil
     guide.open = false
   end
 
@@ -8577,8 +8596,11 @@ do
   function MUI.devicesState() return devs end
 
   function MUI.openDevices()
+    devs.fromSpot = devs.open and devs.fromSpot or spotm.open
     MUI.closeLibrary()
     MUI.closeGuide()
+    MUI.closeSpotify()
+    MUI.closeExtra()
     local now, dev = U.now(), SPOT.deviceList()
     devs.open, devs.scroll = true, 0
     -- a listing younger than 3 s is shown as it is (opening and closing the picker does not spend requests)
@@ -8594,7 +8616,12 @@ do
   -- arrives between the press and the release cannot turn the click into a click on another device.
   function MUI.deviceRowId(d) return "music.dev.r." .. d.id:sub(1, 52) end
 
-  function MUI.closeDevices() devs.open = false end
+  -- Closing the picker goes back to the Spotify card it was opened from.
+  function MUI.closeDevices()
+    if devs.open and devs.fromSpot then spotm.open = true end
+    devs.fromSpot = nil
+    devs.open = false
+  end
 
   local function refreshLater()
     wum.timers.after(1.5, U.guard("mui.devices", function()
@@ -8756,77 +8783,280 @@ do
 
   ---------------------------------------------------------------- one modal at a time
 
-  function MUI.modalOpen() return lib.open or guide.open or devs.open end
+  -- The Spotify account card as a modal (the Music tab keeps one "Spotify" button), and the modals other fragments
+  -- register (the search modal): {isOpen, close, draw}.
+  function MUI.regModal(m) extra[#extra + 1] = m end
+  function MUI.spotifyOpen() return spotm.open end
+
+  local function closeExtra(except)
+    for _, m in ipairs(extra) do
+      if m ~= except and m.isOpen() then m.close() end
+    end
+  end
+
+  function MUI.openSpotify()
+    MUI.closeLibrary()
+    MUI.closeGuide()
+    MUI.closeDevices()
+    closeExtra()
+    spotm.open = true
+  end
+  function MUI.closeSpotify() spotm.open = false end
+  MUI.closeExtra = function() closeExtra() end
+
+  function MUI.drawSpotify(x0, y0, x1, y1, s)
+    local mx0, my0, mx1, my1 = modalFrame("music.spot.modal", x0, y0, x1, y1, s, 480, 460, "Spotify")
+    if W.iconButton("music.spot.close", "close", mx1 - 52 * s, my0 + 12 * s, 36 * s) then
+      MUI.closeSpotify()
+      return
+    end
+    spotifyBlock(mx0 + 16 * s, my0 + 56 * s, mx1 - 16 * s, my1 - 16 * s, s)
+    local text, kind = status, statusKind
+    if text and U.now() - statusAt < 6000 then
+      lines(text, mx0 + 24 * s, my1 - 38 * s, 13 * s, msgColour(kind), mx1 - mx0 - 48 * s, 2)
+    end
+  end
+
+  function MUI.modalOpen()
+    if lib.open or guide.open or devs.open or spotm.open then return true end
+    for _, m in ipairs(extra) do
+      if m.isOpen() then return true end
+    end
+    return false
+  end
 
   function MUI.closeModals()
     MUI.closeLibrary()
     MUI.closeGuide()
     MUI.closeDevices()
+    MUI.closeSpotify()
+    closeExtra()
   end
 
   function MUI.drawModal(x0, y0, x1, y1, s)
     if lib.open then MUI.drawLibrary(x0, y0, x1, y1, s)
     elseif guide.open then MUI.drawGuide(x0, y0, x1, y1, s)
-    elseif devs.open then MUI.drawDevices(x0, y0, x1, y1, s) end
+    elseif devs.open then MUI.drawDevices(x0, y0, x1, y1, s)
+    elseif spotm.open then MUI.drawSpotify(x0, y0, x1, y1, s)
+    else
+      for _, m in ipairs(extra) do
+        if m.isOpen() then return m.draw(x0, y0, x1, y1, s) end
+      end
+    end
   end
 
   ---------------------------------------------------------------- the Music tab
 
+  local KIND_BADGE = {yt = "YT", sc = "SC", bc = "BC", ia = "IA", jm = "JM", rd = "RADIO"}
+  local KIND_TINT = {yt = 0xFF7A6A, sc = 0xFFA040, bc = 0x6FD0E0, ia = 0xC9B8FF, jm = 0x8CE08C, rd = 0xFFD24A}
+  MUI.KIND_BADGE = KIND_BADGE
+
+  -- A source badge (a text pill, never a brand mark): w x h at x, y.
+  local function badge(k, x, y, w, h)
+    SKIN.nine("bar_fill", x, y, x + w, y + h, {tint = k and KIND_TINT[k] or C.ok})
+    SKIN.text(x + w / 2, y, k and KIND_BADGE[k] or "SPOT", h * 0.55, C.ink, {align = "center", vcenter = h})
+  end
+  MUI.badge = badge
+
+  local VIDEO_LABEL = {off = "Off", tile = "Tile", backdrop = "Behind"}
+  local VIDEO_NEXT = {off = "tile", tile = "backdrop", backdrop = "off"}
+  local linkBox = W.newText("music.link.box")
+  function MUI.linkBox() return linkBox end
+
+  -- The classify label under the add bar: text, colour, ok.
+  local function linkLabel(text)
+    local t = U.trim(text, 4096)
+    if t == "" then return "Paste a YouTube, SoundCloud, Bandcamp or archive.org link", C.offText, nil end
+    local c, why = MUSIC.classify(t)
+    if not c or not MUSIC.KIND_OF[c.kind] then
+      if why ~= "short-link" and MUSIC.looksAudio(t) then why = "pack-update" end
+      return WHY[why] or "Holo cannot play that link", C.error, false
+    end
+    local name = MUSIC.KIND_TITLE[MUSIC.KIND_OF[c.kind]]
+    if c.list then
+      name = ({soundcloud = "SoundCloud set", bandcamp = "Bandcamp album", archive = "Archive item",
+        jamendo = "Jamendo album"})[c.kind] or name
+    elseif c.kind == "youtube" and c.playlist and not c.id then
+      name = "YouTube playlist"
+    elseif c.live and c.kind == "youtube" then
+      name = "YouTube live stream"
+    end
+    return name, C.ok, true
+  end
+  MUI.linkLabel = linkLabel
+
+  local function submitLink()
+    local text = U.trim(linkBox.text, 4096)
+    if text == "" then return end
+    local n, why = MUSIC.addLink(text)
+    if n == nil then return say(whyText(why), "error") end
+    linkBox.text, linkBox.caret, linkBox.anchor, linkBox.scroll = "", 0, nil, 0
+    if n == true then
+      say("Sent to " .. U.trim(PARTY.hostName(), 24), "info")
+    elseif n == 0 then
+      say(WHY.listing, "info")
+    else
+      say(n > 1 and ("Added " .. n .. " songs") or "Added to the music queue", "info")
+    end
+  end
+  MUI.submitLink = submitLink
+
   local function nowPlaying(x0, y0, x1, s)
-    local h = 48 * s
+    local h = 132 * s
+    local pad = 14 * s
     local host = NET.isHost()
     local st = MUSIC.state()
     local it = MUSIC.current()
-    SKIN.icon("audio", x0, y0 + (h - 34 * s) / 2, 34 * s)
-    local right = x1
-    if host then
-      local bs = 36 * s
-      local by = y0 + (h - bs) / 2
-      right = right - bs
-      if W.iconButton("music.stop", "close", right, by, bs, st.s ~= "stop") then MUSIC.stop() end
-      right = right - bs - 4 * s
-      if W.iconButton("music.next", "next", right, by, bs, MUSIC.count() > 0) then MUSIC.next() end
-      right = right - bs - 4 * s
-      if W.iconButton("music.play", st.s == "play" and "pause" or "play", right, by, bs, MUSIC.count() > 0) then
-        MUSIC.toggle()
-      end
-      right = right - bs - 4 * s
-      if W.iconButton("music.prev", "prev", right, by, bs, it ~= nil) then MUSIC.prev() end
-      right = right - 10 * s
-    else
-      right = right - 140 * s
-      listenButton("music.listen", right, y0 + 6 * s, x1, y0 + h - 6 * s, s)
-      right = right - 10 * s
+    local playing = it ~= nil and st.s ~= "stop"
+    SKIN.nine("panel_dark", x0, y0, x1, y0 + h)
+    -- the Spotify modal button (top right)
+    local sbw = 150 * s
+    if W.button("music.spot", x1 - pad - sbw, y0 + 10 * s, x1 - pad, y0 + 44 * s, "Spotify",
+      {size = 15 * s, icon = SPOT.connected() and "check" or "link"}) then
+      MUI.openSpotify()
     end
-    local tx = x0 + 44 * s
-    if it and st.s ~= "stop" then
-      local title = it.artists ~= "" and (it.title .. " — " .. it.artists) or it.title
-      SKIN.text(tx, y0 + 2 * s, title, 18 * s, C.cream, {maxWidth = right - tx})
-      local sub = it.by and ("added by " .. it.by) or (st.s == "pause" and "Paused" or "")
-      if st.s == "pause" and it.by then sub = "Paused, added by " .. it.by end
-      SKIN.text(tx, y0 + 26 * s, sub, 13 * s, C.offText, {maxWidth = right - tx})
+    local bx = x0 + pad
+    local tx = bx + 62 * s
+    local tmax = x1 - pad - sbw - 12 * s - tx
+    if playing then
+      badge(it.k, bx, y0 + 14 * s, 52 * s, 22 * s)
+      SKIN.text(tx, y0 + 8 * s, it.title, 20 * s, C.cream, {kind = "display", maxWidth = tmax})
+      local sub = it.artists
+      if it.by then sub = (sub ~= "" and (sub .. " · ") or "") .. "added by " .. U.trim(it.by, 24) end
+      SKIN.text(tx, y0 + 36 * s, sub, 14 * s, C.offText, {maxWidth = tmax})
+      local nt = MUSIC.nowTitle()
+      local l3, c3 = nil, C.gold
+      if nt then l3 = "Now: " .. nt
+      elseif it.k then l3, c3 = TAPE.line(it), C.offText
+      elseif st.s == "pause" then l3, c3 = "Paused", C.offText end
+      if l3 and l3 ~= "" then SKIN.text(tx, y0 + 54 * s, l3, 13 * s, c3, {maxWidth = tmax}) end
     else
-      SKIN.text(tx, y0, "Nothing playing", 18 * s, C.offText, {vcenter = h, maxWidth = right - tx})
+      SKIN.text(bx, y0 + 8 * s, "Nothing playing", 20 * s, C.offText, {kind = "display", maxWidth = tmax + 62 * s})
+      SKIN.text(bx, y0 + 36 * s, MUSIC.count() > 0 and (host and "Press play to start" or "The host has not started")
+        or "Add songs below", 14 * s, C.offText, {maxWidth = tmax + 62 * s})
     end
     -- seek row
-    local sy = y0 + h + 8 * s
+    local sy = y0 + 76 * s
     local dur = it and it.durationMs or 0
-    local pos = (it and st.s ~= "stop") and MUSIC.position() or 0
-    local v = dur > 0 and pos / dur or 0
-    local sx0, sx1 = x0 + 56 * s, x1 - 56 * s
-    local nv, changed, released = W.slider("music.seek", sx0, sy, sx1, sy + 12 * s, seekDrag or v,
-      {enabled = it ~= nil and st.s ~= "stop", readonly = not host, grab = 6 * s})
-    if host and changed then seekDrag = nv end
-    if host and released then
-      seekDrag = nil
-      MUSIC.seek(nv * dur)
-    elseif not W.held("music.seek") then
-      seekDrag = nil
+    local pos = playing and MUSIC.position() or 0
+    local sx0, sx1 = bx + 50 * s, x1 - pad - 50 * s
+    if playing and it.live then
+      SKIN.text(sx0 - 8 * s, sy - 3 * s, fmtMs(pos), 13 * s, C.cream, {align = "right"})
+      SKIN.nine("bar_fill", (sx0 + sx1) / 2 - 24 * s, sy - 4 * s, (sx0 + sx1) / 2 + 24 * s, sy + 16 * s, {tint = C.error})
+      SKIN.text((sx0 + sx1) / 2, sy - 4 * s, "LIVE", 12 * s, C.white, {align = "center", vcenter = 20 * s})
+    else
+      local v = dur > 0 and pos / dur or 0
+      local nv, changed, released = W.slider("music.seek", sx0, sy, sx1, sy + 12 * s, seekDrag or v,
+        {enabled = playing, readonly = not host, grab = 6 * s})
+      if host and changed then seekDrag = nv end
+      if host and released then
+        seekDrag = nil
+        MUSIC.seek(nv * dur)
+      elseif not W.held("music.seek") then
+        seekDrag = nil
+      end
+      local shown = seekDrag and seekDrag * dur or pos
+      SKIN.text(sx0 - 8 * s, sy - 3 * s, fmtMs(shown), 13 * s, C.cream, {align = "right"})
+      SKIN.text(sx1 + 8 * s, sy - 3 * s, fmtMs(dur), 13 * s, C.cream)
     end
-    local shown = seekDrag and seekDrag * dur or pos
-    SKIN.text(sx0 - 8 * s, sy - 3 * s, fmtMs(shown), 13 * s, C.cream, {align = "right"})
-    SKIN.text(sx1 + 8 * s, sy - 3 * s, fmtMs(dur), 13 * s, C.cream)
-    return sy + 24 * s
+    -- controls row: the host's transport at the left, this listener's volume, Mute and Video at the right
+    local cy, bs = y0 + 94 * s, 34 * s
+    if host then
+      local x = bx
+      if W.iconButton("music.prev", "prev", x, cy, bs, it ~= nil) then MUSIC.prev() end
+      x = x + bs + 4 * s
+      if W.iconButton("music.play", st.s == "play" and "pause" or "play", x, cy, bs, MUSIC.count() > 0) then
+        MUSIC.toggle()
+      end
+      x = x + bs + 4 * s
+      if W.iconButton("music.next", "next", x, cy, bs, MUSIC.count() > 0) then MUSIC.next() end
+      x = x + bs + 4 * s
+      if W.iconButton("music.stop", "close", x, cy, bs, st.s ~= "stop") then MUSIC.stop() end
+      x = x + bs + 14 * s
+      if W.iconButton("music.shuffle", "shuffle", x, cy, bs, MUSIC.count() > 1, MUSIC.shuffled()) then
+        MUSIC.shuffle()
+      end
+      x = x + bs + 4 * s
+      local rp = MUSIC.repeatMode()
+      if W.iconButton("music.repeat", rp == 2 and "loop1" or "loop", x, cy, bs, true, rp ~= 0) then
+        MUSIC.cycleRepeat()
+      end
+    else
+      local rp = MUSIC.repeatMode()
+      local label = (MUSIC.shuffled() and "Shuffled" or "") .. ((MUSIC.shuffled() and rp ~= 0) and " · " or "")
+        .. (rp == 1 and "Repeat all" or (rp == 2 and "Repeat one" or ""))
+      if label ~= "" then SKIN.text(bx, cy, label, 13 * s, C.offText, {vcenter = bs}) end
+    end
+    local right = x1 - pad
+    local on = MUSIC.listening()
+    if W.button("music.listen", right - 124 * s, cy, right, cy + bs, on and "Mute here" or "Listen",
+      {size = 14 * s, icon = on and "vol2" or "mute"}) then
+      MUSIC.setListen(not on)
+    end
+    right = right - 134 * s
+    local spotCur = it ~= nil and MUSIC.isSpotify(it)
+    local vx0 = right - 120 * s
+    local nv, ch = W.slider("music.volume", vx0, cy + bs / 2 - 6 * s, right, cy + bs / 2 + 6 * s, TAPE.volume() / 100,
+      {enabled = not spotCur, grab = 8 * s})
+    if ch then TAPE.setVolume(math.floor(nv * 100 + 0.5)) end
+    SKIN.icon(TAPE.volume() == 0 and "vol0" or "vol2", vx0 - 30 * s, cy + 2 * s, 30 * s, spotCur and "off" or "normal")
+    right = vx0 - 40 * s
+    if TAPE.videoMode and TAPE.videoItem then
+      local mode = TAPE.videoMode()
+      if W.button("music.video", right - 120 * s, cy, right, cy + bs, "Video: " .. VIDEO_LABEL[mode],
+        {size = 14 * s, enabled = TAPE.videoItem(it) == true}) then
+        TAPE.setVideoMode(VIDEO_NEXT[mode])
+        local why = VIDEO_NEXT[mode] ~= "off" and TAPE.videoWhy and TAPE.videoWhy()
+        if why then say(TAPE.VIDEO_LINES[why], "warn") end
+      end
+    end
+    return y0 + h
+  end
+
+  local function addBar(x0, y0, x1, s)
+    local bh = 40 * s
+    local right = x1
+    local mwhy = MUSIC.mediaWhyNot()
+    local searchOn = MUI.searchAvailable and MUI.searchAvailable()
+    local lw = 176 * s
+    if W.button("music.browse", right - lw, y0, right, y0 + bh, "Spotify library",
+      {size = 15 * s, icon = "audio", enabled = SPOT.has() and MUSIC.canAdd()}) then
+      if SPOT.connected() then MUI.openLibrary() else MUI.openSpotify() end
+    end
+    right = right - lw - 8 * s
+    if searchOn then
+      if W.button("music.search", right - 116 * s, y0, right, y0 + bh, "Search",
+        {size = 15 * s, icon = "search", enabled = mwhy == nil}) then
+        MUI.openSearch()
+      end
+      right = right - 124 * s
+    end
+    local text = linkBox.text
+    local label, lcol, good = linkLabel(text)
+    local mayAdd = mwhy == nil
+    if W.button("music.addlink", right - 84 * s, y0, right, y0 + bh, "Add",
+      {size = 15 * s, icon = "add", enabled = mayAdd and good == true}) then
+      submitLink()
+    end
+    right = right - 92 * s
+    local tick = 30 * s
+    right = right - tick - 4 * s
+    local ph = mayAdd and "Paste a link" or whyText(mwhy)
+    local r = W.textbox(linkBox, x0, y0, right, y0 + bh, {enabled = mayAdd, size = 16 * s, placeholder = ph})
+    if good ~= nil and U.trim(text) ~= "" then
+      SKIN.icon(good and "check" or "cross", right + 4 * s, y0 + (bh - tick) / 2, tick)
+    end
+    if r == "submit" and mayAdd and good then submitLink() end
+    local hy = y0 + bh + 3 * s
+    local n = MUSIC.checking()
+    local hw = x1 - x0 - 8 * s
+    if n > 0 then
+      local ct = "Checking " .. n .. (n == 1 and " link" or " links") .. "..."
+      SKIN.text(x1, hy, ct, 13 * s, C.offText, {align = "right"})
+      hw = hw - SKIN.measure(ct, 13 * s, "body") - 12 * s
+    end
+    if mayAdd then SKIN.text(x0 + 6 * s, hy, label, 13 * s, lcol, {maxWidth = hw}) end
+    return hy + 16 * s
   end
 
   local function musicList(x0, y0, x1, y1, s, host)
@@ -8834,14 +9064,14 @@ do
     local rowH = ROW * s
     W.region("music.list", x0, y0, x1, y1, "arrow")
     SKIN.nine("well", x0, y0, x1, y1)
-    local ix0, iy0, ix1, iy1 = x0 + 8 * s, y0 + 8 * s, x1 - 8 * s, y1 - 8 * s
+    local ix0, iy0, ix1, iy1 = x0 + 8 * s, y0 + 6 * s, x1 - 8 * s, y1 - 6 * s
     local viewH = iy1 - iy0
     local total = #items * ROW
     local maxScroll = math.max(0, total - viewH / s)
     scroll = U.clamp(scroll - W.wheel("music.list") * ROW * 1.5, 0, maxScroll)
     if #items == 0 then
-      SKIN.text((x0 + x1) / 2, iy0 + 20 * s, SPOT.connected() and "Add songs from your Spotify library on the right"
-        or "The music queue is empty", 16 * s, C.offText, {align = "center"})
+      SKIN.text((x0 + x1) / 2, iy0 + 16 * s, "The music queue is empty: paste a link or press Search", 16 * s,
+        C.offText, {align = "center"})
       return
     end
     local scrollbar = maxScroll > 0
@@ -8858,16 +9088,12 @@ do
       local ry1 = ry0 + rowH
       local isCur = it.id == curId
       if isCur then SKIN.part("swash", ix0 + 2 * s, ry0 + 6 * s, ix1 - 2 * s, ry1 - 6 * s) end
-      local x = ix0 + 6 * s
-      SKIN.text(x + 22 * s, ry0, tostring(i), 14 * s, isCur and C.title or C.gold, {align = "right", vcenter = rowH})
-      x = x + 30 * s
-      local right = ix1 - 6 * s
+      local right = ix1 - 8 * s
       local bs = 28 * s
       local by = ry0 + (rowH - bs) / 2
       local vis = ry0 >= iy0 - 1 and ry1 <= iy1 + 1
       local was = W.active
       W.active = was and vis
-      -- the cross, or "Skip" on the playing song (removing it plays the next one)
       if host then
         local hit
         hit, right = SETUP.removeButton("music.rm." .. it.id, isCur, right, ry0, rowH, s)
@@ -8876,6 +9102,8 @@ do
         if W.iconButton("music.dn." .. it.id, "down", right - bs, by, bs, i < #items) then MUSIC.move(it.id, 1) end
         right = right - bs - 2 * s
         if W.iconButton("music.up." .. it.id, "up", right - bs, by, bs, i > 1) then MUSIC.move(it.id, -1) end
+        right = right - bs - 2 * s
+        if W.iconButton("music.go." .. it.id, "play", right - bs, by, bs) then MUSIC.playItem(it.id, 0) end
         right = right - bs - 8 * s
       elseif PARTY.removeWhyNot("m", it) == nil then
         local hit
@@ -8886,23 +9114,20 @@ do
         end
         right = right - 8 * s
       end
-      if host then
-        if W.iconButton("music.go." .. it.id, "play", x, by, bs) then MUSIC.playItem(it.id, 0) end
-      else
-        SKIN.icon(isCur and "play" or "audio", x, ry0 + (rowH - 26 * s) / 2, 26 * s)
-      end
       W.active = was
-      x = x + 32 * s
-      local d = fmtMs(it.durationMs)
-      SKIN.text(right, ry0, d, 14 * s, C.cream, {align = "right", vcenter = rowH})
-      right = right - SKIN.measure(d, 14 * s, "body") - 10 * s
-      if it.by then
-        local by2 = "by " .. U.trim(it.by, 24)
-        SKIN.text(right, ry0, by2, 13 * s, C.offText, {align = "right", vcenter = rowH})
-        right = right - SKIN.measure(by2, 13 * s, "body") - 12 * s
-      end
-      local label = it.artists ~= "" and (it.title .. " — " .. it.artists) or it.title
-      SKIN.text(x, ry0, label, 17 * s, isCur and C.title or C.cream, {vcenter = rowH, maxWidth = right - x})
+      local d
+      if it.checking then d = "checking" elseif it.live then d = "LIVE" else d = fmtMs(it.durationMs) end
+      SKIN.text(right, ry0, d, 14 * s, (it.live and not it.checking) and C.error or C.cream,
+        {align = "right", vcenter = rowH})
+      right = right - SKIN.measure(d, 14 * s, "body") - 12 * s
+      local bx = ix0 + 8 * s
+      badge(it.k, bx, ry0 + (rowH - 22 * s) / 2, 52 * s, 22 * s)
+      local tx = bx + 64 * s
+      local tcol = isCur and C.title or C.cream
+      SKIN.text(tx, ry0 + 7 * s, it.title, 16 * s, tcol, {maxWidth = right - tx})
+      local sub = it.artists
+      if it.by then sub = (sub ~= "" and (sub .. " · ") or "") .. "by " .. U.trim(it.by, 24) end
+      SKIN.text(tx, ry0 + 28 * s, sub, 13 * s, C.offText, {maxWidth = right - tx})
       if i < #items then SKIN.part("divider", ix0 + 20 * s, ry1 - 3 * s, ix1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
     end
     SKIN.clipEnd()
@@ -8918,36 +9143,30 @@ do
   -- The Music tab's content: x0, x1 the panel's sides, y0..y1 the area between the tabs and the footer.
   function MUI.drawSetup(x0, y0, x1, y1, s)
     local host = NET.isHost()
-    local lx0, lx1 = x0 + 28 * s, x0 + 620 * s
-    local y = nowPlaying(lx0, y0, lx1, s)
-    SKIN.text(lx0, y + 4 * s, "Music queue (" .. MUSIC.count() .. ")", 20 * s, C.gold, {kind = "display"})
+    local lx0, lx1 = x0 + 28 * s, x1 - 28 * s
+    local y = nowPlaying(lx0, y0, lx1, s) + 8 * s
+    y = addBar(lx0, y, lx1, s) + 4 * s
+    SKIN.text(lx0, y, "Up next (" .. MUSIC.count() .. ")", 20 * s, C.gold, {kind = "display"})
     if host and MUSIC.count() > 0 then
-      if W.button("music.clear", lx1 - 120 * s, y, lx1, y + 34 * s, "Clear", {size = 15 * s}) then MUSIC.clear() end
+      if W.button("music.clear", lx1 - 100 * s, y - 2 * s, lx1, y + 28 * s, "Clear", {size = 14 * s}) then MUSIC.clear() end
     end
-    musicList(lx0, y + 40 * s, lx1, y1, s, host)
-    local rx0, rx1 = x0 + 650 * s, x1 - 28 * s
-    local by = spotifyBlock(rx0, y0, rx1, y1 - 40 * s, s)
+    local ly1 = y1 - 28 * s
+    musicList(lx0, y + 30 * s, lx1, ly1, s, host)
+    -- the status line, with a removal notice's Undo link
     local text, kind = status, statusKind
     if text and U.now() - statusAt > 6000 then
       status, text = nil, nil
     end
-    -- a removal notice newer than the status takes the line (with its Undo link)
     local n = PARTY.notice()
-    if n and (not text or n.at >= statusAt) and SETUP.noticeLine("music.undo", rx0, y1 - 38 * s, rx1, 24 * s, s,
-      13 * s) then
+    if n and (not text or n.at >= statusAt) and SETUP.noticeLine("music.undo", lx0 + 4 * s, ly1 + 4 * s, lx1,
+      22 * s, s, 14 * s) then
       text = nil
     end
     if text then
-      -- the Spotify column is narrow: a reason that does not fit one line (a sign-in failure says what to do) takes
-      -- two smaller lines instead of being cut
       local rgb = kind == "error" and C.error or (kind == "warn" and C.warn or C.cream)
-      if SKIN.measure(text, 14 * s, "body") <= rx1 - rx0 then
-        SKIN.text(rx0, y1 - 34 * s, text, 14 * s, rgb)
-      else
-        lines(text, rx0, y1 - 37 * s, 12 * s, rgb, rx1 - rx0, 2)
-      end
+      SKIN.text(lx0 + 4 * s, ly1 + 4 * s, text, 14 * s, rgb, {vcenter = 22 * s, maxWidth = lx1 - lx0 - 8 * s})
     end
-    return by
+    return y1
   end
 
   ---------------------------------------------------------------- the now-playing chip
@@ -9023,6 +9242,308 @@ do
   U.on("party.changed", function()
     if not PARTY.setupOpen() and MUI.modalOpen() then MUI.closeModals() end
   end)
+end
+
+-- ==== src/88_search_ui.lua ====
+-- search UI (Holo 1.3): the music search modal (Melange 0.18 wum.media.search). Source tabs (YouTube, Radio, Archive,
+-- Jamendo when [Media] JamendoClientId is set), a query box (one search per 1.5 s), radio tag chips, result rows
+-- with LIVE, bitrate and licence, "+" per row, "Add all" and "More". The Music tab's Search button is hidden on a
+-- Melange without wum.media.search (before 0.18). Adds go through MUSIC.addMediaRows: the host checks every song.
+do
+  local C = SKIN.C
+  local ROW = 44
+  local EVERY = 1500                 -- ms between two searches by this user
+  local MAX_ROWS = 100
+  local PAGE = 20
+  local TAGS = {"lofi", "jazz", "ambient", "classical", "synthwave", "rock", "electronic", "news"}
+  local SOURCES = {{"youtube", "YouTube"}, {"radio", "Radio"}, {"archive", "Archive"}, {"jamendo", "Jamendo"}}
+  local NAME = {youtube = "YouTube", radio = "Radio Browser", archive = "archive.org", jamendo = "Jamendo"}
+  local SEARCH_WHY = {
+    network = "Couldn't reach %s", timeout = "%s took too long to answer", rate = "%s asks to slow down; try again soon",
+    ytdlp = "YouTube search is not ready; the media pack is still starting",
+    ["no-key"] = "Jamendo needs a client id in Melange.ini",
+    disabled = "Search is off in Melange.ini", unavailable = "Search is not available right now",
+    pack = "YouTube search needs the media pack update", busy = "Still searching; wait a moment",
+    invalid = "That search is not valid",
+  }
+  local srch = {open = false, src = "youtube", box = W.newText("music.search.q"), tag = nil, rows = {}, next = false,
+    offset = 0, loading = false, err = nil, scroll = 0, req = 0, lastAt = -1e9, searched = false, jamendo = nil}
+  function MUI.search() return srch end
+
+  function MUI.searchAvailable() return type(wum.media.search) == "function" end
+  function MUI.searchOpen() return srch.open end
+
+  -- Jamendo is offered only when the user has a client id: a search without one is refused at once ("no-key").
+  local function probeJamendo()
+    if srch.jamendo ~= nil or not MUI.searchAvailable() then return end
+    local ok, id, why = pcall(wum.media.search, {source = "jamendo", q = "a", limit = 1}, function() end)
+    srch.jamendo = not (ok and id == nil and why == "no-key")
+  end
+
+  local function sources()
+    local out = {}
+    for _, x in ipairs(SOURCES) do
+      if x[1] ~= "jamendo" or srch.jamendo == true then out[#out + 1] = x end
+    end
+    return out
+  end
+
+  local function clean(x)
+    if type(x) ~= "table" or type(x.url) ~= "string" then return nil end
+    local lic = type(x.licence) == "string" and x.licence or ""
+    local l = lic:lower()
+    local badge
+    local cc = l:match("creativecommons%.org/licenses/([%a%-]+)")
+    if cc then badge = "CC " .. cc:upper()
+    elseif l:find("publicdomain", 1, true) then badge = "Public domain"
+    elseif type(x.tags) == "string" and x.tags:find("etree", 1, true) then badge = "Etree" end
+    return {url = x.url, title = U.trim(x.title, 80), artist = U.trim(x.artist, 80),
+      durationMs = math.floor(U.clamp(U.num(x.durationMs) or 0, 0, 7200000)), live = x.live == true,
+      bitrate = math.floor(U.num(x.bitrate) or 0), codec = U.trim(x.codec, 8), country = U.trim(x.country, 4),
+      licence = badge, kind = x.kind}
+  end
+
+  local function say(t, k) MUI.say(t, k) end
+
+  local function run(offset)
+    local src, q = srch.src, U.trim(srch.box.text, 100)
+    local tag = src == "radio" and srch.tag or nil
+    if q == "" and not tag then
+      srch.err = nil
+      srch.errText = src == "radio" and "Type a station name or pick a tag" or "Type something to search for"
+      return
+    end
+    local now = U.now()
+    if now - srch.lastAt < EVERY then
+      srch.err, srch.errText = nil, "Wait a moment between searches"
+      return
+    end
+    srch.lastAt = now
+    srch.req = srch.req + 1
+    local token = srch.req
+    if offset == 0 then srch.rows, srch.scroll, srch.next = {}, 0, false end
+    srch.loading, srch.err, srch.errText, srch.searched = true, nil, nil, true
+    srch.q = q
+    local opts = {source = src, q = q, limit = PAGE}
+    if tag then opts.tag = tag end
+    if offset > 0 then opts.offset = offset end
+    local ok, id, why = pcall(wum.media.search, opts, function(res)
+      if token ~= srch.req then return end
+      srch.loading = false
+      if type(res) ~= "table" or res.error then
+        srch.err = type(res) == "table" and res.error or "unavailable"
+        return
+      end
+      for _, x in ipairs(type(res.items) == "table" and res.items or {}) do
+        local r = clean(x)
+        if r and #srch.rows < MAX_ROWS then srch.rows[#srch.rows + 1] = r end
+      end
+      srch.offset = offset + PAGE
+      srch.next = res.next == true and src ~= "youtube" and #srch.rows < MAX_ROWS
+    end)
+    if not ok or not id then
+      srch.loading, srch.err = false, ok and why or "unavailable"
+    end
+  end
+  MUI.runSearch = run
+
+  function MUI.openSearch()
+    if not MUI.searchAvailable() then return false end
+    MUI.closeModals()
+    probeJamendo()
+    srch.open = true
+    return true
+  end
+  function MUI.closeSearch()
+    if srch.box.focused then W.blur() end
+    srch.open = false
+    srch.req = srch.req + 1            -- an answer still on its way is dropped
+    srch.loading = false
+  end
+
+  local queued, queuedV = {}, -1
+  local function isQueued(url)
+    if queuedV ~= MUSIC.version() then
+      queued, queuedV = {}, MUSIC.version()
+      for _, it in ipairs(MUSIC.items()) do queued[it.uri] = true end
+    end
+    return queued[url] == true
+  end
+
+  local function addRows(rows)
+    local list = {}
+    for _, r in ipairs(rows) do
+      if not isQueued(r.url) then
+        list[#list + 1] = {url = r.url, title = r.title, artist = r.artist, durationMs = r.durationMs, live = r.live}
+      end
+    end
+    if #list == 0 then return say("Already in the music queue", "warn") end
+    local n, why = MUSIC.addMediaRows(list)
+    if n == nil then return say(MUI.WHY[why] or ("Could not add that (" .. tostring(why) .. ")"), "error") end
+    if n == true then
+      say("Sent " .. (#list > 1 and (#list .. " songs") or U.trim(list[1].title, 40)) .. " to "
+        .. U.trim(PARTY.hostName(), 24), "info")
+    elseif n == 0 then
+      say(MUI.WHY.listing, "info")
+    else
+      say(n > 1 and ("Added " .. n .. " songs") or ("Added " .. U.trim(list[1].title, 50)), "info")
+    end
+  end
+  MUI.searchAdd = addRows
+
+  local function errText()
+    if srch.errText then return srch.errText, C.warn end
+    local e = srch.err
+    if not e then return nil end
+    local f = SEARCH_WHY[e] or "The search failed"
+    return f:find("%%s") and f:format(NAME[srch.src] or "The service") or f, C.error
+  end
+
+  local function detail(r)
+    if r.live then
+      local parts = {"LIVE"}
+      if r.bitrate > 0 then parts[#parts + 1] = r.bitrate .. "k" .. (r.codec ~= "" and (" " .. r.codec:upper()) or "") end
+      if r.country ~= "" then parts[#parts + 1] = r.country end
+      return table.concat(parts, " · ")
+    end
+    if r.durationMs > 0 then return U.fmtTime(r.durationMs / 1000) end
+    return ""
+  end
+
+  function MUI.drawSearch(x0, y0, x1, y1, s)
+    local W0, H0 = x1 - x0, y1 - y0
+    local w, h = math.min(780 * s, W0 - 40 * s), math.min(560 * s, H0 - 40 * s)
+    local mx0, my0 = x0 + (W0 - w) / 2, y0 + (H0 - h) / 2
+    local mx1, my1 = mx0 + w, my0 + h
+    SKIN.rect(x0, y0, x1, y1, C.black, 0.45)
+    W.region("music.search.modal", mx0, my0, mx1, my1, "arrow")
+    SKIN.nine("panel_dark", mx0, my0, mx1, my1)
+    SKIN.text(mx0 + 20 * s, my0 + 14 * s, "Search music", 22 * s, C.title, {kind = "display"})
+    if W.iconButton("music.search.close", "close", mx1 - 52 * s, my0 + 12 * s, 36 * s) then
+      MUI.closeSearch()
+      return
+    end
+    -- source tabs
+    local tx = mx0 + 20 * s
+    local ty0, ty1 = my0 + 54 * s, my0 + 88 * s
+    for _, x in ipairs(sources()) do
+      if W.button("music.search.src." .. x[1], tx, ty0, tx + 112 * s, ty1, x[2],
+        {size = 15 * s, on = srch.src == x[1]}) and srch.src ~= x[1] then
+        srch.src, srch.rows, srch.next, srch.err, srch.errText, srch.searched, srch.tag = x[1], {}, false, nil, nil,
+          false, nil
+        srch.req = srch.req + 1
+        srch.loading = false
+        if U.trim(srch.box.text) ~= "" then run(0) end
+      end
+      tx = tx + 120 * s
+    end
+    -- the query
+    local qy0, qy1 = my0 + 96 * s, my0 + 134 * s
+    local ph = ({youtube = "Search YouTube", radio = "Station name or genre", archive = "Artist, show or title",
+      jamendo = "Artist or track"})[srch.src] or "Search"
+    local r = W.textbox(srch.box, mx0 + 20 * s, qy0, mx1 - 150 * s, qy1, {size = 16 * s, placeholder = ph})
+    local go = W.button("music.search.go", mx1 - 140 * s, qy0, mx1 - 20 * s, qy1, "Search",
+      {size = 15 * s, icon = "search", enabled = not srch.loading})
+    if r == "submit" or go then run(0) end
+    local ly0 = qy1 + 10 * s
+    if srch.src == "radio" then
+      local cx = mx0 + 20 * s
+      for _, t in ipairs(TAGS) do
+        local cw = SKIN.measure(t, 14 * s, "body") + 26 * s
+        if W.button("music.search.tag." .. t, cx, ly0, cx + cw, ly0 + 28 * s, t,
+          {size = 14 * s, kind = "body", on = srch.tag == t}) then
+          srch.tag = srch.tag ~= t and t or nil
+          run(0)
+        end
+        cx = cx + cw + 6 * s
+      end
+      ly0 = ly0 + 36 * s
+    end
+    -- the list
+    local lx0, lx1, ly1 = mx0 + 16 * s, mx1 - 16 * s, my1 - 64 * s
+    W.region("music.search.list", lx0, ly0, lx1, ly1, "arrow")
+    SKIN.nine("well", lx0, ly0, lx1, ly1)
+    local rows = srch.rows
+    local rowH = ROW * s
+    local viewH = ly1 - ly0 - 12 * s
+    local maxScroll = math.max(0, #rows * ROW - viewH / s)
+    srch.scroll = U.clamp(srch.scroll - W.wheel("music.search.list") * ROW * 1.5, 0, maxScroll)
+    local cx = (lx0 + lx1) / 2
+    if #rows == 0 then
+      if srch.loading then
+        SKIN.icon(SKIN.spinner(), cx - 16 * s, ly0 + 30 * s, 32 * s)
+      elseif srch.searched and not srch.err then
+        SKIN.text(cx, ly0 + 20 * s, "Nothing found for " .. U.trim(srch.q or "", 40), 16 * s, C.offText,
+          {align = "center"})
+      elseif not srch.err then
+        SKIN.text(cx, ly0 + 20 * s, "Search, then press + to add a song to the music queue", 16 * s, C.offText,
+          {align = "center"})
+      end
+    else
+      local first = math.floor(srch.scroll / ROW) + 1
+      local last = math.min(#rows, first + math.ceil(viewH / rowH) + 1)
+      SKIN.clip(lx0 + 6 * s, ly0 + 6 * s, lx1 - 6 * s, ly1 - 6 * s)
+      for i = first, last do
+        local row = rows[i]
+        local ry0 = ly0 + 6 * s + (i - 1) * rowH - srch.scroll * s
+        local ry1 = ry0 + rowH
+        local vis = ry0 >= ly0 and ry1 <= ly1
+        local was = W.active
+        W.active = was and vis
+        local right = lx1 - 16 * s
+        local bs = 30 * s
+        right = right - bs
+        local have = isQueued(row.url)
+        if have then
+          SKIN.icon("check", right, ry0 + (rowH - bs) / 2, bs)
+        elseif W.iconButton("music.search.add." .. i, "add", right, ry0 + (rowH - bs) / 2, bs) then
+          addRows({row})
+        end
+        W.active = was
+        right = right - 10 * s
+        local d = detail(row)
+        if d ~= "" then
+          SKIN.text(right, ry0, d, 13 * s, row.live and C.error or C.cream, {align = "right", vcenter = rowH})
+          right = right - SKIN.measure(d, 13 * s, "body") - 10 * s
+        end
+        if row.licence then
+          local bw = SKIN.badge(right - SKIN.measure(row.licence, 12 * s, "body") - 17 * s,
+            ry0 + (rowH - 19 * s) / 2, row.licence, 12 * s, C.gold)
+          right = right - bw - 10 * s
+        end
+        local lx = lx0 + 18 * s
+        SKIN.text(lx, ry0 + 4 * s, row.title, 16 * s, C.cream, {maxWidth = right - lx})
+        if row.artist ~= "" then SKIN.text(lx, ry0 + 24 * s, row.artist, 13 * s, C.offText, {maxWidth = right - lx}) end
+        if i < #rows then SKIN.part("divider", lx0 + 20 * s, ry1 - 3 * s, lx1 - 20 * s, ry1 + 1 * s, {a = 0.25}) end
+      end
+      SKIN.clipEnd()
+    end
+    -- footer: errors and the status, More and Add all
+    local by0, by1 = my1 - 54 * s, my1 - 14 * s
+    local fr = mx1 - 20 * s
+    if #rows > 0 then
+      if W.button("music.search.all", fr - 130 * s, by0, fr, by1, "Add all", {size = 15 * s, icon = "add"}) then
+        addRows(rows)
+      end
+      fr = fr - 138 * s
+    end
+    if srch.next and not srch.loading then
+      if W.button("music.search.more", fr - 110 * s, by0, fr, by1, "More", {size = 15 * s}) then run(srch.offset) end
+      fr = fr - 118 * s
+    elseif srch.loading and #rows > 0 then
+      SKIN.icon(SKIN.spinner(), fr - 36 * s, by0 + 4 * s, 32 * s)
+      fr = fr - 44 * s
+    end
+    local text, col = errText()
+    if not text then
+      local st, kind = MUI.status()
+      if st then text, col = st, kind == "error" and C.error or (kind == "warn" and C.warn or C.cream) end
+    end
+    if text then SKIN.text(mx0 + 20 * s, by0, text, 14 * s, col, {vcenter = by1 - by0, maxWidth = fr - mx0 - 30 * s}) end
+  end
+
+  MUI.regModal({isOpen = function() return srch.open end, close = function() MUI.closeSearch() end,
+    draw = function(...) MUI.drawSearch(...) end})
 end
 
 -- ==== src/90_main.lua ====
