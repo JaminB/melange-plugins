@@ -30,6 +30,7 @@
       "fred-graph",
       "fred-api",
       "coinbase",
+      "kraken",
       "coingecko",
       "gdelt-doc",
       "hn-algolia",

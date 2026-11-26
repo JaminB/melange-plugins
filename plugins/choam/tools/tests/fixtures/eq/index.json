@@ -1,0 +1,14 @@
+[
+  {"source": "yahoo-chart", "path": "^/v8/finance/spark$", "file": "yahoo_spark_14.json"},
+  {"source": "yahoo-chart", "path": "^/v8/finance/chart/ANT$", "file": "yahoo_chart_ant_1mo.json"},
+  {"source": "yahoo-chart", "path": "^/v8/finance/chart/NVDA$", "file": "yahoo_chart_nvda_nulls.json"},
+  {"source": "yahoo-chart", "path": "^/v1/finance/screener/predefined/saved$", "file": "yahoo_screener_most_actives.json"},
+  {"source": "coinbase", "path": "^/products/BTC%-USD/ticker$", "file": "coinbase_ticker_btc.json"},
+  {"source": "coinbase", "path": "^/products/ETH%-USD/ticker$", "file": "coinbase_ticker_eth.json"},
+  {"source": "coinbase", "path": "^/products/BTC%-USD/stats$", "file": "coinbase_stats_btc.json"},
+  {"source": "coinbase", "path": "^/products/BTC%-USD/candles$", "file": "coinbase_candles_btc_1h.json"},
+  {"source": "kraken", "path": "^/0/public/Ticker$", "file": "kraken_ticker_xbtusd.json"},
+  {"source": "kraken", "path": "^/0/public/OHLC$", "file": "kraken_ohlc_xbtusd.json"},
+  {"source": "twelvedata", "path": "^/quote$", "file": "twelvedata_quote_multi.json"},
+  {"source": "twelvedata", "path": "^/time_series$", "file": "twelvedata_series_nvda_1day.json"}
+]

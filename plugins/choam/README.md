@@ -30,7 +30,7 @@ symbols asked for; no game data, Steam name or save information is sent.
 
 - Prices: Yahoo Finance (an unofficial endpoint, high risk, **off until you enable it**) or Twelve Data with your own
   free key
-- Crypto: Coinbase (public prices), CoinGecko (attributed)
+- Crypto: Coinbase (public prices), Kraken (fallback), CoinGecko (attributed)
 - Company data: SEC EDGAR (needs a contact address you type in once; it goes only to sec.gov), Wikipedia summaries
 - Rates and currencies: US Treasury, NY Fed, ECB, Frankfurter, FRED
 - News: GDELT, Hacker News (Algolia), Federal Reserve, SEC, CNBC and MarketWatch headlines
