@@ -1,0 +1,20 @@
+{
+  "format": "melange-mcp-tools-1",
+  "tools": [
+    {
+      "name": "get_state",
+      "title": "Read the sample state",
+      "description": "Returns the sample state.",
+      "inputSchema": { "type": "object", "additionalProperties": false,
+                       "properties": { "which": { "type": "string", "enum": ["a", "b"], "maxLength": 1 } } },
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "reset_state",
+      "description": "Resets the sample state.",
+      "inputSchema": { "type": "object", "additionalProperties": false },
+      "mutating": true,
+      "destructive": true
+    }
+  ]
+}

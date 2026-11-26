@@ -130,6 +130,9 @@ jobs:
               "files": int(files),
               "changelog": changelog,
           }
+          network = (spice.get("network") or {}).get("sources")
+          if network:
+              entry["network"] = list(network)
           store_json.setdefault("versions", []).insert(0, entry)
           store_path.write_text(json.dumps(store_json, indent=2) + "\n", encoding="utf-8")
           PY
