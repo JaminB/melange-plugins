@@ -297,6 +297,10 @@ local CU = { w = {} }        -- cursed worms by slot
 local PT = {}                -- particles
 local DIR = {}               -- director
 local BAN = {}               -- banners
+local TM = {}                -- team clocks (Sandtide.Clock / State)
+local PL = {}                -- team pills
+local WG = {}                -- water gauge
+local HN = {}                -- break-out hints
 
 -------------------------------------------------------------------------------------------------------------- 1.
 local abs, floor, ceil, min, max, sin, cos, sqrt, exp, pi =
@@ -503,9 +507,10 @@ function MSG.line(p)
     if not line then return end
     local first = not L.have
     L.have, L.line, L.minY, L.maxY = true, line, minY or line, maxY or line
+    -- Field 4 is the team's full glass (teamClockMs); phase: 0 none empty, 1 some empty, 2 some cursed.
     L.strikeMs, L.roundMs, L.phase = tonumber(f[4]) or 180000, tonumber(f[5]) or 300000, tonumber(f[6]) or 0
     if first then
-        U.log(string.format("sandtide: sand line at %.2f (land %.2f..%.2f), strike at %.0f ms", line, L.minY, L.maxY,
+        U.log(string.format("sandtide: sand line at %.2f (land %.2f..%.2f), team clock %.0f ms", line, L.minY, L.maxY,
             L.strikeMs))
         LN.reset()
     end
@@ -523,16 +528,25 @@ function MSG.curse(p)
     local t = U.split(f[4] or "", ",")
     local c = { slots = slots, holdTicks = tonumber(f[2]) or 0, tick = tonumber(f[3]) or -1,
                 intro = tonumber(t[1]) or 60, per = tonumber(t[2]) or 175, outro = tonumber(t[3]) or 50,
-                status = f[5] or "", at = G.now }
-    if C and C.tick == c.tick then return end    -- the copy re-sent at every turn start
+                status = f[5] or "", at = G.now, team = math.tointeger(tonumber(f[6])), seq = math.tointeger(tonumber(f[7])) }
+    -- The latest curse is re-sent at every turn start: a curse is new once, by its seq (a sim without one: its tick).
+    if c.seq then
+        if TM.seen[c.seq] then return end
+        TM.seen[c.seq] = true
+    elseif C and C.tick == c.tick then
+        return
+    end
     C = c
     -- "Live" when the message arrives within a few seconds of the curse; a later copy (a reload, a late client) means
     -- the final state with no show.
     local live = G.tick > 0 and G.tick - c.tick < 150
-    U.log(string.format("sandtide: curse at tick %.0f (now %.0f), %d worms, hold %.0f, %s, %s", c.tick, G.tick, #slots,
-        c.holdTicks, c.status, live and "live" or "late"))
+    c.again = c.team ~= nil and TM.beaten[c.team] == true    -- the team's glass was already broken: a hungry curse
+    if c.team then TM.beaten[c.team] = true end
+    for _, slot in ipairs(slots) do TM.cursed[slot] = true end
+    U.log(string.format("sandtide: curse at tick %.0f (now %.0f), team %s seq %s, %d worms, hold %.0f, %s, %s", c.tick, G.tick,
+        tostring(c.team), tostring(c.seq), #slots, c.holdTicks, c.status, live and "live" or "late"))
     CU.begin(c, live)
-    HG.strike(live)
+    HG.strike(live, c.team, c.again)
     DIR.curse(c, live)
 end
 
@@ -576,6 +590,7 @@ function HG.reset()
     HG.ts, HG.tsAt, HG.intro, HG.overlay, HG.groupsAt = nil, -100, false, false, -1
     HG.turnRan, HG.tl = true, nil
     HG.introK, HG.broke, HG.crack2, HG.shards = 0, false, false, {}
+    HG.frac, HG.xf, HG.prevK, HG.team, HG.full, HG.beatTeam, HG.beatRgb, WG.flood = nil, nil, nil, 0, 180000, nil, nil, false
 end
 
 -- What the game itself shows over the bottom centre, so the hourglass steps aside for it:
@@ -604,7 +619,8 @@ function HG.gate(m)
     end
     local ts = tonumber(m.turnsStarted)
     if ts and ts ~= HG.ts then
-        if HG.ts ~= nil then HG.tsAt, HG.turnRan = G.now, false end
+        -- A new turn (and the first one this client sees: its "Ready?" is up too until the turn clock first counts down).
+        HG.tsAt, HG.turnRan = G.now, false
         HG.ts = ts
     end
     local tl = tonumber(m.turnMsLeft) or 0
@@ -613,25 +629,28 @@ function HG.gate(m)
     HG.intro = not HG.turnRan and G.now - HG.tsAt < 15
 end
 
--- Called when the curse message arrives. A late copy goes straight to the water countdown.
-function HG.strike(live)
-    HG.strikeElapsed = HG.elapsed or (L.strikeMs or 180000)
+-- Called when a curse message arrives. `team` is the cursed team; `again` = that team's glass was already broken (a
+-- hungry curse of more worms: a crack and a jolt, no second shatter). A late copy leaves the glass to the clock flags.
+function HG.strike(live, team, again)
     AU.stop("pour")
-    if live then
-        HG.state, HG.shAt, HG.jolt, HG.flash = "shatter", G.now, 1, 0.4
-        HG.broke, HG.crack2, HG.shards = false, false, {}
-        AU.play("glass_crack", 1.15, 0.85)
-        U.log("sandtide: the hourglass strike beat")
-    else
-        HG.state = "water"
+    if not live then return end
+    HG.beatTeam, HG.beatRgb = team, team and COLS.team[team] or nil
+    if again then
+        HG.jolt = max(HG.jolt, 0.8)
+        AU.play("glass_crack", 0.9, 0.9)
+        return
     end
+    HG.state, HG.shAt, HG.jolt, HG.flash = "shatter", G.now, 1, 0.4
+    HG.broke, HG.crack2, HG.shards = false, false, {}
+    AU.play("glass_crack", 1.15, 0.85)
+    U.log("sandtide: the hourglass strike beat, team " .. tostring(team))
 end
 
 -- The owner check of the pour loop (AU.sweep): the glass still running down in a match.
 -- The clock counts as flowing for 1.5 s after it last moved (the round clock may step only once a second), so the
 -- loop is not stopped and restarted between steps.
 function HG.pourWanted()
-    return HG.state == "run" and G.now - (HG.runAt or -10) < 1.5 and (HG.remain or 0) > 0 and (HG.remain or 0) <= 10500
+    return HG.state == "run" and HG.team == TM.active and G.now - (HG.runAt or -10) < 1.5 and (HG.remain or 0) > 0 and (HG.remain or 0) <= 10500
         and not HG.overlay
 end
 
@@ -656,7 +675,7 @@ end
 -- Where the hourglass sits: bottom centre; during a turn intro aside, smaller, left of "Ready?" and its countdown
 -- (measured in game: the intro text spans x 0.44 to 0.56 of the width, y 0.76 to 0.94); in the strike beat, centre
 -- screen at 2.1 times. Returns the art's top-left corner, the scale and the beat's pop factor.
-function HG.geom()
+function HG.geom(nopop)
     local base = G.sh / 1080 * CFG.scale * 0.88
     local cx, cy, s = G.sw / 2, G.sh * 0.815 - 114 * base, base
     local k = HG.introK or 0
@@ -665,7 +684,7 @@ function HG.geom()
         local ix, iy = G.sw / 2 - G.sh * 0.37, G.sh * 0.935 - 114 * si
         cx, cy, s = U.lerp(cx, ix, k), U.lerp(cy, iy, k), U.lerp(s, si, k)
     end
-    local P = HG.pop()
+    local P = nopop and 0 or HG.pop()
     if P > 0 then
         cx, cy, s = U.lerp(cx, G.sw / 2, P), U.lerp(cy, G.sh * 0.47, P), U.lerp(s, G.sh / 1080 * 2.1, P)
     end
@@ -688,7 +707,7 @@ function HG.spawnShards()
                     rot = math.random() * 6.283, vr = U.rand(-14, 14),
                     len = (glass and U.rand(3.5, 11) or U.rand(0.8, 1.8)) * s,
                     life = glass and U.rand(0.8, 1.3) or U.rand(0.6, 1.1), age = 0, glass = glass,
-                    rgb = glass and (math.random() < 0.5 and 0xE8F4FF or 0xBFDDF2) or (math.random() < 0.6 and 0xF0D09A or 0xD8AE6E) }
+                    rgb = glass and (HG.beatRgb and math.random() < 0.35 and HG.beatRgb or (math.random() < 0.5 and 0xE8F4FF or 0xBFDDF2)) or (math.random() < 0.6 and 0xF0D09A or 0xD8AE6E) }
     end
     HG.shards = list
 end
@@ -761,7 +780,13 @@ function HG.text(cx, cy, str, size, rgb, a, glow)
     pcall(wum.draw.hudText, x, y, str, U.col(rgb, a), size)
 end
 
--- The state machine, every frame (also without drawing, so the sounds keep time).
+-- The state machine, every frame (also without drawing, so the sounds keep time). The glass shows the SHOWN team: the
+-- one whose turn is live, or the one whose turn just ended until the next turn starts. Its sand is that team's own clock.
+function HG.stageOf(remain, dead)
+    if dead then return 3 end
+    return remain <= 3000 and 3 or remain <= 8000 and 2 or remain <= 15000 and 1 or 0
+end
+
 function HG.update()
     local m = G.m
     if not (m and L.have) then
@@ -771,13 +796,13 @@ function HG.update()
     local roundMs = tonumber(m.roundMs) or L.roundMs or 300000
     if roundMs <= 0 then roundMs = L.roundMs or 300000 end
     local left = tonumber(m.roundMsLeft) or roundMs
-    local elapsed = roundMs - left
-    HG.elapsed, HG.roundMs = elapsed, roundMs
-    if HG.lastLeft and left ~= HG.lastLeft then HG.runAt = G.now end
-    HG.lastLeft = left
-    HG.running = G.now - HG.runAt < 0.4
-    local strikeMs = L.strikeMs or 180000
-    HG.remain = max(0, strikeMs - elapsed)
+    HG.elapsed, HG.roundMs = roundMs - left, roundMs
+    TM.update(m)
+    local k = TM.shown or 0
+    HG.team, HG.full = k, TM.full or L.strikeMs or 180000
+    HG.remain = TM.ms(k) or HG.full
+    HG.running = k == TM.active and G.now - TM.runAt < 0.4
+    HG.runAt = TM.runAt
     -- The hourglass steps aside while the tour's letterbox is up (the shatter itself always shows).
     HG.gate(m)
     local want = (DIR.letter > 0.3 and HG.state ~= "shatter") and 0 or 1
@@ -787,17 +812,33 @@ function HG.update()
     if HG.introK < ik then HG.introK = min(ik, HG.introK + G.dt * 3.5) else HG.introK = max(ik, HG.introK - G.dt * 2.5) end
     if HG.alpha < want then HG.alpha = min(want, HG.alpha + G.dt * 2) else HG.alpha = max(want, HG.alpha - G.dt * (HG.overlay and 12 or 3)) end
 
-    if HG.state == "hidden" then HG.state = (L.phase or 0) >= 2 and "water" or "run" end
-    if HG.state == "run" or HG.state == "empty" then
-        if (L.phase or 0) >= 1 or HG.remain <= 0 then
-            if HG.state ~= "empty" then
-                HG.state = "empty"
-                AU.play("glass_crack", 1.0, 0.8)
-                HG.jolt = 1
-            end
+    if HG.state == "hidden" then HG.state, HG.prevK = "run", k end
+    local dead = TM.spent(k) or TM.empty(k) or HG.remain <= 0
+    local switched = k ~= HG.prevK
+    if switched then
+        -- The next team's glass: the sand eases over 0.35 s, and the cracks of a glass already low appear silently.
+        HG.prevK, HG.lastSec = k, nil
+        HG.xf = { from = HG.frac or 1, at = G.now }
+        HG.crack = HG.stageOf(HG.remain, dead)
+    end
+    if HG.state ~= "shatter" then
+        local to = TM.spent(k) and "spent" or (dead and "empty" or "run")
+        if to == "empty" and HG.state == "run" and not switched then
+            AU.play("glass_crack", 1.0, 0.8)
+            HG.jolt = 1
         end
+        HG.state = to
+    end
+    local frac = HG.sandFrac(HG.remain, HG.full)
+    if HG.xf then
+        local t = (G.now - HG.xf.at) / 0.35
+        if t >= 1 then HG.xf = nil else frac = U.lerp(HG.xf.from, frac, U.smooth(t)) end
+    end
+    HG.frac = frac
+
+    if HG.state == "run" or HG.state == "empty" then
         -- Cracks at 0:15, 0:08, 0:03; a tick every second of the last 15 (only while the clock runs).
-        local stage = HG.state == "empty" and 3 or (HG.remain <= 3000 and 3 or HG.remain <= 8000 and 2 or HG.remain <= 15000 and 1 or 0)
+        local stage = HG.stageOf(HG.remain, HG.state == "empty")
         if stage > HG.crack then
             if HG.crack > 0 or stage == 1 or HG.running then
                 AU.play("glass_crack", 0.85, 0.95 + 0.1 * stage)
@@ -832,28 +873,24 @@ function HG.update()
             AU.play("glass_shatter", 1)
             HG.spawnShards()
         end
-        if u > B.done then HG.state = "water" end
+        if u > B.done then HG.state, HG.crack = "spent", 3 end
+    else
+        AU.stop("pour")
+        HG.crack = 3
     end
     HG.updateShards()
-    if HG.state == "water" or HG.state == "flood" then
-        local flood = m.suddenDeath == true or elapsed >= roundMs
-        if flood and HG.state ~= "flood" then
-            HG.state = "flood"
-            if not HG.flooded then
-                HG.flooded = true
-                if G.now - (HG.shAt or -100) > 2 then
-                    AU.play("rumble", 0.85, 0.7)
-                    BAN.show("THE TIDE RISES", "the drowned sands awaken", COLS.water, 4)
-                end
-            end
-        end
-    end
+    WG.update(m)
     HG.jolt = HG.jolt * exp(-G.dt * 7)
     HG.flash = HG.flash * exp(-G.dt * 5)
 end
 
 function HG.draw()
     if HG.state == "hidden" or not G.m then return end
+    -- The pills, the water gauge and the hints hang off the glass's own place, so the beat's pop does not move them.
+    local bx, by, bs = HG.geom(true)
+    PL.draw(bx, by, bs, HG.alpha)
+    WG.draw(bx, by, bs, HG.alpha)
+    HN.draw(bx, by, bs, HG.alpha)
     local x0, y0, s, P = HG.geom()
     local a = HG.alpha
     if P > 0 then a = U.lerp(a, 1, U.sat(P)) end
@@ -870,12 +907,13 @@ function HG.draw()
     end
     x0, y0 = x0 + jx, y0 + jy
     local st = HG.state
+    local tc = COLS.team[HG.team] or COLS.bone
     HG.img("hud/hg_shadow", R.full, x0, y0, s, a * 0.9)
     local bu = st == "shatter" and (G.now - HG.shAt) or 0     -- seconds into the strike beat
 
     if st == "run" or st == "empty" or (st == "shatter" and not HG.broke) then
         if st == "shatter" then st = "empty" end   -- the whole, empty glass until it bursts
-        local frac = HG.sandFrac(HG.remain, L.strikeMs or 180000)
+        local frac = st == "empty" and 0 or HG.frac
         local lowT = HG.remain <= 15000 and (1 - HG.remain / 15000) or 0
         if st == "empty" then lowT = 1 end
         -- The pulse follows the tick: a beat at each second, decaying.
@@ -905,6 +943,7 @@ function HG.draw()
         if ck > 0 then HG.img(HGN.crack[ck], R.full, x0, y0, s, a) end
         HG.img("hud/hg_frame", R.full, x0, y0, s, a)
         HG.img("hud/hg_plate", R.plate, x0, y0, s, a)
+        HG.img("hud/hg_plate_glow", R.plate, x0, y0, s, a * 0.22, tc)   -- the plate carries the team's colour
         local txt, rgb, glow
         if st == "empty" then
             txt, rgb, glow = "0:00", (sin(G.now * 9) > -0.2) and COLS.red or COLS.ember, COLS.red
@@ -920,20 +959,8 @@ function HG.draw()
         end
         HG.text(x0 + 64 * s, y0 + 210 * s, txt, 22 * s, rgb, a, glow)
     else
+        -- A spent glass: the broken frame on its spilled sand, the plate saying SPENT.
         HG.img("hud/hg_frame", R.full, x0, y0, s, a)
-        -- The drop fills from the strike to the water (5:00).
-        local span = max(1000, HG.roundMs - (HG.strikeElapsed or HG.roundMs))
-        local wl = max(0, HG.roundMs - HG.elapsed)
-        local fill = st == "flood" and 1 or U.sat(1 - wl / span)
-        local appear = st == "shatter" and U.sat((bu - HG.BEAT.brk - 0.4) / 0.4) or 1
-        local lv = fill * 8
-        local i0 = min(8, floor(lv))
-        local f = lv - i0
-        local bob = 0
-        if st == "flood" then bob = sin(G.now * 2.2) * 1.5 * s end
-        local da = a * appear * (st == "flood" and (0.85 + 0.15 * sin(G.now * 3)) or 1)
-        HG.img(HGN.drop[i0], R.drop, x0, y0 + bob, s, da)
-        if f > 0.01 and i0 < 8 then HG.img(HGN.drop[i0 + 1], R.drop, x0, y0 + bob, s, da * f) end
         if st == "shatter" then
             local fr = floor((bu - HG.BEAT.brk) / HG.BEAT.fdt)
             if fr <= 11 then
@@ -945,16 +972,281 @@ function HG.draw()
             HG.img("hud/hg_sand_spill", R.spill, x0, y0, s, a)
         end
         HG.img("hud/hg_plate", R.plate, x0, y0, s, a)
-        local pulse = 0.5 + 0.5 * sin(G.now * (st == "flood" and 2.5 or 1.6))
-        HG.img("hud/hg_plate_glow", R.plate, x0, y0, s, a * (st == "flood" and 0.35 + 0.3 * pulse or 0.18 + 0.12 * pulse),
-            st == "flood" and COLS.deep or COLS.water)
-        local txt = st == "flood" and "RISING" or U.mmss(wl)
-        HG.text(x0 + 64 * s, y0 + 210 * s, txt, (st == "flood" and 17 or 22) * s, COLS.water, a * appear, COLS.deep)
+        local pulse = 0.5 + 0.5 * sin(G.now * 1.6)
+        HG.img("hud/hg_plate_glow", R.plate, x0, y0, s, a * (0.2 + 0.1 * pulse), tc)
+        if st == "shatter" then
+            HG.text(x0 + 64 * s, y0 + 210 * s, "0:00", 22 * s, COLS.red, a, COLS.red)
+        else
+            HG.text(x0 + 64 * s, y0 + 210 * s, "SPENT", 20 * s, COLS.sand, a, COLS.ember)
+        end
+        if HN.setting("hungry", true) then
+            HG.img("hud/pill_glyph_hungry", { 0, 0, 32, 32 }, x0 + 104 * s, y0 + 200 * s, s * 0.75, a * 0.8, COLS.ember)
+        end
     end
     if HG.flash > 0.02 then
         HG.img("hud/hg_glow", R.full, x0, y0, s, HG.flash, 0xFFE0B0)
+        -- The beat is in the cursed team's colour.
+        if HG.beatRgb then HG.img("hud/hg_glow", R.full, x0, y0, s, U.sat(HG.flash * 0.9), HG.beatRgb) end
+    end
+    if st == "empty" and HG.state == "shatter" and HG.beatRgb then
+        HG.img("hud/hg_glow", R.full, x0, y0, s, a * 0.55 * U.sat(P), HG.beatRgb)
     end
     HG.drawShards()
+end
+
+-- Team clocks (Sandtide.Clock, Sandtide.State): what the sim says each team has left, plus the live decrease of the
+-- game's turn clock since the last message (the sim's own d <= 140 rule), so the sand runs smoothly in between.
+function TM.reset()
+    TM.c, TM.flags, TM.active, TM.full, TM.have = {}, 0, -1, 180000, false
+    TM.cursed, TM.freed, TM.seen, TM.beaten = {}, {}, {}, {}
+    TM.acc, TM.lastLeft, TM.runAt, TM.shown, TM.brk = 0, nil, -10, nil, nil
+end
+
+local function flagBit(k, which) return ((TM.flags >> (2 * k + which)) & 1) == 1 end
+function TM.empty(k) return flagBit(k, 0) end
+function TM.spent(k) return TM.beaten[k] == true or flagBit(k, 1) end
+-- Milliseconds left on team k's glass as displayed (nil: no such team).
+function TM.ms(k)
+    local c = TM.c[k]
+    if not c then return nil end
+    if k == TM.active then return max(0, c - TM.acc) end
+    return c
+end
+
+function TM.update(m)
+    local left = tonumber(m.turnMsLeft)
+    if left and TM.lastLeft and TM.active >= 0 and not TM.brk then
+        local d = TM.lastLeft - left
+        if d > 0 and d <= 140 then TM.acc, TM.runAt = TM.acc + d, G.now end
+    end
+    TM.lastLeft = left
+end
+
+function MSG.clock(p)
+    local f = U.split(tostring(p and p.value or ""), "|")
+    if f[1] ~= "v1" then return end
+    local act = math.tointeger(tonumber(f[2])) or -1
+    if act >= 0 and TM.active < 0 then
+        U.log(string.format("sandtide: hud turn start team=%d clock=%s", act, tostring(f[3])))
+    end
+    if act < 0 and TM.active >= 0 then
+        -- The turn is over: the displayed value (the clock at the last message minus the live decrease) against the
+        -- sim's final value for the team, which the display snaps to.
+        local k = TM.active
+        local cs = U.split(f[3] or "", ",")
+        local final = tonumber(cs[k + 1])
+        local shown = TM.ms(k)
+        if final and shown then
+            U.log(string.format("sandtide: hud turn end team=%d displayed=%.0f clock=%.0f diff=%.0f", k, shown, final,
+                shown - final))
+        end
+    end
+    local cs = U.split(f[3] or "", ",")
+    for k = 0, 3 do
+        local v = tonumber(cs[k + 1])
+        TM.c[k] = (v and v >= 0) and v or nil
+    end
+    TM.flags = math.tointeger(tonumber(f[4])) or 0
+    TM.full = tonumber(f[6]) or TM.full
+    TM.have, TM.active, TM.acc = true, act, 0
+    if act >= 0 then TM.shown = act end
+end
+
+-- Sandtide.State "freed=slot:walk:jump,...|cursed=slot,...|brk=<line or ->": the whole curse state, sent at every turn
+-- start (a client that joined late or reloaded learns who is cursed and who is free).
+function MSG.state(p)
+    local freed, cursed, missing = {}, {}, {}
+    for _, part in ipairs(U.split(tostring(p and p.value or ""), "|")) do
+        local key, val = string.match(part, "^(%w+)=(.*)$")
+        if key == "freed" then
+            for _, e in ipairs(U.split(val, ",")) do
+                local slot = math.tointeger(tonumber(U.split(e, ":")[1]))
+                if slot then freed[slot] = true end
+            end
+        elseif key == "cursed" then
+            for _, e in ipairs(U.split(val, ",")) do
+                local slot = math.tointeger(tonumber(e))
+                if slot and slot >= 0 and slot < 16 then cursed[slot] = true end
+            end
+        elseif key == "brk" then
+            TM.brk = (val ~= "-" and val ~= "") and val or nil
+        end
+    end
+    TM.freed, TM.cursed = freed, cursed
+    for slot in pairs(cursed) do
+        if not CU.w[slot] and not freed[slot] then missing[#missing + 1] = slot end
+    end
+    if #missing > 0 then
+        table.sort(missing)
+        CU.begin({ slots = missing, holdTicks = 0, tick = 0, intro = 60, per = 175, outro = 50, status = "state", at = G.now,
+                   team = nil }, false)
+    end
+end
+
+-- Sandtide.Break (the break-out, st-10): "a,id,slot,tick,window" opens the armed window (window in sim ticks); any
+-- other kind ("c" cancelled, "s" started, "x" aborted, "e" ended) closes it. The cinematic is not this file's yet.
+function MSG.brk(p)
+    local f = U.split(tostring(p and p.value or ""), ",")
+    if f[1] == "a" then
+        HN.arm = { id = tonumber(f[2]), slot = math.tointeger(tonumber(f[3])), tick = tonumber(f[4]) or G.tick,
+                   win = tonumber(f[5]) or 200 }
+    else
+        HN.arm = nil
+    end
+end
+
+-- The team pills: one per team in the match, in the team's colour, the shown team's larger and glowing. Empty: a
+-- cracked glass and a red 0:00. Cursed: a sand skull.
+local PLR, GLR = { 0, 0, 128, 44 }, { 0, 0, 32, 32 }
+function U.mix(a, b, t)
+    local function ch(sh) return floor(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t + 0.5) end
+    return (ch(16) << 16) | (ch(8) << 8) | ch(0)
+end
+
+function PL.draw(x0, y0, s0, a)
+    if a <= 0.01 then return end
+    local s = s0 * 1.2     -- the pills are a little larger than the art's nominal size, so their text reads at 720p
+    local ks = {}
+    for k = 0, 3 do if TM.c[k] then ks[#ks + 1] = k end end
+    if #ks == 0 then return end
+    local gap, total = 6 * s, 0
+    for _, k in ipairs(ks) do total = total + 64 * s * (k == HG.team and 1.25 or 1) end
+    total = total + gap * (#ks - 1)
+    local x = x0 + 64 * s0 - total / 2
+    for _, k in ipairs(ks) do
+        local act = k == HG.team
+        local ps = act and 1.25 or 1
+        local w, h = 64 * s * ps, 22 * s * ps
+        local y = y0 - 4 * s0 - h
+        local ms = TM.ms(k) or 0
+        local spent = TM.spent(k)
+        local empty = TM.empty(k) or ms <= 0
+        local tc = COLS.team[k] or COLS.bone
+        local body = spent and U.mix(tc, 0x6A5A40, 0.65) or (empty and U.mix(tc, 0x2A0A06, 0.55) or tc)
+        local pa = a * (act and 1 or 0.85)
+        if act then
+            local pulse = 0.5 + 0.5 * sin(G.now * (HG.running and 6 or 2.5))
+            HG.img("hud/pill_glow", PLR, x - 2 * s, y - 2 * s, s * ps * 1.06, pa * (0.35 + 0.3 * pulse), tc)
+        end
+        HG.img("hud/pill_bg", PLR, x, y, s * ps, pa, body)
+        HG.img("hud/pill_frame", PLR, x, y, s * ps, pa, act and 0xFFFFFF or 0xB8A888)
+        local glyph, grgb, trgb = "hud/pill_glyph_glass", 0xFFFFFF, COLS.white
+        if spent then glyph, grgb, trgb = "hud/pill_glyph_skull", COLS.sand, COLS.sand
+        elseif empty then glyph, grgb, trgb = "hud/pill_glyph_crack", COLS.red, COLS.red end
+        HG.img(glyph, GLR, x + 6 * s * ps, y + 3 * s * ps, s * ps, pa, grgb)
+        HG.text(x + 43 * s * ps, y + 11.5 * s * ps, U.mmss(ms), 15 * s * ps, trgb, pa)
+        x = x + w + gap
+    end
+end
+
+-- The water gauge: a small drop beside the glass filling as the round clock (the scheme's RoundTime, 5:00) runs
+-- down; "RISING" once the water has begun to rise.
+function WG.update(m)
+    local flood = m.suddenDeath == true or (HG.elapsed or 0) >= (HG.roundMs or 1e9)
+    if flood and not WG.flood then
+        WG.flood = true
+        if G.now - (HG.shAt or -100) > 2 then
+            AU.play("rumble", 0.85, 0.7)
+            BAN.show("THE TIDE RISES", "the drowned sands awaken", COLS.water, 4)
+        end
+    end
+end
+
+function WG.draw(x0, y0, s, a)
+    if a <= 0.01 then return end
+    local roundMs = HG.roundMs or 300000
+    local elapsed = HG.elapsed or 0
+    local flood = WG.flood == true
+    local wl = max(0, roundMs - elapsed)
+    local fill = flood and 1 or U.sat(elapsed / roundMs)
+    local sg = s * 0.62
+    local px, py = x0 + 134 * s, y0 + 84 * s          -- the drop's top-left
+    local ox, oy = px - 80 * sg / 2, py - 128 * sg / 2
+    local lv = fill * 8
+    local i0 = min(8, floor(lv))
+    local f = lv - i0
+    local bob = flood and sin(G.now * 2.2) * 1.2 * s or 0
+    local da = a * (flood and (0.85 + 0.15 * sin(G.now * 3)) or 1)
+    HG.img(HGN.drop[i0], R.drop, ox, oy + bob, sg, da)
+    if f > 0.01 and i0 < 8 then HG.img(HGN.drop[i0 + 1], R.drop, ox, oy + bob, sg, da * f) end
+    HG.text(px + 24 * sg, py + 64 * sg + 10 * s, flood and "RISING" or U.mmss(wl), (flood and 13 or 15) * s, COLS.water, a,
+        COLS.deep)
+end
+
+-- Break-out hints. A cursed, not freed worm on its own turn (played on this machine) gets "JUMP to tear free" above
+-- the pills; during the armed window it becomes "Aim to choose | JUMP to tear | BACKFLIP to stop" with a ring of the
+-- window's time and a fan of the four techniques beside the worm, the one under the aim lit.
+HN.k = 0
+HN.TECH = { "SHARD", "HEAVE", "REND", "GNAW" }    -- top to bottom: the aim pitch's bands from above +40 down to below -25
+function HN.setting(key, default)
+    if wum.rules and wum.rules.setting then
+        local ok, v = pcall(wum.rules.setting, key)
+        if ok and v ~= nil then return v end
+    end
+    return default
+end
+
+-- The slot of the active worm when the hint applies to it.
+function HN.slot()
+    local ok, t = pcall(wum.game.turn)
+    if not (ok and type(t) == "table" and t.mine == true and t.phase == "play") then return nil end
+    local slot = math.tointeger(tonumber(t.worm))
+    if not slot or not TM.cursed[slot] or TM.freed[slot] then return nil end
+    local w = G.byslot[slot]
+    if not (w and w.alive) then return nil end
+    return slot
+end
+
+function HN.band(aim)
+    local deg = (tonumber(aim) or 0) * 180 / pi
+    if deg > 40 then return 1 elseif deg > 10 then return 2 elseif deg > -25 then return 3 end
+    return 4
+end
+
+function HN.draw(x0, y0, s, a)
+    local slot = HN.setting("breakout", true) ~= false and HN.slot() or nil
+    local arm = HN.arm
+    if arm and (arm.slot ~= slot or G.tick > arm.tick + arm.win + 5) then arm = nil; HN.arm = nil end
+    local want = slot and 1 or 0
+    if HN.k < want then HN.k = min(want, HN.k + G.dt * 5) else HN.k = max(want, HN.k - G.dt * 5) end
+    local k = HN.k * a
+    if k <= 0.01 then return end
+    local txt = arm and "Aim to choose  |  JUMP to tear  |  BACKFLIP to stop" or "JUMP to tear free"
+    local tw = #txt * 19 * s * 0.52
+    local cx = x0 + 64 * s
+    local bot = y0 - 4 * s - 33 * s - 8 * s
+    local top = bot - 26 * s
+    local pulse = 0.5 + 0.5 * sin(G.now * 4)
+    pcall(wum.draw.hudRect, cx - tw / 2 - 16 * s, top, cx + tw / 2 + 16 * s, bot, U.col(0x120904, 0.72 * k), true)
+    pcall(wum.draw.hudLine, cx - tw / 2 - 16 * s, bot, cx + tw / 2 + 16 * s, bot, U.col(COLS.amber, (0.5 + 0.3 * pulse) * k), 2 * s)
+    HG.text(cx, (top + bot) / 2, txt, 19 * s, arm and COLS.amber or COLS.bone, k, arm and COLS.ember or nil)
+    if not arm then return end
+    -- The window's time: a ring at the banner's left end, emptying over the window (4 s).
+    local frac = U.sat((arm.tick + arm.win - G.tick) / max(1, arm.win))
+    local rx, ry, rr = cx - tw / 2 - 30 * s, (top + bot) / 2, 9 * s
+    local n, segs = 24, 24
+    for i = 0, n - 1 do
+        local a0, a1 = -pi / 2 + i / n * 2 * pi, -pi / 2 + (i + 1) / n * 2 * pi
+        local on = (i + 0.5) / segs <= frac
+        pcall(wum.draw.hudLine, rx + cos(a0) * rr, ry + sin(a0) * rr, rx + cos(a1) * rr, ry + sin(a1) * rr,
+            U.col(on and COLS.amber or COLS.shadow, (on and 0.95 or 0.5) * k), 2.2 * s)
+    end
+    -- The fan beside the worm.
+    local w = G.byslot[slot]
+    if w and wum.render and wum.render.worldToScreen then
+        local wx, wy, wz = U.vx(w.pos)
+        local ok, sx, sy = pcall(wum.render.worldToScreen, { x = wx, y = wy + 14, z = wz })
+        if ok and type(sx) == "number" and type(sy) == "number" then
+            local lit = HN.band(w.aim)
+            for i, name in ipairs(HN.TECH) do
+                local on = i == lit
+                local yy = sy - 60 * s + (i - 1) * 26 * s
+                local ox = sx + 40 * s + (on and 6 * s or 0)
+                pcall(wum.draw.hudRect, ox - 4 * s, yy - 11 * s, ox + 76 * s, yy + 11 * s, U.col(on and 0x3A2208 or 0x120904, (on and 0.85 or 0.55) * k), true)
+                HG.text(ox + 36 * s, yy, name, 17 * s, on and COLS.amber or COLS.bone, (on and 1 or 0.75) * k, on and COLS.ember or nil)
+            end
+        end
+    end
 end
 
 -------------------------------------------------------------------------------------------------------------- 4.
@@ -1143,7 +1435,7 @@ function LN.update()
     -- Intensity: calm at first, rising as the hourglass runs low, a heartbeat in the last 30 s, flares at the curse.
     local k = 0.45
     if HG.state == "run" then
-        local f = 1 - U.sat((HG.remain or 0) / max(1, L.strikeMs or 180000))
+        local f = 1 - U.sat((HG.remain or 0) / max(1, HG.full or 180000))
         k = 0.4 + 0.5 * f * f
         if (HG.remain or 1e9) < 30000 then k = k + 0.25 * (0.5 + 0.5 * sin(G.now * 5)) end
     elseif HG.state == "empty" then
@@ -1297,11 +1589,12 @@ end
 function PT.doom()
     if not (L.have and G.w) then return end
     if not (HG.state == "empty" or (HG.state == "run" and (HG.remain or 1e9) < 20000)) then return end
+    if HG.team ~= TM.active then return end
     PT.doomAcc = (PT.doomAcc or 0) + G.dt * 6 * CFG.fxk.parts
     if PT.doomAcc < 1 then return end
     PT.doomAcc = PT.doomAcc - 1
     for _, w in ipairs(G.w) do
-        if w.alive then
+        if w.alive and w.team == HG.team then
             local x, y, z = U.vx(w.pos)
             if x and y < L.line then
                 local a = math.random() * 6.28
@@ -1401,8 +1694,10 @@ end
 
 -- The curse: one record per cursed worm, in tour order. `live` false = straight to the final state.
 function CU.begin(c, live)
-    CU.reset()
+    -- Curses accumulate: a team's later curse (hungry sands) or another team's adds records, it does not reset them.
     for k, slot in ipairs(c.slots) do
+        local old = CU.w[slot]
+        if old and old.mesh then pcall(wum.draw.freeMesh, old.mesh) end
         local w = G.byslot[slot]
         local x, y, z = nil, nil, nil
         if w then x, y, z = U.vx(w.pos) end
@@ -1414,7 +1709,8 @@ function CU.begin(c, live)
         CU.ground(rec)
         CU.w[slot] = rec
     end
-    CU.n = #c.slots
+    CU.n = 0
+    for _ in pairs(CU.w) do CU.n = CU.n + 1 end
 end
 
 -- The ground's normal under the worm (tilts the mound on slopes, half way, so it never leans over).
@@ -1452,9 +1748,8 @@ function CU.update()
     if not C then return end
     local water = G.m and tonumber(G.m.waterLevel) or -1e9
     -- Mounds are built one per frame (a build is a few tens of thousands of instructions).
-    for _, slot in ipairs(C.slots) do
-        local rec = CU.w[slot]
-        if rec and not rec.meshTried then
+    for _, rec in pairs(CU.w) do
+        if not rec.meshTried then
             rec.meshTried = true
             rec.mesh = CU.buildMound(rec.seed)
             break
@@ -1730,7 +2025,8 @@ function DIR.start(c, h, mode)
     local n = DIR.n
     -- The title waits for the hourglass's strike beat, which plays over the opening of the tour.
     local wait = HG.beatLeft()
-    BAN.show("THE HOURGLASS IS EMPTY", n == 1 and "one worm is claimed by the sands" or (n .. " worms are claimed by the sands"),
+    BAN.show(c.again and "THE SANDS ARE HUNGRY" or "THE HOURGLASS IS EMPTY",
+        n == 1 and "one worm is claimed by the sands" or (n .. " worms are claimed by the sands"),
         COLS.sand, max(1.8, (mode == "tour" and (c.intro / 50 + 1.4) or 3) - wait * 0.5), wait)
     U.log(string.format("sandtide: tour %s, %d worms, %.0f ticks, camera %s, tick sync %s", mode, n, DIR.total,
         DIR.camOff and "off" or "on", tostring(DIR.useTick)))
@@ -1999,14 +2295,18 @@ end
 -- The wide shot over every cursed worm, from the game camera's side.
 function DIR.wide()
     local sx, sy, sz, n = 0, 0, 0, 0
-    for _, rec in pairs(CU.w) do
-        if rec.x then sx, sy, sz, n = sx + rec.x, sy + rec.y, sz + rec.z, n + 1 end
+    -- Only this curse's worms (earlier curses' stay where they are).
+    local only = {}
+    for _, sl in ipairs(DIR.c and DIR.c.slots or {}) do only[sl] = true end
+    local all = next(only) == nil
+    for slot, rec in pairs(CU.w) do
+        if rec.x and (all or only[slot]) then sx, sy, sz, n = sx + rec.x, sy + rec.y, sz + rec.z, n + 1 end
     end
     if n == 0 then return nil end
     sx, sy, sz = sx / n, sy / n, sz / n
     local spread = 0
-    for _, rec in pairs(CU.w) do
-        if rec.x then spread = max(spread, sqrt((rec.x - sx) ^ 2 + (rec.z - sz) ^ 2)) end
+    for slot, rec in pairs(CU.w) do
+        if rec.x and (all or only[slot]) then spread = max(spread, sqrt((rec.x - sx) ^ 2 + (rec.z - sz) ^ 2)) end
     end
     local fx, fz = 0, 1
     if G.gcam then
@@ -2389,6 +2689,8 @@ end
 local function resetMatch()
     L = { have = false }
     C, HOLD = nil, nil
+    TM.reset()
+    HN.arm, HN.k = nil, 0
     HG.reset()
     LN.reset()
     CU.reset()
@@ -2478,17 +2780,35 @@ local function on(name, fn)
 end
 on("Sandtide.Line", MSG.line)
 on("Sandtide.Curse", MSG.curse)
+on("Sandtide.Clock", MSG.clock)
+on("Sandtide.State", MSG.state)
+on("Sandtide.Break", MSG.brk)
 on("melange.turnHold", MSG.hold)
 on("melange.turnHoldEnd", MSG.holdEnd)
 on("melange.match.end", function() resetMatch() end)
 Petrify.install()
 -- A reload already stops this mod's voices (Melange does it); this only makes sure of it.
 if wum.audio and wum.audio.stopAll then pcall(wum.audio.stopAll) end
+TM.reset()
 HG.reset()
 LN.reset()
 DIR.reset()
 
 -- Debugging through lua.eval @sandtide: SANDTIDE_STATE() returns a one-line summary.
+-- SANDTIDE_HUD() returns what the HUD shows: the shown team, every team's displayed ms, the flags and the sim's last clock.
+function SANDTIDE_HUD()
+    local d = {}
+    for k = 0, 3 do d[#d + 1] = TM.c[k] and string.format("%.0f", TM.ms(k)) or "-" end
+    return string.format("shown=%s active=%s disp=%s flags=%s state=%s remain=%.0f acc=%.0f tick=%s fill=%.2f hint=%s arm=%s flood=%s elapsed=%.0f",
+        tostring(TM.shown), tostring(TM.active), table.concat(d, ","), tostring(TM.flags), tostring(HG.state),
+        HG.remain or -1, TM.acc, tostring(TM.tick), HG.frac or -1, tostring(HN.slot()), tostring(HN.arm ~= nil),
+        tostring(WG.flood), HG.elapsed or -1)
+end
+-- SANDTIDE_ARM(slot) opens the break-out armed window on a worm without the sim (a look check of the hint and the fan).
+function SANDTIDE_ARM(slot)
+    HN.arm = slot and { id = 0, slot = math.tointeger(tonumber(slot)), tick = G.tick, win = 200 } or nil
+    return HN.arm and "armed" or "cleared"
+end
 function SANDTIDE_STATE()
     local n = 0
     local cw = {}
@@ -2537,7 +2857,7 @@ end
 -- (the burst, the floating grains and the wash shot) on a worm cursed by SANDTIDE_TOUR or the sim (look check).
 function SANDTIDE_STRIKE()
     if not L.have then return "no line yet" end
-    HG.strike(true)
+    HG.strike(true, HG.team, false)
     return "strike beat"
 end
 function SANDTIDE_WASH(slot)
@@ -2562,6 +2882,7 @@ function SANDTIDE_TOUR(csv)
     local c = { slots = slots, holdTicks = 60 + #slots * 175 + 50, tick = G.tick, intro = 60, per = 175, outro = 50,
                 status = "ok", at = G.now, test = true }
     C = c
+    CU.reset()
     CU.begin(c, true)
     DIR.start(c, nil, "tour")
     return string.format("tour of %d worms, %d ticks", #slots, c.holdTicks)
