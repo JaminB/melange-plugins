@@ -146,7 +146,7 @@ do
   check(ST.valueText({kind = "scheme", key = "TurnTime"}, 30000) == "30 s", "30000 ms is 30 s")
   check(ST.valueText({kind = "scheme", key = "RoundTime"}, 300000) == "5:00", "300000 ms is 5:00")
   check(ST.valueText({kind = "weapon", field = "ammo"}, -1) == "Inf" and ST.valueText({kind = "weapon", field = "ammo"}, 0) == "Off", "ammo")
-  check(ST.valueText({kind = "weapon", field = "delay"}, 3) == "Turn 3" and ST.valueText({kind = "weapon", field = "delay"}, 0) == "Now", "delay")
+  check(ST.valueText({kind = "weapon", field = "delay"}, 3) == "Turn 4" and ST.valueText({kind = "weapon", field = "delay"}, 0) == "Now", "delay")
   check(ST.changeText({kind = "scheme", key = "TurnTime", to = 30000}) == "Turn time 30 s", "a change text")
   check(ST.valueText({kind = "setting", mod = "sandtide", key = "teamClockMs"}, 90000) == "1:30", "a setting with a time unit")
   check(ST.valueText({kind = "scheme", key = "SuddenDeath"}, 1) == "Raise water", "an enum shows its option's label: "

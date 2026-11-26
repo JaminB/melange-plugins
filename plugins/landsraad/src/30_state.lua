@@ -8,8 +8,9 @@ do
   local reg, modeIndex, fieldIndex, modIndex = nil, nil, nil, nil
   local doc, rev = nil, 0
   local undo, redo = {}, {}
+  local mergeKey, mergeAt = nil, -1e9
   local byDoc = setmetatable({}, {__mode = "k"})     -- a document table -> its diff {list, n, ok}
-  local weaponNames, weaponAt = nil, -1e9
+  local weaponNames, weaponAt, weaponMode = nil, -1e9, nil
 
   ST.FORMAT, ST.UNDO_MAX = FORMAT, UNDO_MAX
   ST.status = nil                  -- {kind = "error" | "info", text, at}
@@ -78,19 +79,42 @@ do
     return nil
   end
 
-  -- The weapons rows of the core (display names), read at most every 30 s; {} when the API is not there yet.
-  function ST.weapon(key)
+  -- The weapon rows of the core for the viewed document's mode, read at most every 30 s: {list, byKey, byCell,
+  -- clones, rows = n}. Empty tables when the API is not there yet. A cell has at most one base row; a clone names the
+  -- row it shares (clones[cell] = {{title, name, base = row}...}).
+  function ST.weaponRows()
+    local d = ST.view()
+    local modeId = d and d.mode or nil
     local now = U.now()
-    if not weaponNames or now - weaponAt > 30000 then
-      weaponNames, weaponAt = {}, now
-      local ok, rows = rules("weapons")
-      if ok and type(rows) == "table" then
-        for _, w in ipairs(rows) do
-          if type(w) == "table" and w.key then weaponNames[w.key] = w end
+    if weaponNames and weaponMode == modeId and now - weaponAt <= 30000 then return weaponNames end
+    local rows = {list = {}, byKey = {}, byCell = {}, clones = {}}
+    weaponNames, weaponAt, weaponMode = rows, now, modeId
+    local ok, list = false, nil
+    if modeId then ok, list = rules("weapons", modeId) end
+    if not (ok and type(list) == "table") then ok, list = rules("weapons") end
+    if ok and type(list) == "table" then
+      for _, w in ipairs(list) do
+        if type(w) == "table" and w.key then
+          rows.list[#rows.list + 1] = w
+          rows.byKey[w.key] = w
+          if type(w.cell) == "number" and not rows.byCell[w.cell] then rows.byCell[w.cell] = w end
+        end
+      end
+      for _, w in ipairs(rows.list) do
+        for _, c in ipairs(type(w.clones) == "table" and w.clones or {}) do
+          if type(c) == "table" and type(c.cell) == "number" then
+            local at = rows.clones[c.cell] or {}
+            rows.clones[c.cell] = at
+            at[#at + 1] = {title = c.title or c.name, name = c.name, base = w}
+          end
         end
       end
     end
-    return weaponNames[key]
+    return rows
+  end
+
+  function ST.weapon(key)
+    return ST.weaponRows().byKey[key]
   end
 
   function ST.frontendMode()
@@ -219,13 +243,19 @@ do
   end
 
   -- Makes nd the working document (one undo step labelled `label`). Returns true, or false and a reason.
-  function ST.commit(nd, label)
+  -- `merge` (optional) names a run of edits of one value (a stepper held down): commits with the same name within
+  -- 1.5 s of each other are one undo step.
+  function ST.commit(nd, label, merge)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
-    undo[#undo + 1] = {doc = doc, label = label or "change"}
-    if #undo > UNDO_MAX then table.remove(undo, 1) end
+    local at = U.now()
+    if not (merge and mergeKey == merge and at - mergeAt < 1500 and #undo > 0) then
+      undo[#undo + 1] = {doc = doc, label = label or "change"}
+      if #undo > UNDO_MAX then table.remove(undo, 1) end
+    end
+    mergeKey, mergeAt = merge, at
     redo = {}
     doc = U.copy(nd)
     setStatus(nil, nil)
@@ -246,6 +276,7 @@ do
       from[#from + 1] = e
       return false
     end
+    mergeKey = nil
     to[#to + 1] = {doc = doc, label = e.label}
     if #to > UNDO_MAX then table.remove(to, 1) end
     doc = U.copy(e.doc)
@@ -424,6 +455,12 @@ do
     return tostring(v)
   end
 
+  -- A weapon's Delay is the number of its own team's turns it stays greyed: usable from turn Delay + 1.
+  function ST.delayText(v)
+    if type(v) ~= "number" or v <= 0 then return "Now" end
+    return "Turn " .. (v + 1)
+  end
+
   function ST.valueText(c, v)
     if v == nil then return "-" end
     if type(v) == "boolean" then return v and "On" or "Off" end
@@ -432,7 +469,7 @@ do
       return m and m.title or tostring(v)
     elseif c.kind == "weapon" then
       if c.field == "ammo" then return v < 0 and "Inf" or (v == 0 and "Off" or tostring(v)) end
-      if c.field == "delay" then return v == 0 and "Now" or ("Turn " .. v) end
+      if c.field == "delay" then return ST.delayText(v) end
       return tostring(v)
     elseif c.kind == "scheme" then
       local f = ST.field(c.key)

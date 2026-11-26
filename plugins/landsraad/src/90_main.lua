@@ -118,6 +118,7 @@ do
       elseif (key == "RETURN" or key == "ENTER") and not p["repeat"] then SHELL.answerModal("keep") end
       return
     end
+    if SHELL.tabKey(key, p) then return end
     if key == "ESCAPE" or key == "ESC" then
       -- Esc first ends a focused text box (the widgets handle it) or a popover; otherwise it closes the panel
       if W.popoverOpen() then W.closePopover()

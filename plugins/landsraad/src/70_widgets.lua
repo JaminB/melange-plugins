@@ -126,6 +126,19 @@ do
     return d or 0
   end
 
+  -- The notches of every region whose id starts with `prefix` (a scroll area made of controls that each claim a
+  -- region: the wheel goes to the region under the cursor, not to the area).
+  function W.wheelPrefix(prefix)
+    local sum = 0
+    for id, d in pairs(wheel) do
+      if id:sub(1, #prefix) == prefix then
+        sum = sum + d
+        wheel[id] = nil
+      end
+    end
+    return sum
+  end
+
   -- "off", "press", "hover" or "normal" for a control at a rect.
   function W.state(id, x0, y0, x1, y1, enabled)
     if enabled == false then return "off" end

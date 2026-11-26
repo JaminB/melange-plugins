@@ -96,7 +96,7 @@ do
   check(H.press(mock, "shell.hint"), "the hint is a link")
   check(ns.SHELL.tab == "weapons", "it jumps to Weapons")
   mock.frame()
-  check(H.drawn(mock, "Bazooka ammo"), "the row shows")
+  check(H.drawn(mock, "Ripper"), "the Bazooka cell shows (by its display name)")
   H.noErrors(mock, "search")
 end
 
@@ -216,7 +216,7 @@ do
   check(ns.SHELL.cardOpen() and not ns.SHELL.isOpen(), "F8 in a match opens the card, not the panel")
   check(H.drawn(mock, "RULES: SANDWORMS"), "the card names the mode")
   check(H.drawn(mock, "Turn time: 30 s") and H.drawn(mock, "Worm health: 150"), "key numbers")
-  check(H.drawn(mock, "Dynamite: Turn 1") and H.drawn(mock, "Bazooka: Turn 3"), "weapon delays")
+  check(H.drawn(mock, "Dynamite: Turn 2") and H.drawn(mock, "Ripper: Turn 4"), "weapon delays")
   check(H.drawn(mock, "1 weapon off"), "the off count")
   check(#mock.regions() == 0 and not mock.focused(), "the card claims no region and no focus")
   mock.setTurn{team = 2, worm = 1, mine = true, index = 2}
