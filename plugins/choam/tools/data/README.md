@@ -11,7 +11,7 @@ Every item carries `src` (a URL, or two URLs separated by ` ; `) and `checkedAt`
 
 Checked on 2026-11-26:
 
-- Company: CIK 0002130357 (Anthropic, PBC) read from the EDGAR filing index of the 424B4, accession 0001628280-26-074944, filed 2026-11-19. NVDA's CIK 0001045810 is checked against EDGAR by the in-game FA run (see the task evidence).
+- Company: CIK 0002130357 (Anthropic, PBC) read from the EDGAR filing index of the 424B4, accession 0001628280-26-074944, filed 2026-11-19. NVDA's CIK 0001045810 was checked against data.sec.gov companyconcept (entity NVIDIA CORP, cik 1045810) on 2026-11-26.
 - IPO price, shares, option, closing and private placement: anthropic.com/news (prices-initial-public-offering, 2026-11-18; ipo-close, 2026-11-20).
 - First-day open $111.50 and close $97.17: two news sources each (listed in the item).
 - Rounds: the three anthropic.com announcements (2025-03-03, 2025-09-02, 2026-02-12), values as stated there (post-money, USD billions).

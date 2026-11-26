@@ -12141,9 +12141,9 @@ do
     CHART.bars(vs.obj, bars, x0, y + 16 * s, x1, cy1, {alpha = SKIN.alpha})
     -- the table
     local ty = cy1 + 2 * s
-    local lw = 150 * s
+    local lw = 170 * s
     local nc = #m.cols
-    local cw = (x1 - x0 - lw) / nc
+    local cw = (x1 - x0 - lw - 16 * s) / nc
     SKIN.text(x0 + 2 * s, ty, kind == "Q" and "QUARTER ENDED" or "FISCAL YEAR ENDED", 11 * s, C.cyan, {kind = "mono_s", maxWidth = lw})
     for i, col in ipairs(m.cols) do
       SKIN.text(x0 + lw + i * cw - 6 * s, ty, col.label, 12 * s, C.cyan, {kind = "mono_s", align = "right"})
@@ -12440,7 +12440,7 @@ do
       if r then
         local q = r.q
         local m = r.m
-        local loading = not r.loaded
+        local loading = not r.loaded and not st.peerErr
         local function sec2(v, f) return v and f(v) or (loading and "..." or "n/a") end
         local chg = q and q.chgPct
         vals = {
@@ -12600,6 +12600,26 @@ do
 
   ---------------------------------------------------------------- debug hook
   if CHOAM then
+    -- CHOAM.debugFacts(cik, json): hands the FA cache facts in the shape {key = {rows = {{endDate, start, val, fy, fp, form,
+    -- filed, accn}}}} and marks the CIK known on every panel showing that company. For checking the views in game when no
+    -- SEC contact is set; the values come from the person running the check.
+    function CHOAM.debugFacts(cik, json)
+      if not CFG.get("debug") then return nil, "turn on the Debug hooks setting first" end
+      local by = wum.json.decode(json)
+      if type(by) ~= "table" then return nil, "bad json" end
+      NET.sec.factsCache[cik] = {at = os.time(), F = {cik = cik, at = os.time(), by = by, errors = {}}}
+      local n = 0
+      for i = 1, 4 do
+        local p = SHELL.panel(i)
+        if p and p.sec and ST[p.owner] then
+          ST[p.owner].cik = {ok = true, at = os.time(), data = cik}
+          ST[p.owner].facts = nil
+          n = n + 1
+        end
+      end
+      return n
+    end
+
     function CHOAM.debugFund(i)
       if not CFG.get("debug") then return nil, "turn on the Debug hooks setting first" end
       local p = SHELL.panel(i or SHELL.active())
