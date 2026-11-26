@@ -183,6 +183,12 @@ function M.install(mock, wum)
   end
   function api.weapons() return {} end
 
+  -- the scene follows the turn (a match when a turn exists); mock.scene forces one ("menu" with a demo behind it)
+  function wum.game.scene()
+    if mock.scene then return mock.scene end
+    return wum.game.turn() and "match" or "menu"
+  end
+
   api.presets = {}
   function api.presets.list()
     local out = {}

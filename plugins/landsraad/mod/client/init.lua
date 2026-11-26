@@ -2342,6 +2342,11 @@ do
   function LOBBY.hasRules() return type(s.hash16) == "string" and s.hash16 ~= "" end
 
   function LOBBY.inMatch()
+    -- the menu scene runs a match behind it (wum.game.turn() answers there), so the scene decides
+    if type(wum.game.scene) == "function" then
+      local okS, scene = pcall(wum.game.scene)
+      if okS and scene ~= "match" then return false end
+    end
     local ok, t = pcall(wum.game.turn)
     if not ok or type(t) ~= "table" then return false end
     local ok2, u = pcall(wum.game.ui)

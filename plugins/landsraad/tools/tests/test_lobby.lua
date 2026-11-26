@@ -218,6 +218,19 @@ do
   H.noErrors(mock, "match card")
 end
 
+-- 6b. the menu scene has a demo match behind it: wum.game.turn() answers there, but it is no match
+do
+  local wum, mock, ns = H.load()
+  mock.scene = "menu"
+  mock.setTurn{team = 1, worm = 1, mine = false}
+  mock.frames(3)
+  mock.hotkey("F8")
+  mock.frame()
+  check(ns.SHELL.isOpen() and not ns.SHELL.cardOpen(), "F8 in the menu opens the panel, whatever runs behind it")
+  mock.frames(3)
+  check(ns.SHELL.isOpen(), "and the panel stays open")
+end
+
 -- 7. a match that starts under the open panel closes it
 do
   local wum, mock, ns = H.load()
