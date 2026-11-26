@@ -229,6 +229,8 @@ do
   check(call.prompt:find("Refine the previous proposal", 1, true) and call.prompt:find("First try", 1, true)
     and call.prompt:find("rev 1", 1, true) and call.prompt:find("also make the worms 75 health", 1, true),
     "the follow-up carries the proposal, its rev and the host words: " .. tostring(call.prompt) .. " / notice " .. tostring(ns.AI.ui.S.notice and ns.AI.ui.S.notice.text) .. " box [" .. ns.AI.ui.box.text .. "] refining " .. tostring(ns.AI.ui.S.refining))
+  check(not call.prompt:find("landsraad_", 1, true),
+    "the follow-up names no bare tool (the client prefixes them; Claude Code called a missing one in game)")
   check(ns.AI.proposal().exists, "the proposal is kept for the refinement")
   local patch = tool("proposal_patch", {baseRev = ns.AI.proposal().rev, ops = {{op = "replace", path = "/scheme/WormHealth", value = 75}}})
   check(patch and patch.ok, "the second proposal is edited from the first")

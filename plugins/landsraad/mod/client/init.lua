@@ -3636,9 +3636,11 @@ do
     if reset then
       parts[#parts + 1] = "The host's rules changed since, so the proposal was reset to the host's current rules: make the changes again on top of them if they are still wanted."
     else
+      -- no literal tool names here: the client prefixes them (mcp__<server>__landsraad_get_rules), and a bare name
+      -- in the prompt made Claude Code call a tool that does not exist (ai-10 in game)
       parts[#parts + 1] = string.format("The proposal is at rev %d (the host's draft is at rev %d): continue from it "
-        .. "(landsraad_get_rules which=proposal) and pass that rev to landsraad_proposal_patch; do not start over unless asked.",
-        rev or 0, drev or 0)
+        .. "(read it with the get_rules tool, which=proposal) and pass that rev to the proposal_patch tool; do not start "
+        .. "over unless asked.", rev or 0, drev or 0)
     end
     parts[#parts + 1] = "The host's follow-up: " .. text
     return table.concat(parts, " ")
