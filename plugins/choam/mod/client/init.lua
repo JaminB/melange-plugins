@@ -1780,8 +1780,17 @@ do
 
   -- Counters the tests and the debug hook read: builds (geometry), prepares (series conversions), batched (the batched
   -- calls of the last CHART.draw) and calls (every wum.draw call of the last CHART.draw).
-  CHART.stats = {builds = 0, prepares = 0, batched = 0, calls = 0}
+  CHART.stats = {builds = 0, prepares = 0, batched = 0, calls = 0, deferred = 0}
   local stats = CHART.stats
+
+  -- At most this many charts prepare or build their geometry per frame. A 252-bar chart costs about 100k Lua
+  -- instructions to build and the core stops a callback at 500k, so four panels filling at once spread over two
+  -- frames; a chart waiting its turn draws its previous geometry (or nothing on its very first frame).
+  CHART.buildsPerFrame = 2
+  local buildsLeft = CHART.buildsPerFrame
+  if wum.events and wum.events.on then
+    wum.events.on("melange.frame", function() buildsLeft = CHART.buildsPerFrame end)
+  end
 
   local function alphaOf(a, mul)
     return floor(U.clamp((a or 1) * (mul or 1), 0, 1) * 255 + 0.5)
@@ -1865,7 +1874,7 @@ do
   -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
   local TEXT_OPTS = {align = "left", shadow = 0x000000C0}
   local skinOpts = {}
-  local function text(x, y, s, rgb, size, align, a)
+  local function text(x, y, s, rgb, size, align, a, noShadow)
     count(false)
     if SKIN.text then
       local kind = size < 14 and "mono_s" or "mono"
@@ -1879,6 +1888,7 @@ do
       return SKIN.text(x, y, s, size, rgb, o)
     end
     TEXT_OPTS.align = align or "left"
+    TEXT_OPTS.shadow = not noShadow and 0x000000C0 or false
     wum.draw.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
   end
   local function measure(s, size)
@@ -1940,6 +1950,18 @@ do
   -- time ticks, and the indicators (lazily). Axis units are the bar number ("index", daily and longer bars), seconds
   -- of US regular session counted only while a session is open ("session", so 16:00 one day and 09:30 the next trading
   -- day are the same x), or plain seconds ("time", markets that never close).
+  -- New York local seconds of a UTC instant, with the offset cached per Monday-based UTC week: the offset changes only
+  -- early on a Sunday (06:00 or 07:00 UTC), so it is right for every bar from Monday to Saturday and for most of
+  -- Sunday. Bars are never stamped in those Sunday hours, and U.nyOffset costs far more than this lookup.
+  local offWeek, offVal = nil, 0
+  local function nyLocal(t)
+    local wk = (t // 86400 + 3) // 7
+    if wk ~= offWeek then
+      offWeek, offVal = wk, U.nyOffset(t)
+    end
+    return t + offVal
+  end
+
   local function prepare(s)
     stats.prepares = stats.prepares + 1
     local src = {t = s.t or {}, o = s.o or {}, h = s.h or {}, l = s.l or {}, c = s.c or {}, v = s.v or {}}
@@ -1984,8 +2006,14 @@ do
       local py, pm, pw
       for i = 1, p.n do
         xs[i] = i
-        local tt = U.nyTime(p.t[i])
-        local y, m, d, dn = tt.year, tt.month, tt.day, tt.days
+        local dn = nyLocal(p.t[i]) // 86400
+        local y, m, d
+        if dn == p.lastDn then
+          y, m, d = py, pm, p.d[i - 1]
+        else
+          y, m, d = U.civilFromDays(dn)
+        end
+        p.lastDn = dn
         local w = (dn + 3) // 7                   -- weeks start on Monday (day 0 was a Thursday)
         local lvl = 0
         if py then
@@ -2005,16 +2033,18 @@ do
       p.days = {}                                 -- {days = NY day number, start = x, len, label}
       local cur, start = nil, 0
       for i = 1, p.n do
-        local tt = U.nyTime(p.t[i])
-        if tt.days ~= cur then
+        local loc = nyLocal(p.t[i])
+        local dn = loc // 86400
+        if dn ~= cur then
           if cur then start = start + p.days[#p.days].len end
-          cur = tt.days
+          cur = dn
+          local tt = U.nyTime(p.t[i])
           local early = U.NYSE_EARLY and U.NYSE_EARLY[U.formatTime(tt, "%Y-%m-%d")]
-          p.days[#p.days + 1] = {days = tt.days, start = start, len = early and EARLY_LEN or DAY_LEN,
+          p.days[#p.days + 1] = {days = dn, start = start, len = early and EARLY_LEN or DAY_LEN,
             label = U.formatTime(tt, "%a %d"), wday = tt.wday}
         end
         local day = p.days[#p.days]
-        local within = tt.hour * 3600 + tt.min * 60 + tt.sec - OPEN_SEC
+        local within = loc - dn * 86400 - OPEN_SEC
         within = U.clamp(within, 0, max(0, day.len - iv))
         xs[i] = day.start + within + iv / 2
       end
@@ -2679,7 +2709,7 @@ do
     -- the last price tag: an amber box with an arrow on the axis
     if g.tag then
       D.tris(g.tag)
-      text(g.px1 + 8, g.tagY + 3, U.fmtPrice(g.last), P.ink, fs, "left", am)
+      text(g.px1 + 8, g.tagY + 3, U.fmtPrice(g.last), P.ink, fs, "left", am, true)
     end
   end
 
@@ -2699,16 +2729,23 @@ do
       hudRect(g.px1, y - h / 2, g.x1, y + h / 2, col(P.well, 1, am))
       text(g.px1 + 6, y - h / 2 + 3, U.fmtNum(v, g.priceDec), P.white, fs, "left", am)
     end
-    local info = CHART.barInfo(p, i)
-    local lines, f = CHART.readoutLines(info)
-    for _, fl in ipairs(g.flags) do
-      if abs(fl.x - x) < 1 then lines[#lines + 1] = fl.label end
+    -- the readout strings are kept while the cursor stays on the same bar of the same data and geometry
+    local ro = ch.lastReadout
+    if not (ro and ro.i == i and ro.p == p and ro.g == g) then
+      local info = CHART.barInfo(p, i)
+      local lines, f = CHART.readoutLines(info)
+      for _, fl in ipairs(g.flags) do
+        if abs(fl.x - x) < 1 then lines[#lines + 1] = fl.label end
+      end
+      local w = 0
+      for _, s in ipairs(lines) do w = max(w, measure(s, ch.fontSize)) end
+      ro = {i = i, p = p, g = g, lines = lines, fields = f, up = (info.chg or 0) >= 0, w = w + 12}
+      ch.lastReadout = ro
     end
-    ch.readout = {i = i, lines = lines, fields = f}
+    ch.readout = ro
+    local lines = ro.lines
     local lh = fs + 3
-    local w = 0
-    for _, s in ipairs(lines) do w = max(w, measure(s, fs)) end
-    w = w + 12
+    local w = ro.w
     local h = #lines * lh + 8
     -- the box sits in the top corner away from the cursor
     local bx = (cx - g.px0 < (g.px1 - g.px0) / 2) and (g.px1 - w - 6) or (g.px0 + 6)
@@ -2717,7 +2754,7 @@ do
     for k, s in ipairs(lines) do
       local c = P.white
       if k == 1 then c = P.amber
-      elseif k == 5 then c = (info.chg or 0) >= 0 and P.up or P.down end
+      elseif k == 5 then c = ro.up and P.up or P.down end
       text(bx + 6, by + 4 + (k - 1) * lh, s, c, fs, "left", am)
     end
   end
@@ -2729,9 +2766,18 @@ do
     stats.batched, stats.calls = 0, 0
     if not s then return nil end
     ch.alpha = opts and opts.alpha or ch.alpha or 1
-    if seriesChanged(ch, s) then
-      ch.p = prepare(s)
-      ch.geo = nil
+    if (ch.pending or seriesChanged(ch, s)) then
+      if buildsLeft <= 0 then
+        ch.pending = true
+      else
+        ch.pending = nil
+        ch.p = prepare(s)
+        ch.geo, ch.stale = nil, nil
+      end
+    end
+    if not ch.p then
+      stats.deferred = stats.deferred + 1
+      return nil
     end
     local fresh = geoFresh(ch, x0, y0, x1, y1)
     -- a drag in progress pans by the cursor's move since the last frame
@@ -2747,7 +2793,17 @@ do
         fresh = geoFresh(ch, x0, y0, x1, y1)
       end
     end
-    if not fresh then ch.geo = build(ch, ch.p, x0, y0, x1, y1) end
+    if not fresh or ch.pending then
+      if buildsLeft > 0 and not ch.pending then
+        buildsLeft = buildsLeft - 1
+        ch.geo = build(ch, ch.p, x0, y0, x1, y1)
+      else
+        -- over this frame's allowance: keep the old picture, and forget the key so the next frame builds
+        stats.deferred = stats.deferred + 1
+        ch.gk[1] = nil
+        if not ch.geo then return nil end
+      end
+    end
     local g = ch.geo
     if g.empty then
       text((x0 + x1) / 2, (y0 + y1) / 2 - 8, ch.p.n == 0 and "No data" or "", P.off, ch.fontSize + 2, "center")
@@ -2872,6 +2928,18 @@ do
     dbg.batched, dbg.calls = batched, calls
   end
 
+  -- CHOAM.debugChartView(k, "zoom", notches, px) / (k, "pan", dxPx) / (k, "reset"): the same calls the wheel and drag
+  -- handlers make, for the in-game check (the automation has no wheel). Returns the visible bar range.
+  function CHOAM.debugChartView(k, what, a, b)
+    if not (CFG.get and CFG.get("debug")) then return nil, "turn on the Debug hooks setting first" end
+    local d = dbg.charts and dbg.charts[k]
+    if not d then return nil, "no chart " .. tostring(k) end
+    if what == "zoom" then CHART.zoom(d.ch, a or 1, b)
+    elseif what == "pan" then CHART.pan(d.ch, a or 0)
+    else CHART.resetView(d.ch) end
+    return true
+  end
+
   function CHOAM.debugChart(spec)
     if not (CFG.get and CFG.get("debug")) then return nil, "turn on the Debug hooks setting first" end
     if spec == false then
@@ -2884,7 +2952,8 @@ do
         batched = dbg.batched, calls = dbg.calls, builds = stats.builds, prepares = stats.prepares, charts = {}}
       for k, d in ipairs(dbg.charts) do
         local g, ch = d.ch.geo, d.ch
-        local c = {title = d.title, calls = d.calls, batched = d.batched, n = ch.p and ch.p.n, mode = ch.p and ch.p.mode}
+        local c = {title = d.title, calls = d.calls, batched = d.batched, n = ch.p and ch.p.n, mode = ch.p and ch.p.mode,
+          drag = ch.drag ~= nil, view = ch.view}
         if g and not g.empty then
           c.plot = {g.px0, g.py0, g.px1, g.py1}
           c.bodyW, c.barPx, c.candles, c.i0, c.i1 = g.bodyW, g.barPx, g.candles, g.i0, g.i1

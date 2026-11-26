@@ -372,9 +372,19 @@ do
     local ck = CHART.new{style = ({"candle", "line", "mountain", "ohlc"})[k], ma = {50, 200}}
     four[k] = {ck, sk, (k - 1) % 2 * 960, (k - 1) // 2 * 540, (k - 1) % 2 * 960 + 950, (k - 1) // 2 * 540 + 530}
   end
-  frame(four)
-  local b1 = CHART.stats.builds
+  -- the first frame builds only CHART.buildsPerFrame of them (the core stops a callback at 500k instructions), the
+  -- rest wait a frame; the hook counts every 100 instructions, so this is the frame's real Lua cost within 100
+  local bBefore, dBefore = CHART.stats.builds, CHART.stats.deferred
   mock.validateBatch = false
+  calls = frame(four)
+  local firstCost = mock.instructionCount
+  eq(CHART.stats.builds - bBefore, CHART.buildsPerFrame, "the first frame builds " .. CHART.buildsPerFrame .. " charts")
+  eq(CHART.stats.deferred - dBefore, 4 - CHART.buildsPerFrame, "the others wait")
+  check(firstCost < 250000, "instructions of the busiest frame: " .. firstCost)
+  frame(four)
+  eq(CHART.stats.builds - bBefore, 4, "the second frame builds the rest")
+  print("busiest frame (2 builds of 252 bars): " .. firstCost .. " instructions")
+  local b1 = CHART.stats.builds
   calls = frame(four)
   mock.validateBatch = true
   eq(CHART.stats.builds, b1, "four cached charts do not rebuild")
@@ -556,7 +566,7 @@ do
   wum2.draw.on("hud", function()
     for k, ch in ipairs(list) do C2.draw(ch, s, 0, (k - 1) * 250, 900, k * 250 - 10, {cursor = {300, (k - 1) * 250 + 60}}) end
   end)
-  local ok, err = pcall(mock2.frame)
+  local ok, err = pcall(mock2.frames, 3)
   check(ok, "fallback draws without errors: " .. tostring(err))
   local calls = mock2.drawCalls()
   check(batchedCount(calls) == 0, "no batched calls recorded")
