@@ -2620,7 +2620,7 @@ function BRK.trailUpdate()
                     if fr.speed > 4 and abs(vy) < 25 then
                         fr.still = 0
                         if fr.pool then
-                            if fr.pool.r > 1 then BRK.piece(fr.pool.x, fr.pool.y - 0.35, fr.pool.z, 0, fr.pool.r * 2, fr.pool.r * 2, 0.5, true) end
+                            if fr.pool.r > 1 then BRK.piece(fr.pool.x, fr.pool.y - 0.35, fr.pool.z, 0, fr.pool.r * 2.8, fr.pool.r * 2.8, 0.75, true) end
                             fr.pool = nil
                         end
                         fr.acc = (fr.acc or 0) + d
@@ -2695,7 +2695,7 @@ function BRK.drawTrail()
             else
                 local a = U.sat(p.a * 1.1) * (1 - age / TR.FADE) ^ 1.3 * U.sat(age * 4)
                 local m = CU.matrix(p.m, p.x, p.y + 0.3, p.z, p.up, p.yaw, p.w, 1, p.l)
-                if p.pool then pcall(wum.draw.mesh, mesh, tex, m, { 0.90, 0.77, 0.55, a }, opts)
+                if p.pool then pcall(wum.draw.mesh, mesh, tex, m, { 0.70, 0.56, 0.38, a }, opts)
                 else pcall(wum.draw.mesh, mesh, drag, m, { 0.86, 0.72, 0.50, a }, opts) end
             end
         end
@@ -2703,8 +2703,8 @@ function BRK.drawTrail()
     for _, fr in pairs(BRK.freed) do
         local pl = fr.pool
         if pl and pl.r > 0.3 then
-            pl.m = CU.matrix(pl.m or {}, pl.x, pl.y + 0.35, pl.z, { 0, 1, 0 }, 0, pl.r * 2, 1, pl.r * 2)
-            pcall(wum.draw.mesh, mesh, tex, pl.m, { 0.90, 0.77, 0.55, 0.5 * U.sat(pl.r / 2) }, opts)
+            pl.m = CU.matrix(pl.m or {}, pl.x, pl.y + 0.35, pl.z, { 0, 1, 0 }, 0, pl.r * 2.8, 1, pl.r * 2.8)
+            pcall(wum.draw.mesh, mesh, tex, pl.m, { 0.70, 0.56, 0.38, 0.8 * U.sat(pl.r / 2) }, opts)
         end
     end
 end
@@ -3855,7 +3855,9 @@ function SANDTIDE_BRK()
     local tr = 0
     for i = 1, BRK.TR.N do if BRK.TR.ring[i] then tr = tr + 1 end end
     local fr = {}
-    for s in pairs(BRK.freed) do fr[#fr + 1] = tostring(s) .. ":" .. tostring(BRK.stumpWhy[s]) end
+    for s, f in pairs(BRK.freed) do
+        fr[#fr + 1] = tostring(s) .. ":" .. tostring(BRK.stumpWhy[s]) .. (f.pool and string.format(":pool%.1f", f.pool.r) or "")
+    end
     return string.format("cur=%s T=%.1f shot=%s torn=%s swapped=%s done=%s cam=%s rel=%s freed=%s stubs=%d flying=%d letter=%.2f wipe=%.2f planned=%s posed=%s trail=%d fx=%s loops=%s",
         b and (b.tech .. "#" .. b.id .. "@" .. b.slot) or "-", b and b.T or -1, b and tostring(b.shotName) or "-",
         tostring(b and b.torn), tostring(b and b.swapped), tostring(b and b.done), tostring(BRK.camSet), tostring(BRK.rel ~= nil),
