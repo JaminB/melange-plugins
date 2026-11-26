@@ -160,6 +160,8 @@ do
   -- The text of the pill, or nil when none shows.
   function LOBBY.pillText()
     if s.inLobby then
+      -- the host is drafting rules with Claude (or has a proposal): every other player is told
+      if LOBBY.isPeer() and AI.ui and AI.ui.peerBanner() then return AI.ui.peerBanner(), false end
       local title = type(s.modeTitle) == "string" and s.modeTitle ~= "" and s.modeTitle or nil
       if not LOBBY.hasRules() then
         return LOBBY.isPeer() and "Rules: the host uses the standard rules" or "Rules: not in use"
