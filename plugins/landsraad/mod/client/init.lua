@@ -2651,21 +2651,15 @@ do
     local bx0 = x1 - (bw * 2 + vw)
     local by0, by1 = y0 + (h - 36 * s) / 2, y0 + (h + 36 * s) / 2
     local v = U.num(st.value)
-    local fine = false
     local mid0, mid1 = bx0 + bw, bx0 + bw + vw
     SKIN.nine("panel_dark", mid0, by0, mid1, by1)
     SKIN.text((mid0 + mid1) / 2, by0, ST.formatField(f, v), 20 * s, enabled and (st.modified and C.title or C.cream) or C.offText,
       {align = "center", vcenter = by1 - by0, maxWidth = vw - 8 * s})
-    local wheel = 0
-    local up, upRep = stepButton(rowId .. ".dn", bx0, by0, bx0 + bw, by1, "-", enabled and v ~= nil and v > f.min)
-    local up2 = stepButton(rowId .. ".up", mid1, by0, mid1 + bw, by1, "+", enabled and v ~= nil and v < f.max)
-    wheel = wheelOf(rowId .. ".dn", rowId .. ".up")
-    if up or up2 then
-      -- shift steps by one field step
-      local okS, shift = pcall(function() return wum.input.modifiers and wum.input.modifiers().shift end)
-      fine = okS and shift == true
-      local dir = up and -1 or 1
-      ST.setField(row.name, ST.stepValue(f, v, dir, fine))
+    local down = stepButton(rowId .. ".dn", bx0, by0, bx0 + bw, by1, "-", enabled and v ~= nil and v > f.min)
+    local up = stepButton(rowId .. ".up", mid1, by0, mid1 + bw, by1, "+", enabled and v ~= nil and v < f.max)
+    local wheel = wheelOf(rowId .. ".dn", rowId .. ".up")
+    if down or up then
+      ST.setField(row.name, ST.stepValue(f, v, down and -1 or 1))
     end
     return wheel
   end
@@ -2675,13 +2669,13 @@ do
     local f = row.f
     local opts = type(f.options) == "table" and f.options or {}
     local n = math.max(#opts, 1)
-    local w = math.min(96 * s, 290 * s / n)
+    local w = math.min(104 * s, 330 * s / n)
     local bx0 = x1 - w * n
     local by0, by1 = y0 + (h - 36 * s) / 2, y0 + (h + 36 * s) / 2
     for i, o in ipairs(opts) do
       local on = o.value == st.value or (o.key ~= nil and o.key == st.value)
       if W.button(rowId .. ".o" .. i, bx0 + (i - 1) * w, by0, bx0 + i * w, by1, o.label or tostring(o.value),
-        {size = 16 * s, enabled = enabled, on = on}) and not on then
+        {size = 15 * s, enabled = enabled, on = on}) and not on then
         ST.setField(row.name, f.type == "strenum" and (o.key or o.value) or o.value)
       end
     end
