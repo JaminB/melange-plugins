@@ -2849,55 +2849,62 @@ do
 
   local function clamp(y0, y1) return math.max(y0, viewTop), math.min(y1, viewBot) end
 
-  -- An infinity sign (the baked fonts have no glyph for it), `w` wide, centred on cx, cy.
+  -- An infinity sign (the baked fonts have no glyph for it), `w` wide, centred on cx, cy: a lemniscate of 12 segments
+  -- from unit points computed once.
+  local LEMNISCATE = {}
+  for i = 0, 12 do
+    local t = (i / 12) * 2 * math.pi
+    local d = 1 + math.sin(t) ^ 2
+    LEMNISCATE[i + 1] = {math.cos(t) / d * 0.625, math.sin(t) * math.cos(t) / d * 0.242}
+  end
+
   local function infinity(cx, cy, w, rgb)
-    local a, h = w / 2, w * 0.22
     local col = SKIN.col(rgb)
     local th = math.max(1.5, SKIN.s * 2)
     local px, py
-    for i = 0, 16 do
-      local t = (i / 16) * 2 * math.pi
-      local d = 1 + math.sin(t) ^ 2
-      local x, y = cx + a * math.cos(t) / d * 1.25, cy + h * math.sin(t) * math.cos(t) / d * 2.2
+    for i = 1, #LEMNISCATE do
+      local x, y = cx + w * LEMNISCATE[i][1] * 2, cy + w * LEMNISCATE[i][2] * 2
       if px then wum.draw.hudLine(px, py, x, y, col, th) end
       px, py = x, y
     end
   end
 
-  -- [-] value [+] in a rect. Returns -1, +1 or nil. Its regions are clamped to the scroll viewport.
+  -- [-] value [+] in a rect: one pill, the two glyphs and the value (4 draw calls, 1 region). A click on the left or
+  -- right third steps. Returns -1, +1 or nil. The region is clamped to the scroll viewport. o: {enabled, canDown,
+  -- canUp, infinite (draws the sign after `text`), rgb, size}.
   local function stepper(id, x0, y0, x1, y1, text, o)
-    local s = SKIN.s
     local enabled = o.enabled ~= false
     local h = y1 - y0
-    local bw = math.min(h * 1.05, (x1 - x0) * 0.3)
-    local result
     local cy0, cy1 = clamp(y0, y1)
     local vis = cy1 > cy0 + h * 0.5
-    local function button(suffix, bx0, bx1, glyph, can)
-      local rid = id .. suffix
-      local st = "normal"
-      if vis then
-        W.region(rid, bx0, cy0, bx1, cy1)
-        st = W.state(rid, bx0, cy0, bx1, cy1, enabled and can)
-      elseif not (enabled and can) then
-        st = "off"
+    local canDown, canUp = enabled and o.canDown ~= false, enabled and o.canUp ~= false
+    local third = (x1 - x0) / 3
+    local mx = W.mx
+    local over = vis and W.active and W.inside(x0, cy0, x1, cy1)
+    local result
+    if vis then
+      W.region(id, x0, cy0, x1, cy1)
+      local c = W.clicked(id)
+      if c and c.x then
+        if c.x < x0 + third and canDown then result = -1
+        elseif c.x >= x1 - third and canUp then result = 1 end
       end
-      if not (enabled and can) then st = "off" end
-      SKIN.nine(st == "off" and "btn_off" or (st == "press" and "btn_press" or (st == "hover" and "btn_hover" or "btn")),
-        bx0, y0, bx1, y1)
-      SKIN.text((bx0 + bx1) / 2, y0, glyph, h * 0.7, st == "off" and C.offText or C.cream,
-        {kind = "display", align = "center", vcenter = h})
-      return vis and enabled and can and W.clicked(rid) ~= nil
     end
-    if button(".m", x0, x0 + bw, "-", o.canDown ~= false) then result = -1 end
-    if button(".p", x1 - bw, x1, "+", o.canUp ~= false) then result = 1 end
-    local mid = (x0 + bw + x1 - bw) / 2
+    SKIN.nine(enabled and "btn" or "btn_off", x0, y0, x1, y1)
+    local gs = h * 0.7
+    local left = over and mx < x0 + third
+    local right = over and mx >= x1 - third
+    SKIN.text(x0 + third / 2, y0, "-", gs, canDown and (left and C.title or C.cream) or C.offText,
+      {kind = "display", align = "center", vcenter = h})
+    SKIN.text(x1 - third / 2, y0, "+", gs, canUp and (right and C.title or C.cream) or C.offText,
+      {kind = "display", align = "center", vcenter = h})
     local rgb = o.rgb or (enabled and C.cream or C.offText)
+    local mid = (x0 + x1) / 2
     if o.infinite then
-      infinity(mid, (y0 + y1) / 2, math.min((x1 - x0 - 2 * bw) * 0.7, h * 1.6), rgb)
+      SKIN.text(x0 + third, y0, text, o.size or h * 0.55, rgb, {align = "left", vcenter = h})
+      infinity(x1 - third * 1.1, (y0 + y1) / 2, math.min(third * 0.9, h * 1.5), rgb)
     else
-      SKIN.text(mid, y0, text, o.size or h * 0.62, rgb,
-        {kind = "display", align = "center", vcenter = h, maxWidth = x1 - x0 - 2 * bw - 4 * s})
+      SKIN.text(mid, y0, text, o.size or h * 0.55, rgb, {kind = "display", align = "center", vcenter = h, maxWidth = third * 1.4})
     end
     return result
   end
@@ -2967,11 +2974,10 @@ do
     -- the steppers
     local rh = 25 * s
     local ay0 = y0 + 52 * s
-    local lw = 40 * s
-    SKIN.text(x0 + pad, ay0, "Ammo", 12 * s, C.offText, {vcenter = rh})
     local newA = ctx.isNew("weapons." .. row.key .. ".ammo")
-    local d = stepper("wpn." .. row.key .. ".a", x0 + pad + lw, ay0, x1 - pad, ay0 + rh, WPN.ammoText(ammo),
-      {enabled = not ro, canDown = ammo ~= 0, canUp = ammo ~= -1, infinite = ammo == -1,
+    local d = stepper("wpn." .. row.key .. ".a", x0 + pad, ay0, x1 - pad, ay0 + rh,
+      ammo == -1 and "Ammo" or ("Ammo " .. WPN.ammoText(ammo)),
+      {enabled = not ro, canDown = ammo ~= 0, canUp = ammo ~= -1, infinite = ammo == -1, size = 13 * s,
        rgb = newA and C.title or (off and C.offText or (WPN.isChanged(doc, row) and C.gold or nil))})
     if d then sel = row.key WPN.step(row, "ammo", d) end
     local dy0 = ay0 + rh + 4 * s

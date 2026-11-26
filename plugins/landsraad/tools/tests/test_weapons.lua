@@ -11,6 +11,16 @@ local function key(mock, name, extra)
   mock.frame()
 end
 
+-- a click on the left (dir < 0) or right third of a stepper, then a frame
+local function tap(mock, id, dir)
+  local r = H.region(mock, id)
+  if not r then return false end
+  local x = dir < 0 and r.x0 + (r.x1 - r.x0) * 0.1 or r.x1 - (r.x1 - r.x0) * 0.1
+  mock.click(x, (r.y0 + r.y1) / 2)
+  mock.frame()
+  return true
+end
+
 local function openWeapons(setup)
   local wum, mock, ns = H.load(setup)
   mock.hotkey("F8")
@@ -91,16 +101,16 @@ end
 -- 4. steppers by the mouse: Bazooka ammo 1 delay 0, Grenade off, HHG delay 2, Sheep infinite
 do
   local _, mock, ns = openWeapons()
-  for _ = 1, 4 do check(H.press(mock, "wpn.Bazooka.a.m"), "Bazooka ammo -") end
+  for _ = 1, 4 do check(tap(mock, "wpn.Bazooka.a", -1), "Bazooka ammo -") end
   check(w(mock, "Bazooka", "ammo") == 1, "Bazooka ammo 1 is in the draft: " .. tostring(w(mock, "Bazooka", "ammo")))
   check(w(mock, "Bazooka", "delay") == nil, "Bazooka delay 0 is the base, not an override")
-  for _ = 1, 10 do H.press(mock, "wpn.Grenade.a.m") end
+  for _ = 1, 10 do tap(mock, "wpn.Grenade.a", -1) end
   check(w(mock, "Grenade", "ammo") == 0, "Grenade off (from infinite, down to 9 and then 0)")
-  check(H.press(mock, "wpn.HolyHandGrenade.d.p"), "HHG delay +")
+  check(tap(mock, "wpn.HolyHandGrenade.d", 1), "HHG delay +")
   check(w(mock, "HolyHandGrenade", "delay") == 2, "HHG delay 2 (base 1)")
-  check(H.press(mock, "wpn.Sheep.a.p"), "Sheep +")
+  check(tap(mock, "wpn.Sheep.a", 1), "Sheep +")
   check(w(mock, "Sheep", "ammo") == 2, "Sheep ammo 2 differs from base 1")
-  for _ = 1, 8 do H.press(mock, "wpn.Sheep.a.p") end
+  for _ = 1, 8 do tap(mock, "wpn.Sheep.a", 1) end
   check(w(mock, "Sheep", "ammo") == -1, "Sheep infinite")
   local n = select(2, ns.ST.changes(ns.ST.doc()))
   check(n == 4, "four changes in the draft: " .. n)
@@ -111,9 +121,9 @@ end
 -- 5. a run of steps on one value is one undo step
 do
   local _, mock, ns = openWeapons()
-  for _ = 1, 3 do H.press(mock, "wpn.Bazooka.a.m") end
+  for _ = 1, 3 do tap(mock, "wpn.Bazooka.a", -1) end
   check(ns.ST.undoDepth() == 1, "three steps on one value are one undo step: " .. ns.ST.undoDepth())
-  H.press(mock, "wpn.Sheep.a.m")
+  tap(mock, "wpn.Sheep.a", -1)
   check(ns.ST.undoDepth() == 2, "another value starts a new step")
   check(ns.ST.undo() and w(mock, "Sheep", "ammo") == nil and w(mock, "Bazooka", "ammo") == 2, "undo goes back one value")
 end
@@ -273,11 +283,11 @@ end
 -- 10. crate weights and the strip
 do
   local _, mock, ns = openWeapons()
-  check(H.region(mock, "wpn.Bazooka.c.m") == nil, "no crate stepper while the toggle is off")
+  check(H.region(mock, "wpn.Bazooka.c") == nil, "no crate stepper while the toggle is off")
   check(H.press(mock, "wpn.crate") and ns.WPN.crateShown(), "the Crate weights toggle")
-  check(H.region(mock, "wpn.Bazooka.c.m") ~= nil, "crate steppers appear")
+  check(H.region(mock, "wpn.Bazooka.c") ~= nil, "crate steppers appear")
   check(H.drawn(mock, "Crate 8"), "Bazooka's weight 8")
-  check(H.press(mock, "wpn.Bazooka.c.p") and w(mock, "Bazooka", "crate") == 9, "a crate step is in the draft")
+  check(tap(mock, "wpn.Bazooka.c", 1) and w(mock, "Bazooka", "crate") == 9, "a crate step is in the draft")
   for _ = 1, 30 do
     local v = H.region(mock, "wpn.view")
     mock.cursorPos = {(v.x0 + v.x1) / 2, (v.y0 + v.y1) / 2}
@@ -285,9 +295,9 @@ do
     mock.frame()
   end
   check(H.drawn(mock, "CRATE SURPRISES"), "the Crate surprises strip")
-  check(H.region(mock, "wpn.HealthMystery.c.p") ~= nil, "a mystery weight has a stepper")
-  check(H.press(mock, "wpn.HealthMystery.c.p") and w(mock, "HealthMystery", "crate") == 41, "its weight is in the draft")
-  check(H.region(mock, "wpn.DoubleDamage.c.p") ~= nil, "so does a crate-only utility")
+  check(H.region(mock, "wpn.HealthMystery.c") ~= nil, "a mystery weight has a stepper")
+  check(tap(mock, "wpn.HealthMystery.c", 1) and w(mock, "HealthMystery", "crate") == 41, "its weight is in the draft")
+  check(H.region(mock, "wpn.DoubleDamage.c") ~= nil, "so does a crate-only utility")
   H.noErrors(mock, "crate")
 end
 
@@ -302,7 +312,7 @@ do
   check(ns.ST.readonly(), "a peer is read-only")
   check(ns.WPN.value(ns.ST.view(), row(ns, "Bazooka"), "ammo") == 1, "the host's value shows")
   local before = mock.rules.writes
-  H.press(mock, "wpn.Bazooka.a.p")
+  tap(mock, "wpn.Bazooka.a", 1)
   H.press(mock, "wpn.b.off")
   key(mock, "MINUS")
   key(mock, "RETURN")
