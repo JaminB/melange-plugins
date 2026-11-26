@@ -4,10 +4,22 @@ The lobby rules panel for Worms Ultimate Mayhem. Pick a mode and edit the scheme
 settings in a themed in-game panel, in local game set-up and in network lobbies. Peers see the host's rules read-only.
 Needs Melange 0.18.0 or later.
 
-This is the first commit of the plugin: the scaffold. **F8** opens an empty themed panel in the main menu, in game
-set-up and in lobbies; **Esc** (or F8 again, or the close button) closes it. While it is open the panel holds the
-keyboard, so no key reaches the menu underneath. The rules editor, the weapons grid, presets and the lobby agreement are
-added in later commits of the 1.0.0 release; the rules themselves are applied by Melange, not by this plugin.
+**F8** opens the panel in the main menu, in game set-up and in lobbies; **Esc** (or F8 again, or the close button)
+closes it. While it is open the panel holds the keyboard, so no key reaches the menu underneath. The rules themselves
+are applied by Melange, not by this plugin: Landsraad edits a draft and turns "Use these rules" on.
+
+## Tabs
+
+| Tab | What it does |
+| --- | --- |
+| Rules | The scheme fields in groups, with steppers, exact values, Reset and the locks a mode sets. |
+| Weapons | A grid like the in-game weapon panel: Ammo and Delay per weapon, crate weights, filters, bulk actions. |
+| Mode | The match settings a mode declares (the host decides) and your own settings for other mods. |
+| Presets | Load, save, rename, duplicate, delete and paste rule presets. |
+| AI | Ask Claude for a proposal; Accept, Reject, Refine or Undo it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. |
+
+Ctrl+Tab moves between tabs and Ctrl+F searches. In a lobby only the host can change rules; everyone else sees them
+read-only, with the pill "Agreed 2/3".
 
 ## Settings
 
