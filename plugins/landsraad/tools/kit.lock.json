@@ -22,5 +22,10 @@
     "tools/make_icons.py": "8c3500599b041c071e787aef3bcb28d521041535db1b86da92448b14d9988b25",
     "tools/make_panels.py": "4a9fcd66dfad0f87b32e4be8e05b229496763d15bc02d4b12f299d115890cd04"
   },
-  "diverged": {}
+  "diverged": {
+    "src/70_widgets.lua": {
+      "sha256": "4e49411d07f28b6631a752a263de418dae0f4682405e8e6d5b65699ae41c292b",
+      "reason": "adds W.focusText so Ctrl+F can focus the search box without a click"
+    }
+  }
 }

@@ -686,6 +686,8 @@ function M.new(opts)
 
   function mock.frames(n, dt) for _ = 1, n do mock.frame(dt) end end
 
+  if opts.rules ~= false then require("mock_rules").install(mock, wum) end
+
   return wum, mock
 end
 

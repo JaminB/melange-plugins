@@ -1,4 +1,4 @@
--- SHELL and MAIN (src/80_shell.lua, src/90_main.lua): the open hotkey, the empty themed 1280x800 panel, keyboard focus
+-- SHELL and MAIN (src/80_shell.lua, src/90_main.lua): the open hotkey, the themed 1280x800 panel, keyboard focus
 -- while it is open, Esc and the close button, and no input reaching the game underneath.
 local MW = require("mock_wum")
 
@@ -72,7 +72,9 @@ end
 do
   local wum, mock, ns = load()
   mock.hotkey("F8"); mock.frame()
-  check(mock.click(900, 500) == "shell.panel", "a click inside lands on the panel region")
+  local hit = mock.click(900, 500)
+  check(type(hit) == "string" and hit:sub(1, 6) == "shell.", "a click inside lands on a region of the panel: " .. tostring(hit))
+  check(mock.click(1895, 1075) == nil, "a click far outside hits nothing")
   mock.frame()
   check(ns.SHELL.isOpen(), "a click inside does not close it")
   check(mock.click(10, 10) == nil, "a click outside hits no region of ours")

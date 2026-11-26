@@ -507,4 +507,16 @@ do
   end
 
   function W.focused() return focusBox end
+
+  -- Landsraad: gives a text box the keyboard without a click (Ctrl+F), selecting its text. false when the focus is
+  -- refused.
+  function W.focusText(st)
+    if st.focused then return true end
+    local ok, got = pcall(wum.input.focus, true)
+    if not (ok and got) then return false end
+    if focusBox and focusBox ~= st then W.blur() end
+    focusBox, st.focused, keyq = st, true, {}
+    st.caret, st.anchor = #st.text, #st.text > 0 and 0 or nil
+    return true
+  end
 end
