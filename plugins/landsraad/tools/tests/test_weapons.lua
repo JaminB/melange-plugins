@@ -71,7 +71,15 @@ end
 -- 3. the grid mirrors the panel's cells and draws only what is in view
 do
   local _, mock, ns = openWeapons()
-  check(H.drawn(mock, "Ripper") and H.drawn(mock, "(Bazooka)"), "the current name and the vanilla name")
+  check(H.drawn(mock, "Ripper"), "the current name is drawn")
+  do
+    local r = H.region(mock, "wpn.cell.Bazooka")
+    mock.cursorPos = {r.x0 + 20, r.y0 + 20}
+    mock.frame()
+    check(H.drawn(mock, "Bazooka: Fires a rocket."), "hovering a renamed cell names the vanilla weapon in the tooltip")
+    mock.cursorPos = {5, 5}
+    mock.frame()
+  end
   local function cell(k) return H.region(mock, "wpn.cell." .. k) end
   local b, g, s3 = cell("Bazooka"), cell("Grenade"), cell("Sheep")
   check(b and g and s3, "cells have regions")

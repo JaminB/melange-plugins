@@ -2875,20 +2875,20 @@ do
   local function padded(value, width, size, extra)
     local key = value .. "\0" .. math.floor(width) .. "\0" .. math.floor(size * 2) .. "\0" .. (extra or 0)
     local hit = padCache[key]
-    if hit then return hit end
+    if hit then return hit[1], hit[2] end
     local wl, wv = SKIN.measure("-", size, "display"), SKIN.measure(value, size, "display")
     local wr, ws = SKIN.measure("+", size, "display"), math.max(SKIN.measure(" ", size, "display"), 1)
     local gap = math.max(1, math.floor((width - wl - wv - wr - (extra or 0)) / ws / 2))
     local sp = string.rep(" ", gap)
     local tail = (extra or 0) > 0 and string.rep(" ", math.ceil(extra / ws)) or ""
-    hit = "-" .. sp .. value .. tail .. sp .. "+"
+    hit = {"-" .. sp .. value .. tail .. sp .. "+", "-" .. sp}
     if nPad >= 400 then padCache, nPad = {}, 0 end
     padCache[key] = hit
     nPad = nPad + 1
-    return hit
+    return hit[1], hit[2]
   end
 
-  -- [-] value [+] in a rect: one pill and one line of text (2 draw calls, 1 region). A click on the left or right
+  -- [-] value [+] in a rect: one line of text (1 draw call, 1 region; o.pill adds a pill behind it). A click on the left or right
   -- third steps. Returns -1, +1 or nil. The region is clamped to the scroll viewport. o: {enabled, canDown, canUp,
   -- infinite (draws the sign after `text`), rgb, size}.
   local function stepper(id, x0, y0, x1, y1, text, o)
@@ -2909,7 +2909,7 @@ do
         elseif c.x >= x1 - third and canUp then result = 1 end
       end
     end
-    SKIN.nine(enabled and "btn" or "btn_off", x0, y0, x1, y1)
+    if o.pill then SKIN.nine(enabled and "btn" or "btn_off", x0, y0, x1, y1) end
     if over then
       local mx = W.mx
       if mx < x0 + third and canDown then SKIN.rect(x0 + h * 0.15, y0 + h * 0.15, x0 + third, y1 - h * 0.2, C.btnHover, 0.8)
@@ -2918,11 +2918,13 @@ do
     local size = o.size or h * 0.55
     local rgb = o.rgb or (enabled and C.cream or C.offText)
     local infW = o.infinite and math.min(third * 0.9, h * 1.5) or 0
-    SKIN.text((x0 + x1) / 2, y0, padded(text, x1 - x0 - h * 0.5, size, infW), size, rgb,
-      {kind = "display", align = "center", vcenter = h})
+    local str, prefix = padded(text, x1 - x0 - h * 0.5, size, infW)
+    SKIN.text((x0 + x1) / 2, y0 + (h - size * 1.15) / 2, str, size, rgb, {kind = "display", align = "center"})
     if o.infinite then
-      local tw = SKIN.measure(text, size, "display")
-      infinity((x0 + x1) / 2 + tw / 2 + infW / 2 + 3 * SKIN.s - infW / 2, (y0 + y1) / 2, infW, rgb)
+      -- the sign sits in the spaces after the word: from the string's left end, past "-", the gap and the word
+      local left = (x0 + x1) / 2 - SKIN.measure(str, size, "display") / 2
+      local at = left + SKIN.measure(prefix, size, "display") + SKIN.measure(text, size, "display")
+      infinity(at + 8 * SKIN.s + infW * 0.4, (y0 + y1) / 2, infW * 0.7, rgb)
     end
     return result
   end
@@ -2950,10 +2952,7 @@ do
     if #clones == 0 then return end
     local text = "+ " .. tostring(clones[1].title or clones[1].name) .. (#clones > 1 and (" +" .. (#clones - 1)) or "")
       .. " (shares)"
-    local size = 11 * s
-    local w = math.min(SKIN.measure(text, size, "body") + size * 1.4, maxW)
-    SKIN.nine("pill", x, y, x + w, y + size * 1.7, {tint = C.light2})
-    SKIN.text(x + size * 0.7, y, text, size, C.cream, {vcenter = size * 1.7, maxWidth = w - size * 1.2})
+    SKIN.text(x, y, text, 11 * s, C.seek, {maxWidth = maxW})
   end
 
   local function drawCell(row, x0, y0, x1, y1, ctx, doc, dim)
@@ -2978,12 +2977,7 @@ do
     local tx = ix0 + isz + 6 * s
     local nameCol = off and C.offText or C.title
     SKIN.text(tx, y0 + pad - 2 * s, row.name or row.key, 16 * s, nameCol, {kind = "display", maxWidth = x1 - tx - pad})
-    local sub = nil
-    if row.name and row.vanillaName and row.name ~= row.vanillaName then sub = "(" .. row.vanillaName .. ")" end
-    if sub then
-      SKIN.text(tx, y0 + pad + 17 * s, sub, 11 * s, C.offText, {maxWidth = x1 - tx - pad})
-    end
-    local chipY = y0 + pad + (sub and 31 or 21) * s
+    local chipY = y0 + pad + 20 * s
     if row.takenBy then
       SKIN.text(tx, chipY, "slot: " .. tostring(row.takenBy), 11 * s, C.offText, {maxWidth = x1 - tx - pad})
     else
@@ -2992,6 +2986,7 @@ do
     -- the steppers
     local rh = 25 * s
     local ay0 = y0 + 52 * s
+    SKIN.nine(ro and "btn_off" or "btn", x0 + pad, ay0, x1 - pad, ay0 + 2 * rh + 4 * s)
     local newA = ctx.isNew("weapons." .. row.key .. ".ammo")
     local d = stepper("wpn." .. row.key .. ".a", x0 + pad, ay0, x1 - pad, ay0 + rh,
       ammo == -1 and "Ammo" or ("Ammo " .. WPN.ammoText(ammo)),
@@ -3015,8 +3010,12 @@ do
     end
     if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
     SKIN.alpha = base
-    if cy1 > cy0 and st == "hover" and (row.help or "") ~= "" then
-      SHELL.setTip(row.help, x0, math.min(y1 + 6 * s, viewBot - 60 * s))
+    if cy1 > cy0 and st == "hover" then
+      local tip = row.help or ""
+      if row.name and row.vanillaName and row.name ~= row.vanillaName then
+        tip = row.vanillaName .. (tip ~= "" and (": " .. tip) or "")
+      end
+      SHELL.setTip(tip, x0, math.min(y1 + 6 * s, viewBot - 60 * s))
     end
     if cy1 > cy0 and W.clicked(rid) then WPN.select(row.key) end
   end
@@ -3177,8 +3176,8 @@ do
         W.region(it[1], cx0, ln.y, cx1, ln.y + chH)
         local st = W.state(it[1], cx0, ln.y, cx1, ln.y + chH, true)
         if it[3] then SKIN.nine("btn_press", cx0, ln.y, cx1, ln.y + chH) end
-        SKIN.text((cx0 + cx1) / 2, ln.y, it[2], 15 * s, it[3] and C.title or (st == "hover" and C.title or C.cream),
-          {kind = "display", align = "center", vcenter = chH})
+        SKIN.text((cx0 + cx1) / 2, ln.y + (chH - 15 * s * 1.15) / 2, it[2], 15 * s,
+          it[3] and C.title or (st == "hover" and C.title or C.cream), {kind = "display", align = "center"})
         if W.clicked(it[1]) then
           if it[5] then WPN.setTag(it[4]) else filter = it[4] end
         end
