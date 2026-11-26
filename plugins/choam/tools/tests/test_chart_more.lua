@@ -1,7 +1,7 @@
 -- CHART, the other kinds (src/66_chart_more.lua): sparklines and their cache, the heatmap, the squarified treemap, the
 -- yield curve, bars with negative values, the step chart, the rebased comparison and the scatter.
 local T = require("t")
-local wum, mock, ns = T.boot()
+local wum, mock, ns = T.boot({config = {showChip = false}})
 local CHART, U = ns.CHART, ns.U
 local check = T.check
 
@@ -584,7 +584,7 @@ end
 
 ---------------------------------------------------------------- the fallback without batched calls
 do
-  local wum2, mock2, ns2 = T.boot()
+  local wum2, mock2, ns2 = T.boot({config = {showChip = false}})
   wum2.draw.hudRects, wum2.draw.hudTris, wum2.draw.hudPolyline, wum2.draw.hudSegments = nil, nil, nil, nil
   local C2 = ns2.CHART
   local o = C2.obj()

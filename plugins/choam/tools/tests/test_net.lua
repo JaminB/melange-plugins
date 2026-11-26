@@ -179,6 +179,7 @@ do
   N2.subscribe("tape", {kind = "quote", secs = {secOf(ns2, "AMD")}, tape = true})
   N2.setOpen(true)
   mock2.frames(3, 1)
+  N2.setVisible("tape", true)   -- the shell hides the tape in a menu scene; this test is about the gate on my turn
   mock2.net.requests = {}
   mock2.setTurn({mine = true, team = 1})
   mock2.frames(250, 1)
