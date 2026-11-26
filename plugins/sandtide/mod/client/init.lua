@@ -1090,13 +1090,15 @@ function MSG.state(p)
     end
 end
 
--- Sandtide.Break (the break-out, st-10): "a,id,slot,tick,window" opens the armed window (window in sim ticks); any
+-- Sandtide.Break (the break-out, st-10): "a,id,slot,tick,closeTick" opens the armed window (it closes at closeTick); any
 -- other kind ("c" cancelled, "s" started, "x" aborted, "e" ended) closes it. The cinematic is not this file's yet.
 function MSG.brk(p)
     local f = U.split(tostring(p and p.value or ""), ",")
     if f[1] == "a" then
-        HN.arm = { id = tonumber(f[2]), slot = math.tointeger(tonumber(f[3])), tick = tonumber(f[4]) or G.tick,
-                   win = tonumber(f[5]) or 200 }
+        local t0 = tonumber(f[4]) or G.tick
+        local t1 = tonumber(f[5])
+        HN.arm = { id = tonumber(f[2]), slot = math.tointeger(tonumber(f[3])), tick = t0,
+                   win = (t1 and t1 > t0) and (t1 - t0) or 200 }   -- the window length in sim ticks
     else
         HN.arm = nil
     end
