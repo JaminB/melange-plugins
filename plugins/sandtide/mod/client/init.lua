@@ -297,6 +297,7 @@ local CU = { w = {} }        -- cursed worms by slot
 local PT = {}                -- particles
 local DIR = {}               -- director
 local BAN = {}               -- banners
+local BRK = {}               -- breaking out (section 7)
 
 -------------------------------------------------------------------------------------------------------------- 1.
 local abs, floor, ceil, min, max, sin, cos, sqrt, exp, pi =
@@ -780,7 +781,7 @@ function HG.update()
     HG.remain = max(0, strikeMs - elapsed)
     -- The hourglass steps aside while the tour's letterbox is up (the shatter itself always shows).
     HG.gate(m)
-    local want = (DIR.letter > 0.3 and HG.state ~= "shatter") and 0 or 1
+    local want = ((DIR.letter > 0.3 or BRK.showing()) and HG.state ~= "shatter") and 0 or 1
     if HG.overlay then want = 0 elseif HG.intro and HG.state ~= "shatter" then want = 0.6 end
     -- In a turn intro the hourglass slides aside (HG.geom) instead of fading out.
     local ik = (HG.intro and not HG.overlay and HG.state ~= "shatter") and 1 or 0
@@ -1138,8 +1139,8 @@ function LN.update()
         if not ok then U.warn("sandtide: line build: " .. tostring(err)); LN.job = nil; LN.off = true
         elseif coroutine.status(LN.job) == "dead" then LN.job = nil end
     elseif LN.probe then
-        if not DIR.active then LN.stepProbe() end   -- the tour needs the frame's rays for its shots
-    elseif G.now >= LN.nextProbe and not DIR.active then LN.startProbe() end
+        if not DIR.active and not BRK.showing() then LN.stepProbe() end   -- the shows need the frame's rays
+    elseif G.now >= LN.nextProbe and not DIR.active and not BRK.showing() then LN.startProbe() end
     -- Intensity: calm at first, rising as the hourglass runs low, a heartbeat in the last 30 s, flares at the curse.
     local k = 0.45
     if HG.state == "run" then
@@ -1462,7 +1463,8 @@ function CU.update()
     end
     for slot, rec in pairs(CU.w) do
         local w = G.byslot[slot]
-        if w then
+        -- a freed worm walks out of its mound: the mound (and the stone left in it) stays where it was
+        if w and not BRK.freed[slot] then
             local x, y, z = U.vx(w.pos)
             if x then
                 if not rec.x then rec.x, rec.y, rec.z = x, y, z; CU.ground(rec)
@@ -1687,7 +1689,8 @@ function DIR.curse(c, live)
 end
 
 function DIR.hold(h)
-    if DIR.c and not DIR.active and h.tick >= DIR.c.tick then DIR.start(DIR.c, h, "tour") end
+    -- only a curse still waiting for its hold (DIR.waitAt): a later hold (a break-out's, another mod's) never replays it
+    if DIR.c and DIR.waitAt and not DIR.active and not BRK.showing() and h.tick >= DIR.c.tick then DIR.start(DIR.c, h, "tour") end
 end
 
 function DIR.holdEnd()
@@ -1805,7 +1808,7 @@ DIR.rays = 0
 function DIR.ray(x0, y0, z0, x1, y1, z1)
     DIR.rays = DIR.rays + 1
     local co = coroutine.running()
-    local inPlan = DIR.planCo ~= nil and co == DIR.planCo
+    local inPlan = co ~= nil and (co == DIR.planCo or co == BRK.co)
     if inPlan then
         DIR.planRays = (DIR.planRays or 0) + 1
         if DIR.planRays % 40 == 0 then coroutine.yield() end
@@ -2138,7 +2141,7 @@ end
 -- The wash shot: a short look at a cursed worm the rising water has just reached (between turns, render-only),
 -- 2.8 s, ended at once by a turn start or a menu.
 function DIR.washStart(rec)
-    if DIR.active or DIR.rel or DIR.wash or not CFG.tour or not wum.render.cameraOverride or HG.overlay then return false end
+    if DIR.active or DIR.rel or DIR.wash or BRK.showing() or not CFG.tour or not wum.render.cameraOverride or HG.overlay then return false end
     if not rec.x then return false end
     local from = DIR.gamePose()
     if not from then return false end
@@ -2385,6 +2388,1219 @@ function BAN.draw()
     end
 end
 
+-------------------------------------------------------------------------------------------------------------- 7.
+-- Breaking out (the client side of the sim's Sandtide.Break lines). The sim decides everything: the window, the
+-- technique, the turn end, the tear tick (anchor off, slowed, health cut) and the end of the hold. This plays it:
+--   * the director: a timeline locked to the "s" line's tick t0 (the tour's DIR.useTick pattern), the letterbox, the
+--     engine HUD hidden from 0.35 s, the banner, four shots (establish, strain, the tear's punch-in, the reveal), each
+--     chosen from 8 sectors round the worm by land rays (DIR.sight, DIR.clearance, DIR.frameBlock, DIR.wormBlock) and
+--     checked again while it runs, and the sand wipe out, which holds until the game camera is on the next turn;
+--   * the staging, per technique, with wum.render.wormPose (body, clips, sliders, hand targets on the stone tail or on
+--     ground rays). Without the body or palette layer (wormPoseCaps) the worm stays upright and only the camera, the
+--     stone and the dust play;
+--   * the tail: wum.render.wormStump from the tear on, set again every frame for the rest of the match, and the torn
+--     tail as a procedural stone mesh (a tapered 8-sided tube through the tail bones, the petrify sand texture, a raw cap
+--     at the break). Rend throws it (ballistic, it shatters to sand where it lands); Heave leaves it standing in the
+--     mound for the rest of the match.
+-- A client that gets the "s" line late (a reload, a late join) shows the final state: the stump and the stone, no show.
+-- Timeline (ticks from t0, 50 a second), shared: 0 letterbox and banner; 17 hideHud; fin-40 the sand wipe; fin (the
+-- sim's "e") the camera goes back under the wipe once the next turn's camera is in place.
+-- Rend (tear 330, end 560): the worm turns to its tail (the tail is the stone mesh from then on: the body turns, the
+--   stone stays where it lay), bends, both hands on the tail; heaves at 120, 200, 280; the snap at the tear, a fall
+--   back, the tail swung overhead and thrown at tear+80.
+-- Heave (tear 300, end 540): leans away from the tail, hands planted on the ground ahead; heaves at 140 and 230; at the
+--   tear the body springs out of the mound and the stone tail stands up behind it.
+BRK.K = {
+    WIN = 60,             -- an "s" line more than this many ticks old is late: no show, the final state
+    HIDE = 17,            -- the engine's HUD hidden from this tick (0.35 s)
+    WIPE = 40,            -- the sand wipe starts this many ticks before the end
+    RECHECK = 0.25,       -- seconds between the running shot's sight checks
+    SECTORS = 8,
+    -- the worm, measured on build #1077 (feet = the drawn mesh origin, 3 above the position): shoulders, hands
+    CHEST = 12, HAND_UP = 9.5, HAND_F = 3.2, HAND_S = 3.4,
+    -- the stone tail's radius along it (junction .. tip) and its colours
+    RAD = { 4.3, 3.7, 2.9, 1.9, 0.7 },
+    STONE = { 0.93, 0.84, 0.68 }, FLESH = { 0.78, 0.36, 0.33 }, FLESH_DRY = { 0.80, 0.66, 0.52 },
+    GRAV = 130,           -- the thrown tail's gravity (world units / s^2)
+}
+-- Per technique: tear and fin come from the "s" line; these are the beats (ticks from t0).
+BRK.TECH = {
+    rend  = { name = "REND", sub = "the two-handed yank", heaves = { 120, 200, 280 }, swap = 20, throw = 410 },
+    heave = { name = "HEAVE", sub = "brace and heave", heaves = { 140, 230 } },
+    gnaw  = { name = "GNAW", sub = "bite and twist", heaves = { 150, 230, 300 } },
+    shard = { name = "SHARD", sub = "saw with the hourglass glass", heaves = { 150, 240, 320 } },
+}
+BRK.cur, BRK.freed, BRK.stubs, BRK.flying, BRK.seen, BRK.toll = nil, {}, {}, {}, {}, {}
+BRK.letter, BRK.wipe, BRK.flash, BRK.shake, BRK.rel = 0, 0, 0, 0, nil
+BRK.caps, BRK.stumpWhy, BRK.bs = nil, {}, { at = -100, on = false }
+BRK.spec = { pos = { x = 0, y = 0, z = 0 }, target = { x = 0, y = 0, z = 0 }, fov = 45, frames = 4 }
+
+local function bv(a, b, k) return { a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k } end
+local function bnorm(x, y, z)
+    local l = sqrt(x * x + y * y + z * z)
+    if l < 1e-6 then return 0, 1, 0, 0 end
+    return x / l, y / l, z / l, l
+end
+-- Rodrigues: v turned by ang about the unit axis k.
+local function brot(v, kx, ky, kz, ang)
+    local c, s = cos(ang), sin(ang)
+    local d = (kx * v[1] + ky * v[2] + kz * v[3]) * (1 - c)
+    return { v[1] * c + (ky * v[3] - kz * v[2]) * s + kx * d,
+             v[2] * c + (kz * v[1] - kx * v[3]) * s + ky * d,
+             v[3] * c + (kx * v[2] - ky * v[1]) * s + kz * d }
+end
+
+function BRK.log(fmt, ...) U.log(string.format("sandtide: brk " .. fmt, ...)) end
+
+function BRK.reset()
+    if BRK.cur or BRK.rel then
+        if BRK.camSet then pcall(wum.render.cameraOverride, nil) end
+        if BRK.cur and BRK.cur.slot then pcall(wum.render.wormPose, BRK.cur.slot, nil) end
+    end
+    for _, s in ipairs(BRK.stubs) do if s.mesh then pcall(wum.draw.freeMesh, s.mesh) end end
+    for _, f in ipairs(BRK.flying) do if f.mesh then pcall(wum.draw.freeMesh, f.mesh) end end
+    if BRK.cur and BRK.cur.tube and BRK.cur.tube.mesh and not BRK.cur.tube.kept then pcall(wum.draw.freeMesh, BRK.cur.tube.mesh) end
+    BRK.cur, BRK.freed, BRK.stubs, BRK.flying, BRK.seen, BRK.toll = nil, {}, {}, {}, {}, {}
+    BRK.letter, BRK.wipe, BRK.flash, BRK.shake, BRK.rel, BRK.camSet, BRK.co = 0, 0, 0, 0, nil, false, nil
+    BRK.caps, BRK.stumpWhy, BRK.hidden = nil, {}, false
+end
+
+-- Bloodsand says whether its gore is on (mod.bloodsand.state, every 2 s); the cap at the break is raw flesh only then.
+function BRK.hearBloodsand(p)
+    if type(p) ~= "table" then return end
+    BRK.bs.at, BRK.bs.on = G.now, p.on == true
+end
+function BRK.gore() return G.now - BRK.bs.at < 8 and BRK.bs.on end
+
+-- Which pose layers work here (once a match), and whether poses are worth trying at all.
+function BRK.layers()
+    if BRK.caps then return BRK.caps end
+    local c = {}
+    if wum.render.wormPoseCaps then
+        local ok, r = pcall(wum.render.wormPoseCaps)
+        if ok and type(r) == "table" then c = r end
+    end
+    local st = "-"
+    if wum.render.wormPoseStatus then
+        local ok, s = pcall(wum.render.wormPoseStatus)
+        if ok then st = tostring(s) end
+    end
+    c.posed = c.body == true and c.palette == true and wum.render.wormPose ~= nil and st ~= "unsupported" and st ~= "disabled"
+    c.stumps = c.stump == true and wum.render.wormStump ~= nil
+    c.status0 = st
+    BRK.caps = c
+    BRK.log("layers body=%s palette=%s clips=%s stump=%s status=%s -> %s", tostring(c.body), tostring(c.palette),
+        tostring(c.clips), tostring(c.stump), st, c.posed and "posed" or "upright")
+    return c
+end
+
+-- ---------------------------------------------------------------- messages
+function BRK.msg(p)
+    local f = U.split(tostring(p and p.value or ""), ",")
+    local k = f[1]
+    local id, slot = math.tointeger(tonumber(f[2])), math.tointeger(tonumber(f[3]))
+    if not (id and slot) then return end
+    if k == "s" then BRK.begin(f, false)
+    elseif k == "t" then
+        local b = BRK.cur
+        if b and b.id == id then
+            b.simTear, b.hp1 = tonumber(f[4]), tonumber(f[5])
+            BRK.log("t id=%d slot=%d sim tick=%s client tick=%.0f T=%.1f (tear at %d) hp1=%s", id, slot, tostring(f[4]), G.tick,
+                b.T or -1, b.tear, tostring(f[5]))
+            if not b.torn then BRK.tearNow(b, "t line") end
+        else
+            BRK.markFreed(slot, nil)
+        end
+    elseif k == "e" then
+        local b = BRK.cur
+        if b and b.id == id then
+            b.simEnd = tonumber(f[4])
+            BRK.log("e id=%d sim tick=%s client tick=%.0f", id, tostring(f[4]), G.tick)
+            BRK.finish(b, "e")
+        end
+    elseif k == "x" then
+        local b = BRK.cur
+        if b and b.id == id then
+            BRK.log("x id=%d why=%s client tick=%.0f", id, tostring(f[4]), G.tick)
+            BRK.abort(b, tostring(f[4]))
+        end
+    end
+end
+
+-- Sandtide.State: every freed slot (the stump, for a client that missed the tear) and the break-out playing, if any.
+function BRK.state(p)
+    local v = tostring(p and p.value or "")
+    for _, part in ipairs(U.split(v, "|")) do
+        local key, val = string.match(part, "^(%w+)=(.*)$")
+        if key == "freed" and val ~= "" then
+            for _, e in ipairs(U.split(val, ",")) do
+                local s = math.tointeger(tonumber(string.match(e, "^(%d+)")))
+                if s and not BRK.freed[s] then BRK.markFreed(s, nil); BRK.log("freed slot %d from Sandtide.State", s) end
+            end
+        elseif key == "brk" and val ~= "-" and val ~= "" then
+            local f = U.split(val, ",")
+            local id = math.tointeger(tonumber(f[2]))
+            if id and not BRK.seen[id] then BRK.begin(f, true) end
+        end
+    end
+end
+
+function BRK.markFreed(slot, tech)
+    local fr = BRK.freed[slot]
+    if not fr then fr = { at = G.now }; BRK.freed[slot] = fr end
+    fr.tech = fr.tech or tech
+end
+
+-- The worm's frame from a yaw: right, up, forward (forward = (sin yaw, 0, cos yaw)).
+function BRK.frame(yaw)
+    local fx, fz = sin(yaw), cos(yaw)
+    return { -fz, 0, fx }, { 0, 1, 0 }, { fx, 0, fz }
+end
+
+-- A point of the posed body: (x right, y up, z forward) in the worm's frame, pitched by p (degrees, + tips forward)
+-- about the feet, turned to heading h (radians), plus the body's move.
+function BRK.bodyPt(b, x, y, z, p, h, mv)
+    local pr = (p or 0) * pi / 180
+    local cp, sp = cos(pr), sin(pr)
+    local y2, z2 = y * cp - z * sp, y * sp + z * cp
+    local r, _, f = BRK.frame(h)
+    local o = b.feet
+    mv = mv or { 0, 0, 0 }
+    return { o[1] + r[1] * x + f[1] * z2 + mv[1], o[2] + y2 + mv[2], o[3] + r[3] * x + f[3] * z2 + mv[3] }
+end
+
+function BRK.begin(f, fromState)
+    local id, slot = math.tointeger(tonumber(f[2])), math.tointeger(tonumber(f[3]))
+    local tech = tostring(f[4] or "rend")
+    local t0, tear, fin = tonumber(f[5]), tonumber(f[6]), tonumber(f[7])
+    local x, y, z, yaw, hp0 = tonumber(f[8]), tonumber(f[9]), tonumber(f[10]), tonumber(f[11]), tonumber(f[12])
+    if not (id and slot and t0 and tear and fin and x) then return end
+    if BRK.seen[id] then return end
+    BRK.seen[id] = true
+    if BRK.cur then BRK.abort(BRK.cur, "superseded") end
+    local age = G.tick - t0
+    local live = age >= -5 and age < BRK.K.WIN
+    local w = G.byslot[slot]
+    -- the drawn yaw is the client's (worms()[i].yaw, the convention wormPose's heading uses); the sim's goes to the log
+    local cyaw = w and tonumber(w.yaw)
+    if cyaw then BRK.log("yaw sim %.3f client %.3f", yaw or 0, cyaw); yaw = cyaw end
+    local b = { id = id, slot = slot, tech = BRK.TECH[tech] and tech or "rend", t0 = t0, tear = tear, fin = fin,
+                pos = { x, y, z }, yaw = yaw or 0, hp0 = hp0, at = G.now, gtick = G.tick, live = live, T = 0,
+                lastTick = G.tick, frac = 0, ev = {}, team = w and tonumber(w.team) or 0,
+                name = w and w.name or ("Worm " .. slot), ts = G.m and G.m.turnsStarted }
+    b.spec = BRK.TECH[b.tech]
+    b.feet = { x, y + 3, z }
+    local caps = BRK.layers()
+    b.posed, b.stumps = caps.posed, caps.stumps
+    b.cam = CFG.tour and wum.render.cameraOverride ~= nil
+    BRK.log("start id=%d slot=%d tech=%s t0=%d tear=+%d end=+%d client tick=%.0f age=%d %s%s posed=%s stump=%s camera=%s",
+        id, slot, b.tech, t0, tear, fin, G.tick, age, live and "live" or "late", fromState and " (State)" or "",
+        tostring(b.posed), tostring(b.stumps), tostring(b.cam))
+    if not live then
+        -- the final state only
+        if age >= tear then
+            BRK.markFreed(slot, b.tech)
+            if b.stumps then BRK.finalStone(b) end
+        end
+        return
+    end
+    BRK.cur = b
+    BRK.rel = nil
+    b.r, b.u, b.f = BRK.frame(b.yaw)
+    b.capture = 0
+    local sp = b.spec
+    BAN.show("BREAKING OUT", sp.name .. ": " .. sp.sub, COLS.sand, 2.4, 0.15)
+    AU.play("rumble", 0.8, 1.15)
+    BRK.shake = 0.35
+    -- the shots are planned over the next frames (a coroutine; the land rays are budgeted per frame)
+    if b.cam then
+        b.plan = {}
+        BRK.co = coroutine.create(function() BRK.planAll(b) end)
+    end
+end
+
+-- ---------------------------------------------------------------- the tail's geometry and the stone mesh
+-- The tail as drawn (wormBones while the worm is tracked, before any edit): the junction (tailCut) and the tail,
+-- tail2 and tail3 pivots, with the tip one tail3 segment on. Without bones, the measured lie of an upright worm's
+-- tail (behind and along the ground) from its feet and yaw.
+BRK.CANON = { { 0, -3.2, -1.6 }, { 0, -3.4, -4.5 }, { 0, -3.5, -8.0 }, { 0, -3.6, -11.5 }, { 0, -3.6, -15.0 } }
+function BRK.canonTail(b)
+    local pts = {}
+    for i, c in ipairs(BRK.CANON) do pts[i] = BRK.bodyPt(b, c[1], c[2], c[3], 0, b.yaw) end
+    return pts
+end
+function BRK.readTail(b, bones)
+    local function v(k)
+        local p = bones and bones[k]
+        if type(p) ~= "table" then return nil end
+        local x, y, z = U.vx(p)
+        if x then return { x, y, z } end
+    end
+    local j, t1, t2, t3 = v("tailCut"), v("tail"), v("tail2"), v("tail3")
+    if not (j and t1 and t2 and t3) then return nil end
+    local tip = { t3[1] + (t3[1] - t2[1]) * 1.1, t3[2] + (t3[2] - t2[2]) * 1.1, t3[3] + (t3[3] - t2[3]) * 1.1 }
+    local pts = { j, t1, t2, t3, tip }
+    -- a degenerate chain (the bones on top of each other: a stumped or curled tail) falls back to the canonical lie
+    local len = 0
+    for i = 2, #pts do len = len + sqrt((pts[i][1] - pts[i - 1][1]) ^ 2 + (pts[i][2] - pts[i - 1][2]) ^ 2 + (pts[i][3] - pts[i - 1][3]) ^ 2) end
+    if len < 5 then return nil end
+    return pts
+end
+
+-- A tapered tube through pts (world), resampled to `rings` rings, 8 sides, built relative to pts[1]. radii: one per
+-- input point. The cap at the start is the break (flesh, or dry flesh without Bloodsand's gore); the end closes to a
+-- point. Vertex colours carry the stone's mottling. Returns {mesh, len, grip (local), axis (unit, local)} or nil.
+function BRK.tube(pts, radii, rings, seed, capRGB)
+    if not (wum.draw.newMesh and #pts >= 2) then return nil end
+    local o = pts[1]
+    local L = { 0 }
+    for i = 2, #pts do
+        L[i] = L[i - 1] + sqrt((pts[i][1] - pts[i - 1][1]) ^ 2 + (pts[i][2] - pts[i - 1][2]) ^ 2 + (pts[i][3] - pts[i - 1][3]) ^ 2)
+    end
+    local total = L[#pts]
+    if total < 1 then return nil end
+    local function at(s)
+        local i = 2
+        while i < #pts and L[i] < s do i = i + 1 end
+        local k = U.sat((s - L[i - 1]) / max(1e-4, L[i] - L[i - 1]))
+        local p = bv(pts[i - 1], pts[i], k)
+        local r = (radii[i - 1] or 1) + ((radii[i] or 1) - (radii[i - 1] or 1)) * k
+        local tx, ty, tz = bnorm(pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2], pts[i][3] - pts[i - 1][3])
+        return p, r, { tx, ty, tz }
+    end
+    local SIDES = 8
+    local v, idx = {}, {}
+    local function put(x, y, z, nx, ny, nz, u, vv, c)
+        local n = #v
+        v[n + 1], v[n + 2], v[n + 3], v[n + 4], v[n + 5], v[n + 6] = x - o[1], y - o[2], z - o[3], nx, ny, nz
+        v[n + 7], v[n + 8], v[n + 9], v[n + 10], v[n + 11], v[n + 12] = u, vv, c[1], c[2], c[3], 1
+        return n / 12 + 1
+    end
+    local ring0 = nil
+    local rings_ = {}
+    -- the cross-section's first axis, carried from ring to ring (parallel transport: the tube never twists)
+    local rx, ry, rz = 0, 1, 0
+    do
+        local _, _, t = at(0)
+        if abs(t[2]) > 0.9 then rx, ry, rz = 1, 0, 0 end
+    end
+    for r = 0, rings do
+        local s = total * r / rings
+        local p, rad, t = at(s)
+        local d = rx * t[1] + ry * t[2] + rz * t[3]
+        local ax, ay, az = bnorm(rx - t[1] * d, ry - t[2] * d, rz - t[3] * d)
+        rx, ry, rz = ax, ay, az
+        local bx, by, bz = t[2] * az - t[3] * ay, t[3] * ax - t[1] * az, t[1] * ay - t[2] * ax
+        local row = {}
+        for sI = 0, SIDES do
+            local a = sI / SIDES * 2 * pi
+            -- a lumpy ring (its own swell, a little per side), never a twist from side to side
+            local h = U.hash(seed + r * 13.1) * 0.12 + U.hash(seed + r * 5.3 + (sI % SIDES) * 3.7) * 0.06
+            local rr = rad * (0.91 + h) * (r == rings and 0.3 or 1)
+            local nx, ny, nz = ax * cos(a) + bx * sin(a), ay * cos(a) + by * sin(a), az * cos(a) + bz * sin(a)
+            local shade = 0.82 + 0.3 * U.hash(seed * 0.7 + r * 5.3 + sI * 1.9)
+            local C = BRK.K.STONE
+            row[sI] = put(p[1] + nx * rr, p[2] + ny * rr, p[3] + nz * rr, nx, ny, nz, sI / SIDES * 1.5, s / 9,
+                { C[1] * shade, C[2] * shade, C[3] * shade })
+        end
+        rings_[r] = { row = row, p = p, t = t, rad = rad }
+        if r == 0 then ring0 = rings_[r] end
+    end
+    for r = 0, rings - 1 do
+        local A, B = rings_[r].row, rings_[r + 1].row
+        for sI = 0, SIDES - 1 do
+            idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = A[sI], B[sI], A[sI + 1]
+            idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = A[sI + 1], B[sI], B[sI + 1]
+        end
+    end
+    -- the break: a disc of raw flesh with a pale ring of stone round it, facing back along the tube
+    local t0 = ring0.t
+    local cx, cy, cz = ring0.p[1] - t0[1] * 0.3, ring0.p[2] - t0[2] * 0.3, ring0.p[3] - t0[3] * 0.3
+    local centre = put(cx, cy, cz, -t0[1], -t0[2], -t0[3], 0.5, 0.5, capRGB)
+    local rim = {}
+    for sI = 0, SIDES do
+        local base = (ring0.row[sI] - 1) * 12
+        local px, py, pz = v[base + 1] + o[1], v[base + 2] + o[2], v[base + 3] + o[3]
+        local k = 0.78
+        rim[sI] = put(cx + (px - cx) * k, cy + (py - cy) * k, cz + (pz - cz) * k, -t0[1], -t0[2], -t0[3], 0.5, 0.5,
+            { capRGB[1] * 0.85, capRGB[2] * 0.8, capRGB[3] * 0.8 })
+    end
+    for sI = 0, SIDES - 1 do
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = centre, rim[sI + 1], rim[sI]
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = rim[sI], rim[sI + 1], ring0.row[sI]
+        idx[#idx + 1], idx[#idx + 2], idx[#idx + 3] = rim[sI + 1], ring0.row[sI + 1], ring0.row[sI]
+    end
+    local ok, h = pcall(wum.draw.newMesh, v, idx, "pntc")
+    if not ok or not h then U.warn("sandtide: stone tail mesh: " .. tostring(h)); return nil end
+    local gp = at(total * 0.42)
+    return { mesh = h, len = total, grip = { gp[1] - o[1], gp[2] - o[2], gp[3] - o[3] }, origin = { o[1], o[2], o[3] },
+             tip = { pts[#pts][1] - o[1], pts[#pts][2] - o[2], pts[#pts][3] - o[3] } }
+end
+
+-- A column-major model matrix from three column vectors (the images of local x, y, z) and the place of local `piv`.
+function BRK.model(m, cx, cy, cz, piv, at)
+    m = m or {}
+    m[1], m[2], m[3], m[4] = cx[1], cx[2], cx[3], 0
+    m[5], m[6], m[7], m[8] = cy[1], cy[2], cy[3], 0
+    m[9], m[10], m[11], m[12] = cz[1], cz[2], cz[3], 0
+    -- world = at + R (v - piv)
+    m[13] = at[1] - (cx[1] * piv[1] + cy[1] * piv[2] + cz[1] * piv[3])
+    m[14] = at[2] - (cx[2] * piv[1] + cy[2] * piv[2] + cz[2] * piv[3])
+    m[15] = at[3] - (cx[3] * piv[1] + cy[3] * piv[2] + cz[3] * piv[3])
+    m[16] = 1
+    return m
+end
+local BRK_I = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }
+-- The three columns turned by ang about the unit axis k (world).
+function BRK.turn(cols, kx, ky, kz, ang)
+    return { brot(cols[1], kx, ky, kz, ang), brot(cols[2], kx, ky, kz, ang), brot(cols[3], kx, ky, kz, ang) }
+end
+
+function BRK.capColour() return BRK.gore() and BRK.K.FLESH or BRK.K.FLESH_DRY end
+
+-- The stone that stays in the mound for the rest of the match: Heave's tail standing up out of it, Rend's broken base.
+-- `pts` is the tail as it lay; for Heave the tube is stood up about its buried tip.
+function BRK.standing(b, pts, k)
+    local tip, j = pts[#pts], pts[1]
+    local dx, dz = j[1] - tip[1], j[3] - tip[3]
+    local ax, _, az = bnorm(dz, 0, -dx)    -- the horizontal axis across the tail
+    local ang = -1.05 * k                   -- the junction end comes up over the tip
+    return ax, az, ang
+end
+
+function BRK.finalStone(b)
+    local pts = b.tail or BRK.canonTail(b)
+    if b.tech == "heave" then
+        local tb = BRK.tube(pts, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+        if tb then
+            local ax, az, ang = BRK.standing(b, pts, 1)
+            local tipL = tb.tip
+            local cols = BRK.turn(BRK_I, ax, 0, az, ang)
+            local tipW = { tb.origin[1] + tipL[1], tb.origin[2] + tipL[2] - 1.2, tb.origin[3] + tipL[3] }
+            BRK.stubs[#BRK.stubs + 1] = { mesh = tb.mesh, m = BRK.model(nil, cols[1], cols[2], cols[3], tipL, tipW), slot = b.slot }
+        end
+    else
+        local j = pts[1]
+        local d = { pts[2][1] - j[1], pts[2][2] - j[2], pts[2][3] - j[3] }
+        local short = { { j[1], j[2] - 1.5, j[3] }, { j[1] + d[1] * 0.35, j[2] + 1.4, j[3] + d[3] * 0.35 } }
+        local tb = BRK.tube(short, { 3.2, 2.6 }, 2, b.slot * 1.7 + b.id, BRK.K.FLESH_DRY)
+        if tb then BRK.stubs[#BRK.stubs + 1] = { mesh = tb.mesh, m = BRK.model(nil, BRK_I[1], BRK_I[2], BRK_I[3], { 0, 0, 0 }, tb.origin), slot = b.slot } end
+    end
+end
+
+-- ---------------------------------------------------------------- shots
+-- A shot: an eye in one of 8 sectors round its focus, at a distance and one of two heights, scored by what it sees:
+-- the worm's figure (DIR.sight with the full point set), the stone tail's junction and tip, the land in front of the
+-- lens (DIR.frameBlock), the ground under the line of sight (DIR.clearance), other worms (DIR.wormBlock), the way
+-- back from the focus to the eye (an eye inside a hill sees nothing), and the shot's own taste (`pref`, 0..1, by the
+-- sector's direction). The sectors are ranked; the shot keeps the list for the mid-shot fallbacks. The worst case is a
+-- top-down eye.
+BRK.SHOTS = {
+    establish = { d = 120, els = { 25, 38 }, fov = 46 },
+    strain    = { d = 82, els = { 12, 24 }, fov = 40 },
+    tear      = { d = 84, els = { 14, 26 }, fov = 40 },
+    reveal    = { d = 150, els = { 22, 36 }, fov = 46 },
+}
+function BRK.sectorDir(k) local a = k / BRK.K.SECTORS * 2 * pi; return sin(a), cos(a), a end
+
+function BRK.eyeOf(F, a, el, d)
+    local ce = cos(el * pi / 180)
+    return { F[1] + sin(a) * ce * d, F[2] + sin(el * pi / 180) * d, F[3] + cos(a) * ce * d }
+end
+
+function BRK.scoreEye(b, e, F, rec, extra)
+    local vis = DIR.sight(e[1], e[2], e[3], rec, DIR.ptsFull)
+    local back = DIR.ray(F[1], F[2], F[3], e[1], e[2], e[3])
+    if back == false then vis = vis * 0.25 end
+    local tv, tn = 0, 0
+    for _, p in ipairs(extra or {}) do
+        local r = DIR.ray(e[1], e[2], e[3], p[1], p[2], p[3])
+        tn = tn + 1
+        if r == true then tv = tv + 1 elseif r == nil then tv = tv + 0.5 end
+    end
+    local pen = DIR.wormBlock(e[1], e[2], e[3], rec) + DIR.clearance(e[1], e[2], e[3], rec) + DIR.frameBlock(e[1], e[2], e[3], rec)
+    return vis, (tn > 0 and tv / tn or 1), pen
+end
+
+-- Plans one shot: every sector at both heights (the closer ring when nothing is good), sorted best first.
+function BRK.planShot(b, name, F, pref, extra)
+    local S = BRK.SHOTS[name]
+    local rec = { slot = b.slot, x = b.feet[1], y = b.feet[2] - 3, z = b.feet[3], yaw = b.yaw, name = b.name }
+    local list = {}
+    local rays0 = DIR.rays
+    for _, dk in ipairs({ 1, 0.65 }) do
+        for k = 0, BRK.K.SECTORS - 1 do
+            local sx, sz, a = BRK.sectorDir(k)
+            for _, el in ipairs(S.els) do
+                local e = BRK.eyeOf(F, a, el, S.d * dk)
+                local vis, tvis, pen = BRK.scoreEye(b, e, F, rec, extra)
+                local p = pref and pref(sx, sz) or 0.5
+                local s = vis * 2 + tvis * 0.8 - pen * 1.6 + p * 0.9 - (dk < 1 and 0.25 or 0)
+                list[#list + 1] = { k = k, a = a, el = el, d = S.d * dk, vis = vis, tvis = tvis, pen = pen, pref = p, s = s, e = e }
+            end
+        end
+        table.sort(list, function(p, q) return p.s > q.s end)
+        if list[1] and list[1].vis >= 0.7 and list[1].pen < 0.4 then break end
+    end
+    local best = list[1]
+    if not best or best.vis < 0.4 then
+        -- top-down: high over the focus, a little toward the game camera's side
+        local e = { F[1] + 12, F[2] + 170, F[3] + 12 }
+        table.insert(list, 1, { k = -1, a = 0, el = 85, d = 170, vis = 1, tvis = 1, pen = 0, pref = 0, s = -9, e = e, top = true })
+        best = list[1]
+    end
+    BRK.log("shot %s: sector %d el %d d %.0f sight %.2f tail %.2f pen %.2f pref %.2f (%d candidates, %d rays)", name, best.k,
+        best.el, best.d, best.vis, best.tvis, best.pen, best.pref, #list, DIR.rays - rays0)
+    return { name = name, F = F, list = list, cur = best, fov = S.fov, bad = 0, chkAt = 0, switches = 0, rec = rec, extra = extra }
+end
+
+-- The shots of a break-out, in the order they are needed. Preferences:
+--   establish: the side the game camera is on (no jump in direction), then the worm's front;
+--   strain: a three-quarter view of the face (Rend: the worm faces its tail; Heave: away from it);
+--   tear: side-on to the worm-tail axis; reveal: side-on to the throw (Rend) or the spring (Heave).
+function BRK.planAll(b)
+    local c0 = BRK.canonTail(b)
+    local F0 = { b.feet[1], b.feet[2] + 8, b.feet[3] }
+    local cm = { (c0[1][1] + c0[5][1]) * 0.5, c0[1][2] + 2, (c0[1][3] + c0[5][3]) * 0.5 }
+    local gx0, gz0 = 0, 0
+    if G.gcam then
+        local px, _, pz = U.vx(G.gcam.pos)
+        if px then gx0, _, gz0 = bnorm(px - b.feet[1], 0, pz - b.feet[3]) end
+    end
+    local fz0 = b.tech == "rend" and { -b.f[1], -b.f[3] } or { b.f[1], b.f[3] }
+    b.plan.establish = BRK.planShot(b, "establish", F0, function(sx, sz)
+        local c = sx * fz0[1] + sz * fz0[2]
+        return 0.6 * U.sat(sx * gx0 + sz * gz0) + 0.4 * U.sat(1 - abs(c - 0.6) / 1.2)
+    end, { { c0[1][1], c0[1][2] + 2, c0[1][3] }, cm })
+    while not b.tail do coroutine.yield() end
+    local pts = b.tail
+    local j, tip = pts[1], pts[#pts]
+    local dx, _, dz = bnorm(tip[1] - j[1], 0, tip[3] - j[3])
+    b.axis = { dx, 0, dz }          -- from the junction toward the tail's tip
+    local face = b.tech == "rend" and { dx, dz } or { b.f[1], b.f[3] }
+    -- Rend faces along its tail, so its three-quarter is nearer side-on (the hands on the tail must show)
+    local want = b.tech == "rend" and 0.3 or 0.6
+    local function threeQ(sx, sz)
+        local c = sx * face[1] + sz * face[2]            -- 1 = straight at the face
+        return U.sat(1 - abs(c - want) / 1.2)
+    end
+    local function side(sx, sz) return 1 - abs(sx * dx + sz * dz) end
+    local mid = { (j[1] + tip[1]) * 0.5, j[2] + 2, (j[3] + tip[3]) * 0.5 }
+    local tailPts = { { j[1], j[2] + 2, j[3] }, mid }
+    local Fj = { (b.feet[1] + mid[1]) * 0.5, b.feet[2] + 6, (b.feet[3] + mid[3]) * 0.5 }
+    if b.tech == "heave" then Fj = { b.feet[1] + b.f[1] * 3, b.feet[2] + 7, b.feet[3] + b.f[3] * 3 } end
+    b.plan.tear = BRK.planShot(b, "tear", Fj, side, tailPts)
+    b.plan.strain = BRK.planShot(b, "strain", Fj, threeQ, tailPts)
+    b.plan.reveal = BRK.planShot(b, "reveal", F0, function(sx, sz)
+        -- side-on, and the same side as the tear shot (the pull-back is a glide, not a cut)
+        local t = b.plan.tear and b.plan.tear.cur
+        local same = t and (sx * sin(t.a) + sz * cos(t.a)) or 0
+        return 0.6 * side(sx, sz) + 0.4 * U.sat(same)
+    end, tailPts)
+    b.planned = true
+end
+
+-- Is the running shot's eye still clear? Every RECHECK s; two failures in a row cut to the next sector of the shot's
+-- list that sees the worm now (at most 3 switches a shot).
+function BRK.recheck(b, shot, eye)
+    if not (shot and eye) or G.now < shot.chkAt then return end
+    shot.chkAt = G.now + BRK.K.RECHECK
+    local ok, vis, fb = DIR.stillSees(eye[1], eye[2], eye[3], shot.rec)
+    shot.bad = ok and 0 or shot.bad + 1
+    if shot.bad < 2 or shot.switches >= 3 then return end
+    for _, c in ipairs(shot.list) do
+        if c ~= shot.cur and not c.top and c.vis >= 0.6 then
+            local okc = DIR.stillSees(c.e[1], c.e[2], c.e[3], shot.rec)
+            if okc then
+                BRK.log("%s blocked mid-shot (sight %.2f, near field %.2f): sector %d el %d d %.0f", shot.name, vis or -1,
+                    fb or -1, c.k, c.el, c.d)
+                shot.cur, shot.bad, shot.switches = c, 0, shot.switches + 1
+                b.cut = true
+                return
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- the staging (wum.render.wormPose)
+function BRK.ground(x, y, z)
+    if not wum.game.landRay then return y end
+    local ok, t = pcall(wum.game.landRay, x, y + 20, z, x, y - 25, z)
+    if ok and type(t) == "number" then return y + 20 - t * 45 end
+    return y
+end
+
+-- The tracked bones (an empty pose first, read the frame after) and the hands' sides.
+function BRK.capture(b)
+    if b.tail then return end
+    b.capture = b.capture + 1
+    if (not b.posed and not b.stumps) or b.capture > 30 then
+        b.tail = BRK.canonTail(b)
+        BRK.log("tail bones not read: the measured lie is used")
+        return
+    end
+    if b.capture == 1 or b.capture % 5 == 0 then pcall(wum.render.wormPose, b.slot, { frames = 8 }) end
+    if b.capture == 1 then return end
+    local ok, bones = pcall(wum.render.wormBones, b.slot)
+    if not ok or type(bones) ~= "table" then return end
+    local pts = BRK.readTail(b, bones)
+    local fx, fy, fz = U.vx(bones.feet)
+    if fx then b.feet = { fx, fy, fz } end
+    local lx, _, lz = U.vx(bones.wrist_left)
+    local rx, _, rz = U.vx(bones.wrist_right)
+    if lx and rx then
+        local r = b.r
+        b.leftIsRight = ((lx - rx) * r[1] + (lz - rz) * r[3]) > 0
+    end
+    if pts then
+        b.tail = pts
+        local j, t3 = pts[1], pts[4]
+        BRK.log("tail bones: junction %.1f,%.1f,%.1f tip %.1f,%.1f,%.1f (feet %.1f,%.1f,%.1f) left hand on the %s",
+            j[1], j[2], j[3], pts[5][1], pts[5][2], pts[5][3], b.feet[1], b.feet[2], b.feet[3], b.leftIsRight and "right" or "left")
+        local _ = t3
+    else
+        BRK.log("tail bones not usable: the measured lie is used")
+        b.tail = BRK.canonTail(b)
+    end
+end
+
+function BRK.hands(b, spec, Lp, Rp)
+    if b.leftIsRight then Lp, Rp = Rp, Lp end
+    spec.leftHand = { target = { Lp[1], Lp[2], Lp[3] } }
+    spec.rightHand = { target = { Rp[1], Rp[2], Rp[3] } }
+end
+
+-- Where the hands would be (the measured wrists of an upright worm) on the posed body.
+function BRK.natHands(b, p, h, mv)
+    local K = BRK.K
+    return BRK.bodyPt(b, -K.HAND_S, K.HAND_UP, K.HAND_F, p, h, mv), BRK.bodyPt(b, K.HAND_S, K.HAND_UP, K.HAND_F, p, h, mv)
+end
+
+-- The heave curve: 0 at rest, 1 at the top of a pull (fast in, slow out), summed over the technique's heaves.
+function BRK.pull(T, beats)
+    local k = 0
+    for _, hk in ipairs(beats) do
+        local s = (T - hk) / 50
+        if s > 0 and s < 1.1 then
+            if s < 0.22 then k = max(k, U.smooth(s / 0.22)) else k = max(k, 1 - U.outBack((s - 0.22) / 0.85)) end
+        end
+    end
+    return U.clamp(k, -0.25, 1)
+end
+
+-- Rend. Returns the pose spec and the stone tail's place (grip point, turned columns) for the frame.
+function BRK.stageRend(b, T)
+    local tear = b.tear
+    local u = T / 50
+    local yawDeg = b.yaw * 180 / pi
+    -- the turn: from the worm's own yaw round to face its stone tail (the short way)
+    if not b.faceTail then
+        local want = math.atan(b.axis[1], b.axis[3])
+        local d = (want - b.yaw + pi) % (2 * pi) - pi
+        b.faceTail = d
+        BRK.log("rend turn %.0f degrees to face the tail", d * 180 / pi)
+    end
+    local turnK = U.smoother((T - 20) / 40)
+    local h = b.yaw + b.faceTail * turnK
+    local pitch, mv = 0, { 0, 0, 0 }
+    local bend = U.smooth((T - 50) / 30)
+    local spec = { frames = 4, body = { heading = yawDeg + b.faceTail * 180 / pi * turnK } }
+    local pts = b.tail
+    local grip = b.gripW
+    local hold = nil
+    if T < tear then
+        pitch = 30 * bend - 48 * BRK.pull(T, b.spec.heaves)
+        spec.sliders = { HeadRotX = 1 + 0.4 * bend, TailAngle = 1 }
+        local L0, R0 = BRK.natHands(b, pitch, h, mv)
+        local ax, az = b.axis[1], b.axis[3]
+        local sx, sz = -az, ax
+        local gl = { grip[1] - sx * 2.3, grip[2] + 1.6, grip[3] - sz * 2.3 }
+        local gr = { grip[1] + sx * 2.3, grip[2] + 1.6, grip[3] + sz * 2.3 }
+        local k = U.smooth((T - 55) / 25)
+        BRK.hands(b, spec, bv(L0, gl, k), bv(R0, gr, k))
+        hold = { at = grip, cols = BRK_I, lift = 0.12 * BRK.pull(T, b.spec.heaves) }
+    else
+        -- the snap: the fall back, the swing overhead, the throw
+        local s = T - tear
+        local thr = (b.spec.throw or tear + 80) - tear
+        if s < 15 then pitch = -70 * U.outCubic(s / 15)
+        elseif s < 30 then pitch = -70
+        elseif s < thr - 10 then pitch = -70 + 45 * U.smooth((s - 30) / (thr - 40))
+        elseif s < thr + 8 then pitch = -25 + 50 * U.smooth((s - (thr - 10)) / 18)
+        else pitch = 25 * (1 - U.smooth((s - thr - 8) / 45)) end
+        spec.sliders = { HeadRotX = 1.1, TailAngle = 1 }
+        -- the hands carry the tail: in front of the chest while falling back, overhead in the wind-up, then forward
+        local held = BRK.bodyPt(b, 0, 10, 6, pitch, h, mv)
+        if s >= 30 and s < thr then held = bv(held, BRK.bodyPt(b, 0, 17, -1, pitch, h, mv), U.smooth((s - 30) / 25)) end
+        local L0, R0 = BRK.natHands(b, pitch, h, mv)
+        if s < thr then
+            local r = BRK.frame(h)
+            BRK.hands(b, spec, { held[1] - r[1] * 2.3, held[2], held[3] - r[3] * 2.3 }, { held[1] + r[1] * 2.3, held[2], held[3] + r[3] * 2.3 })
+            -- the tail: its grip in the hands, tipping up as the worm falls back, pointing back over the head in the wind-up
+            local ax, az = b.axis[1], b.axis[3]
+            local kx, kz = -az, ax       -- across the tail (horizontal)
+            local ang = 0.6 * U.smooth(s / 15) + 1.7 * U.smooth((s - 30) / 30)
+            hold = { at = held, cols = BRK.turn(BRK_I, kx, 0, kz, ang), axis = { kx, 0, kz }, ang = ang }
+        else
+            local back = U.smooth((s - thr) / 20)
+            local lh = bv(BRK.bodyPt(b, -2.3, 16, 4, pitch, h, mv), L0, back)
+            local rh = bv(BRK.bodyPt(b, 2.3, 16, 4, pitch, h, mv), R0, back)
+            BRK.hands(b, spec, lh, rh)
+        end
+    end
+    spec.body.pitch = pitch
+    spec.body.move = mv
+    if b.posed ~= true then spec = nil end
+    local _ = u
+    return spec, hold
+end
+
+-- Heave. The tail stays attached (the engine's own) until the tear; then the stump, and the stone stands up behind.
+function BRK.stageHeave(b, T)
+    local tear = b.tear
+    local brace = U.smooth((T - 25) / 40)
+    local pk = BRK.pull(T, b.spec.heaves)
+    local f = b.f
+    local mv = { 0, 0, 0 }
+    -- the two heaves move the body forward and up (2 then 4 units), held half way between them
+    local beats = b.spec.heaves
+    local push = 0
+    for i, hk in ipairs(beats) do
+        local amt = i == 1 and 2 or 4
+        local s = (T - hk) / 50
+        if s > 0 then push = max(push, amt * (s < 0.3 and U.outCubic(s / 0.3) or (1 - 0.5 * U.smooth((s - 0.3) / 0.8)))) end
+    end
+    local pitch = 38 * brace + 8 * pk
+    local spring = 0
+    if T >= tear then
+        local s = (T - tear) / 15
+        spring = U.outBack(s)
+        pitch = (38 + 8 * pk) * (1 - U.smooth(s)) - 12 * sin(pi * U.sat(s))
+    end
+    local fwd = push * (1 - spring) + 12 * spring
+    local up = push * 0.5 * (1 - spring) + 4 * sin(pi * U.sat((T - tear) / 18)) * (T >= tear and 1 or 0)
+    mv = { f[1] * fwd, up, f[3] * fwd }
+    local spec = { frames = 4, body = { pitch = pitch, move = mv } }
+    spec.sliders = { TailLag = 1 + 0.8 * brace * (T < tear and 1 or 0), HeadRotX = 1 - 0.25 * brace }
+    local L0, R0 = BRK.natHands(b, pitch, b.yaw, mv)
+    if T < tear then
+        if not b.plant then
+            local r = b.r
+            local F = b.feet
+            local function plant(sgn)
+                local x, z = F[1] + f[1] * 10 + r[1] * 3.6 * sgn, F[3] + f[3] * 10 + r[3] * 3.6 * sgn
+                return { x, BRK.ground(x, F[2], z) + 0.8, z }
+            end
+            b.plant = { plant(-1), plant(1) }
+        end
+        local k = U.smooth((T - 30) / 30)
+        BRK.hands(b, spec, bv(L0, b.plant[1], k), bv(R0, b.plant[2], k))
+    else
+        BRK.hands(b, spec, L0, R0)
+    end
+    if b.posed ~= true then spec = nil end
+    return spec
+end
+
+-- The stone during Heave: hidden until the tear (the engine draws the real tail), then stood up about its tip.
+function BRK.heaveStone(b, T)
+    if T < b.tear then return nil end
+    local k = U.outBack(U.sat((T - b.tear) / 18))
+    local ax, az, ang = BRK.standing(b, b.tail, k)
+    return { cols = BRK.turn(BRK_I, ax, 0, az, ang), piv = b.tube.tip,
+             at = { b.tube.origin[1] + b.tube.tip[1], b.tube.origin[2] + b.tube.tip[2] - 1.2 * k, b.tube.origin[3] + b.tube.tip[3] } }
+end
+
+-- ---------------------------------------------------------------- the frame
+function BRK.time(b)
+    if G.tick ~= b.lastTick then b.lastTick, b.frac = G.tick, 0
+    else b.frac = min(0.98, b.frac + G.dt * 50) end
+    local T = G.tick - b.t0 + b.frac
+    if T < b.T then T = b.T end
+    return T
+end
+
+function BRK.setStump(slot, on)
+    if not wum.render.wormStump then return false end
+    local ok, r, why = pcall(wum.render.wormStump, slot, on and { tail = true, frames = 6 } or nil)
+    local res = ok and r == true
+    if on and not res then
+        local w = tostring(ok and why or r)
+        if BRK.stumpWhy[slot] ~= w then BRK.stumpWhy[slot] = w; BRK.log("stump slot %d refused: %s", slot, w) end
+    elseif on and BRK.stumpWhy[slot] ~= "ok" then
+        BRK.stumpWhy[slot] = "ok"
+        BRK.log("stump slot %d on", slot)
+    end
+    return res
+end
+
+function BRK.tearNow(b, how)
+    if b.torn then return end
+    b.torn = true
+    b.tornT = b.T
+    BRK.markFreed(b.slot, b.tech)
+    BRK.log("tear id=%d slot=%d by %s at T=%.1f (sim tear tick %d, client tick %.0f, diff %.1f)", b.id, b.slot, how, b.T,
+        b.t0 + b.tear, G.tick, G.tick - (b.t0 + b.tear))
+    BRK.shake = max(BRK.shake, 1.3)
+    BRK.flash = 1
+    AU.play("crunch", 1.2, 0.8)
+    AU.play("dust_burst", 1, 0.9)
+    local j = b.tail and b.tail[1] or b.feet
+    PT.burst({ x = j[1], y = j[2], z = j[3], gy = j[2] }, 0.8)
+    if b.tech == "heave" and b.tube then
+        -- the stone stays standing in the mound for the rest of the match (drawn by BRK.drawWorld from the end of the show)
+        b.tube.kept = true
+    end
+end
+
+function BRK.beats(b, T)
+    local ev = b.ev
+    local j = b.tail and b.tail[1] or b.feet
+    for i, hk in ipairs(b.spec.heaves) do
+        if T >= hk and not ev["h" .. i] then
+            ev["h" .. i] = true
+            BRK.shake = max(BRK.shake, 0.55 + 0.15 * i)
+            AU.play("sand_grind", 0.9, 0.8 + 0.08 * i, { x = j[1], y = j[2], z = j[3] })
+            if i == #b.spec.heaves then AU.play("crunch", 0.7, 1.2) end
+            PT.burst({ x = j[1], y = j[2], z = j[3], gy = j[2] }, 0.18 + 0.08 * i)
+        end
+    end
+    if T >= b.tear and not b.torn then BRK.tearNow(b, "timeline") end
+    if b.torn and not ev.toll and b.hp1 and T >= b.tear + 45 and not BRK.toll[b.team] then
+        ev.toll = true
+        BRK.toll[b.team] = true
+        BAN.show("THE SANDS TAKE THEIR TOLL", string.format("%d health lost", (b.hp0 or 0) - b.hp1), COLS.ember, 2.2)
+    end
+end
+
+-- Rend's throw: the tail leaves the hands with the swing's speed and tumbles; it shatters where it meets the land.
+function BRK.launch(b, hold)
+    if not (b.tube and hold) then return end
+    local fx, fz = b.axis and b.axis[1] or sin(b.yaw), b.axis and b.axis[3] or cos(b.yaw)
+    local fl = { mesh = b.tube.mesh, piv = b.tube.grip, at = { hold.at[1], hold.at[2], hold.at[3] }, cols = hold.cols,
+                 v = { fx * 62, 78, fz * 62 }, spin = { -fz, 0, fx }, w = 7.5, age = 0, slot = b.slot }
+    b.tube.thrown = true
+    BRK.flying[#BRK.flying + 1] = fl
+    AU.play("sand_grind", 0.7, 1.35)
+    BRK.log("tail thrown from %.1f,%.1f,%.1f", fl.at[1], fl.at[2], fl.at[3])
+end
+
+function BRK.updateFlying()
+    for i = #BRK.flying, 1, -1 do
+        local f = BRK.flying[i]
+        local dt = G.dt
+        f.age = f.age + dt
+        local p0 = f.at
+        local v = f.v
+        v[2] = v[2] - BRK.K.GRAV * dt
+        local p1 = { p0[1] + v[1] * dt, p0[2] + v[2] * dt, p0[3] + v[3] * dt }
+        f.cols = BRK.turn(f.cols, f.spin[1], f.spin[2], f.spin[3], f.w * dt)
+        local hit = nil
+        if f.age > 0.12 and wum.game.landRay then
+            local ok, t = pcall(wum.game.landRay, p0[1], p0[2], p0[3], p1[1], p1[2] - 2.5, p1[3])
+            if ok and type(t) == "number" then hit = { p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - 2.5 - p0[2]) * t, p0[3] + (p1[3] - p0[3]) * t } end
+        end
+        local water = G.m and tonumber(G.m.waterLevel)
+        if not hit and water and p1[2] < water then hit = { p1[1], water, p1[3] } end
+        if hit or f.age > 4 then
+            hit = hit or p1
+            BRK.shatter(hit)
+            if f.mesh then pcall(wum.draw.freeMesh, f.mesh) end
+            table.remove(BRK.flying, i)
+            BRK.log("tail shattered at %.1f,%.1f,%.1f after %.2f s", hit[1], hit[2], hit[3], f.age)
+        else
+            f.at = p1
+        end
+    end
+end
+
+-- The stone tail turns back to sand: grains thrown out, chips of stone, a dust cloud rolling low.
+function BRK.shatter(p)
+    local k = CFG.fxk.parts
+    for _ = 1, floor(90 * k) do
+        local a = math.random() * 6.28
+        local sp = U.rand(20, 75)
+        PT.spawn(1, p[1] + cos(a) * 3, p[2] + U.rand(0, 3), p[3] + sin(a) * 3, cos(a) * sp, U.rand(25, 80), sin(a) * sp,
+            U.rand(1.0, 2.0), U.rand(0.6, 1.3), 0xEED09A, 0.95, -2.0, 0.35)
+    end
+    for _ = 1, floor(24 * k) do
+        local a = math.random() * 6.28
+        local sp = U.rand(30, 70)
+        PT.spawn(1, p[1], p[2] + 2, p[3], cos(a) * sp, U.rand(40, 90), sin(a) * sp, U.rand(0.8, 1.4), U.rand(1.6, 2.6),
+            0xB89A70, 1, -2.4, 0.2)
+    end
+    for _ = 1, floor(30 * k) do
+        local a = math.random() * 6.28
+        local sp = U.rand(8, 30)
+        PT.spawn(2, p[1] + cos(a) * 5, p[2] + U.rand(0, 5), p[3] + sin(a) * 5, cos(a) * sp, U.rand(3, 14), sin(a) * sp,
+            U.rand(1.8, 3.2), U.rand(8, 15), 0xD8B987, U.rand(0.4, 0.65), 0.02, 0.9, 1.8)
+    end
+    AU.play("crunch", 1, 0.7, { x = p[1], y = p[2], z = p[3] })
+    AU.play("dust_burst", 1, 0.8, { x = p[1], y = p[2], z = p[3] })
+    BRK.shake = max(BRK.shake, 0.6)
+end
+
+-- The camera for one frame. Returns a pose {px.., tx.., fov} or nil.
+function BRK.camera(b, T)
+    local P = b.plan
+    if not (P and P.establish) then return nil end
+    local tear, fin = b.tear, b.fin
+    local name
+    if T < 80 then name = "establish"
+    elseif T < tear - 12 then name = "strain"
+    elseif T < tear + 40 then name = "tear"
+    else name = "reveal" end
+    local shot = P[name] or P.establish
+    if name ~= b.shotName then
+        b.from, b.fromAt = b.pose, G.now
+        -- a glide when the way is clear and the change is small (strain into tear and tear into reveal on the same side),
+        -- otherwise a cut
+        local prev = b.shotName and P[b.shotName]
+        b.cut = true
+        if name == "reveal" and b.pose and shot.cur and not shot.cur.top and prev and prev.cur
+           and abs(((shot.cur.a - prev.cur.a + pi) % (2 * pi)) - pi) < 0.9 then
+            local e2 = shot.cur.e
+            b.cut = not DIR.pathClear(b.pose, { px = e2[1], py = e2[2], pz = e2[3], tx = shot.F[1], ty = shot.F[2], tz = shot.F[3] }, 0)
+        end
+        if name == "establish" then b.cut = false end
+        b.shotName = name
+        BRK.log("shot %s at T=%.0f (%s) sector %d", name, T, b.cut and "cut" or "glide", shot.cur and shot.cur.k or -9)
+    end
+    local c = shot.cur
+    local F = shot.F
+    local e = c.e
+    local fov = shot.fov
+    local tgt = { F[1], F[2], F[3] }
+    if name == "establish" then
+        -- a slow orbit, 30 degrees over the shot, at the planned height and distance
+        local a = c.a + (c.top and 0 or (0.52 * U.smooth(T / 80) - 0.26))
+        e = c.top and c.e or BRK.eyeOf(F, a, c.el, c.d)
+    elseif name == "strain" then
+        local push = 1 - 0.08 * U.smooth((T - 80) / (tear - 92))
+        e = c.top and c.e or BRK.eyeOf(F, c.a, c.el, c.d * push)
+    elseif name == "tear" then
+        local s = T - (tear - 12)
+        fov = 40 - 9 * U.outCubic(s / 12.5)
+        if s > 30 then fov = fov + 8 * U.smooth((s - 30) / 12) end
+    else
+        -- the reveal: pull back over 1.2 s; the target follows the thrown tail (Rend) or the sprung worm (Heave)
+        local s = (T - (tear + 40)) / 60
+        local d = c.d * (0.55 + 0.45 * U.smoother(s))
+        e = c.top and c.e or BRK.eyeOf(F, c.a, c.el, d)
+        local fl = BRK.flying[1]
+        if fl and fl.slot == b.slot then
+            tgt = bv(tgt, fl.at, 0.45)
+        elseif b.tech == "heave" then
+            tgt = { F[1] + b.f[1] * 8, F[2], F[3] + b.f[3] * 8 }
+        end
+    end
+    -- the running shot is checked where its eye is
+    BRK.recheck(b, shot, e)
+    local pose = { px = e[1], py = e[2], pz = e[3], tx = tgt[1], ty = tgt[2], tz = tgt[3], fov = fov }
+    -- in from the game camera over 0.7 s (a wipe when land lies between)
+    if name == "establish" and T < 35 then
+        local g = DIR.gamePose()
+        if g then
+            if b.inCut == nil then b.inCut = not DIR.pathClear(g, pose, 0.3) end
+            local k = T / 35
+            if b.inCut then
+                BRK.wipe = max(BRK.wipe, k < 0.45 and U.smooth(k / 0.45) or U.smooth((1 - k) / 0.55))
+                if k < 0.45 then pose = g end
+            else
+                pose = DIR.lerpPose(g, pose, U.smoother(k), 0.3)
+            end
+        end
+    elseif b.cut then
+        b.cut = false
+        b.from = nil
+    elseif b.from and G.now - (b.fromAt or 0) < 0.6 then
+        pose = DIR.lerpPose(b.from, pose, U.smoother((G.now - b.fromAt) / 0.6), 0)
+    end
+    return pose
+end
+
+function BRK.apply(pose)
+    local sk = BRK.shake * CFG.fxk.shake * 2.6
+    local ox, oy, oz = 0, 0, 0
+    if sk > 0.01 then
+        local t = G.now
+        ox = (sin(t * 37.1) + 0.6 * sin(t * 53.7 + 1.3)) * sk
+        oy = (sin(t * 41.3 + 0.7) + 0.6 * sin(t * 67.9)) * sk
+        oz = (sin(t * 29.9 + 2.1) + 0.6 * sin(t * 59.3 + 0.4)) * sk
+    end
+    local sp = BRK.spec
+    sp.pos.x, sp.pos.y, sp.pos.z = pose.px + ox, pose.py + oy, pose.pz + oz
+    sp.target.x, sp.target.y, sp.target.z = pose.tx + ox * 0.4, pose.ty + oy * 0.4, pose.tz + oz * 0.4
+    local dx, dy, dz = sp.pos.x - sp.target.x, sp.pos.y - sp.target.y, sp.pos.z - sp.target.z
+    if dx * dx + dy * dy + dz * dz < 1 then sp.target.y = sp.target.y - 1 end
+    sp.fov = U.clamp(pose.fov or 45, 10, 120)
+    local ok, res, why = pcall(wum.render.cameraOverride, sp)
+    if not ok or res ~= true then
+        BRK.log("camera override refused: %s", tostring(ok and why or res))
+        return false
+    end
+    BRK.camSet = true
+    return true
+end
+
+-- The end of the show (the sim's "e", or the end tick): the wipe is up; the camera goes back once the next turn's camera
+-- is in place (BRK.release), the pose with it.
+function BRK.finish(b, why)
+    if b.done then return end
+    b.done = true
+    if not b.torn and why ~= "abort" then BRK.tearNow(b, "end") end
+    local gx, gy, gz = nil, nil, nil
+    if G.gcam then gx, gy, gz = U.vx(G.gcam.pos) end
+    BRK.rel = { b = b, at = G.now, ts = G.m and G.m.turnsStarted, w = BRK.wipe, gx = gx, gy = gy, gz = gz, pose = b.pose, why = why }
+    if b.tube and b.tube.kept and b.tech == "heave" then
+        local st = BRK.heaveStone(b, b.tear + 40)
+        if st then BRK.stubs[#BRK.stubs + 1] = { mesh = b.tube.mesh, m = BRK.model(nil, st.cols[1], st.cols[2], st.cols[3], st.piv, st.at), slot = b.slot } end
+    elseif b.tube and not b.tube.thrown and b.tube.mesh then
+        if b.torn and b.tech == "rend" then
+            -- never thrown (the camera off, or an early end): the tail stays where it fell
+            b.tube.kept = true
+            BRK.stubs[#BRK.stubs + 1] = { mesh = b.tube.mesh, m = BRK.model(nil, BRK_I[1], BRK_I[2], BRK_I[3], { 0, 0, 0 }, b.tube.origin), slot = b.slot }
+        else
+            pcall(wum.draw.freeMesh, b.tube.mesh)
+        end
+    end
+    if b.torn and b.tech == "rend" and b.stumps then BRK.finalStone({ tech = "rend", tail = b.tail, slot = b.slot, id = b.id, feet = b.feet, yaw = b.yaw }) end
+    BRK.log("show over (%s) at T=%.1f, client tick %.0f", why, b.T, G.tick)
+end
+
+function BRK.abort(b, why)
+    if b.done then return end
+    if not b.torn and b.posed then
+        -- the tail never came off: no stump, no stone
+        pcall(wum.render.wormStump, b.slot, nil)
+    end
+    BRK.finish(b, "abort")
+    BRK.rel.why = "abort " .. tostring(why)
+    if not b.torn then BRK.freed[b.slot] = nil end
+end
+
+-- The hand-back: the wipe is held over the last pose until the next turn started (+0.12 s), the game camera moved, or
+-- 1.5 s; then the override and the pose are let go under it, and the wipe lifts over 0.4 s.
+function BRK.release()
+    local r = BRK.rel
+    if not r.out then
+        r.w = min(1, (r.w or 0) + G.dt / 0.2)
+        BRK.wipe = r.w
+        if r.pose and BRK.camSet then BRK.apply(r.pose) end
+        if r.b.lastSpec then pcall(wum.render.wormPose, r.b.slot, r.b.lastSpec) end
+        if wum.render.hideHud then pcall(wum.render.hideHud, 4) end
+        local ts = G.m and G.m.turnsStarted
+        if ts ~= r.ts and not r.tsAt then r.tsAt = G.now end
+        local moved = false
+        if r.gx and G.gcam then
+            local x, y, z = U.vx(G.gcam.pos)
+            if x then moved = (x - r.gx) ^ 2 + (y - r.gy) ^ 2 + (z - r.gz) ^ 2 > 60 * 60 end
+        end
+        if r.w >= 1 and ((r.tsAt and G.now - r.tsAt > 0.12) or moved or G.now - r.at > 1.5) then
+            if BRK.camSet then pcall(wum.render.cameraOverride, nil) end
+            BRK.camSet = false
+            pcall(wum.render.wormPose, r.b.slot, nil)
+            if wum.render.hideHud then pcall(wum.render.hideHud, 0) end
+            r.out = G.now
+            BRK.cur = nil
+            BRK.log("camera handed back after %.2f s (%s)", G.now - r.at,
+                (r.tsAt and "turn started") or (moved and "game camera moved") or "timeout")
+        end
+    else
+        local e = (G.now - r.out) / 0.4
+        BRK.wipe = 1 - U.smooth(e)
+        if e >= 1 then BRK.rel, BRK.wipe = nil, 0 end
+    end
+end
+
+function BRK.update()
+    -- the stumps of every freed worm, every frame, for the rest of the match
+    for slot in pairs(BRK.freed) do BRK.setStump(slot, true) end
+    local b = BRK.cur
+    if b and b.swapped and not b.torn and not b.done then BRK.setStump(b.slot, true) end
+    BRK.shake = BRK.shake * exp(-G.dt * 3.2)
+    BRK.flash = max(0, BRK.flash - G.dt / 0.15)
+    if not BRK.rel then BRK.wipe = 0 end    -- set again below, each frame a wipe runs
+    BRK.updateFlying()
+    if BRK.co then
+        local ok, err = coroutine.resume(BRK.co)
+        if not ok then U.warn("sandtide: brk planner: " .. tostring(err)); BRK.co = nil
+        elseif coroutine.status(BRK.co) == "dead" then BRK.co = nil end
+    end
+    if BRK.rel then
+        BRK.letter = max(0, BRK.letter - G.dt * 2)
+        BRK.release()
+        return
+    end
+    if not b then
+        BRK.letter = max(0, BRK.letter - G.dt * 2)
+        return
+    end
+    local T = BRK.time(b)
+    b.T = T
+    BRK.capture(b)
+    BRK.beats(b, T)
+    BRK.letter = BRK.letter + (1 - BRK.letter) * min(1, G.dt * 4)
+    if T >= BRK.K.HIDE and wum.render.hideHud then pcall(wum.render.hideHud, 4) end
+    if b.tail and not b.axis then
+        local j, tip = b.tail[1], b.tail[#b.tail]
+        local dx, _, dz = bnorm(tip[1] - j[1], 0, tip[3] - j[3])
+        b.axis = { dx, 0, dz }
+    end
+    -- the stone tail mesh: built once the bones are read
+    if b.tail and not b.tube and not b.tubeTried and b.stumps then
+        b.tubeTried = true
+        b.tube = BRK.tube(b.tail, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+        if b.tube then
+            local g = b.tube.grip
+            b.gripW = { b.tube.origin[1] + g[1], b.tube.origin[2] + g[2], b.tube.origin[3] + g[3] }
+        end
+    end
+    -- Rend swaps the engine's tail for the stone one when the body starts to turn (the stone stays where it lay)
+    if b.tech == "rend" and b.posed and b.tube and not b.swapped and T >= (b.spec.swap or 20) then
+        b.swapped = BRK.setStump(b.slot, true)
+    end
+    -- the staging
+    local spec, hold = nil, nil
+    if b.tech == "rend" and b.gripW and b.posed and b.swapped then
+        spec, hold = BRK.stageRend(b, T)
+        if hold then b.lastHold = hold end
+        if b.torn and b.lastHold and not b.thrownAt and T >= (b.spec.throw or b.tear + 80) then
+            b.thrownAt = T
+            BRK.launch(b, b.lastHold)
+        end
+        if b.thrownAt then hold = nil end
+    elseif b.tech == "rend" and b.gripW and not b.posed then
+        -- upright: the engine's tail until the tear, then the stone one, flung from where it lay
+        if b.torn and not b.thrownAt then
+            hold = { at = b.gripW, cols = BRK_I }
+            if T >= b.tear + 12 then b.thrownAt = T; BRK.launch(b, hold); hold = nil end
+        end
+    elseif b.tech == "heave" and b.tail then
+        spec = BRK.stageHeave(b, T)
+        if b.tube and b.torn then
+            local st = BRK.heaveStone(b, T)
+            if st then hold = { at = st.at, cols = st.cols, piv = st.piv } end
+        end
+    elseif b.tail and b.posed then
+        spec = { frames = 4 }    -- st-11b: Gnaw and Shard
+    end
+    b.hold = hold
+    if spec and b.posed and not b.done then
+        b.lastSpec = spec
+        local ok, r, why = pcall(wum.render.wormPose, b.slot, spec)
+        if ok and r ~= true and type(why) == "string" and string.sub(why, 1, 7) == "no clip" then
+            spec.clips, spec.sliders = nil, nil
+            ok, r, why = pcall(wum.render.wormPose, b.slot, spec)
+        end
+        if not (ok and r == true) and not b.poseWarned then
+            b.poseWarned = true
+            BRK.log("pose refused: %s", tostring(ok and why or r))
+        end
+        if not b.statusLogged and G.now - b.at > 2 and wum.render.wormPoseStatus then
+            b.statusLogged = true
+            local okS, st, n = pcall(wum.render.wormPoseStatus)
+            BRK.log("wormPoseStatus %s (%s draws)", tostring(okS and st), tostring(n))
+        end
+    end
+    -- the camera
+    if b.cam and not b.done then
+        local pose = BRK.camera(b, T)
+        if pose then
+            b.pose = pose
+            if not BRK.apply(pose) then b.cam = false end
+        end
+    end
+    -- the wipe out, then the end (the sim's "e" ends it on time; the end tick is the fallback)
+    if T >= b.fin - BRK.K.WIPE then BRK.wipe = max(BRK.wipe, U.smooth((T - (b.fin - BRK.K.WIPE)) / 14)) end
+    if T >= b.fin + 25 and not b.done then BRK.finish(b, "end tick") end
+end
+
+function BRK.drawWorld()
+    local sand = TX.get("sand_albedo", { wrap = "repeat" })
+    local lit = { lit = true, ambient = 0.5, cull = false }
+    for _, s in ipairs(BRK.stubs) do pcall(wum.draw.mesh, s.mesh, sand, s.m, 0xffffffff, lit) end
+    for _, f in ipairs(BRK.flying) do
+        f.m = BRK.model(f.m, f.cols[1], f.cols[2], f.cols[3], f.piv, f.at)
+        pcall(wum.draw.mesh, f.mesh, sand, f.m, 0xffffffff, lit)
+    end
+    local b = BRK.cur
+    if b and b.tube and b.hold and not b.tube.thrown and not (b.done and b.tube.kept) then
+        local h = b.hold
+        local piv = h.piv or b.tube.grip
+        local at = h.at
+        if h.lift and h.lift > 0 then at = { at[1], at[2] + h.lift * 6, at[3] } end
+        b.m = BRK.model(b.m, h.cols[1], h.cols[2], h.cols[3], piv, at)
+        pcall(wum.draw.mesh, b.tube.mesh, sand, b.m, 0xffffffff, lit)
+    end
+end
+
+function BRK.drawHud()
+    local W, H = G.sw, G.sh
+    if BRK.letter > 0.01 then
+        local bh = floor(H * 0.09 * U.smooth(BRK.letter))
+        pcall(wum.draw.hudRect, 0, 0, W, bh, U.col(0x000000, 0.92), true)
+        pcall(wum.draw.hudRect, 0, H - bh, W, H, U.col(0x000000, 0.92), true)
+    end
+    if BRK.flash > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xFFF3DA, 0.55 * BRK.flash), true) end
+    if BRK.wipe > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, U.sat(BRK.wipe)), true) end
+end
+
+-- The hourglass steps aside while the show runs (HG.update).
+function BRK.showing() return BRK.cur ~= nil or BRK.rel ~= nil end
+
+-- A look check without the sim (lua.eval @sandtide SANDTIDE_BREAK(slot, "rend"|"heave")): the whole show on any worm,
+-- timed from now as if the sim had sent the "s" line this tick. Nothing reaches the simulation; the stump and the stone
+-- stay until the match ends (SANDTIDE_BREAK() clears them).
+function SANDTIDE_BREAK(slot, tech)
+    if slot == nil then
+        for s in pairs(BRK.freed) do pcall(wum.render.wormStump, s, nil) end
+        BRK.reset()
+        return "cleared"
+    end
+    local w = G.byslot[math.tointeger(tonumber(slot) or -1) or -1]
+    if not w then return "no worm" end
+    local x, y, z = U.vx(w.pos)
+    local t = BRK.TECH[tech or "rend"] and tech or "rend"
+    local spec = ({ rend = { 330, 560 }, heave = { 300, 540 }, gnaw = { 360, 590 }, shard = { 380, 610 } })[t]
+    BRK.testId = (BRK.testId or 900) + 1
+    BRK.begin({ "s", tostring(BRK.testId), tostring(w.slot), t, tostring(G.tick), tostring(spec[1]), tostring(spec[2]),
+        string.format("%.1f", x), string.format("%.1f", y), string.format("%.1f", z), string.format("%.3f", tonumber(w.yaw) or 0),
+        tostring(w.health or 100) }, false)
+    return string.format("break-out %s on slot %d (test id %d)", t, w.slot, BRK.testId)
+end
+
+-- SANDTIDE_BRK() summarises the director's state; SANDTIDE_BONES(slot) tracks a worm and reports its tail and wrists
+-- relative to its feet in its own frame (right, up, forward), for the measured constants above.
+function SANDTIDE_BRK()
+    local b = BRK.cur
+    local fr = {}
+    for s in pairs(BRK.freed) do fr[#fr + 1] = tostring(s) .. ":" .. tostring(BRK.stumpWhy[s]) end
+    return string.format("cur=%s T=%.1f shot=%s torn=%s swapped=%s done=%s cam=%s rel=%s freed=%s stubs=%d flying=%d letter=%.2f wipe=%.2f planned=%s posed=%s",
+        b and (b.tech .. "#" .. b.id .. "@" .. b.slot) or "-", b and b.T or -1, b and tostring(b.shotName) or "-",
+        tostring(b and b.torn), tostring(b and b.swapped), tostring(b and b.done), tostring(BRK.camSet), tostring(BRK.rel ~= nil),
+        table.concat(fr, ","), #BRK.stubs, #BRK.flying, BRK.letter, BRK.wipe, tostring(b and b.planned), tostring(b and b.posed))
+end
+function SANDTIDE_BONES(slot)
+    slot = math.tointeger(tonumber(slot) or -1) or -1
+    local w = G.byslot[slot]
+    if not w then return "no worm" end
+    pcall(wum.render.wormPose, slot, { frames = 30 })
+    local ok, bones = pcall(wum.render.wormBones, slot)
+    if not ok or type(bones) ~= "table" then return "no bones yet (tracking now; ask again)" end
+    local fx, fy, fz = U.vx(bones.feet)
+    local r, _, f = BRK.frame(tonumber(w.yaw) or 0)
+    local out = {}
+    for _, k in ipairs({ "main", "tailCut", "tail", "tail2", "tail3", "head", "neck", "shoulder_left", "wrist_left", "wrist_right" }) do
+        local x, y, z = U.vx(bones[k])
+        if x then
+            local dx, dy, dz = x - fx, y - fy, z - fz
+            out[#out + 1] = string.format("%s=(%.1f %.1f %.1f)", k, dx * r[1] + dz * r[3], dy, dx * f[1] + dz * f[3])
+        end
+    end
+    return string.format("feet %.1f,%.1f,%.1f yaw %.2f: ", fx or 0, fy or 0, fz or 0, tonumber(w.yaw) or 0) .. table.concat(out, " ")
+end
+
 -------------------------------------------------------------------------------------------------------------- frame
 local function resetMatch()
     L = { have = false }
@@ -2393,6 +3609,7 @@ local function resetMatch()
     LN.reset()
     CU.reset()
     DIR.reset()
+    BRK.reset()
     BAN.big, BAN.cap = nil, nil
     AU.stopAll()
     for i = 1, PT.cap do PT.pool[i].on = false end
@@ -2449,15 +3666,17 @@ end
 
 local updateG = U.guard("update", update)
 local directorG = U.guard("director", function() DIR.update() end)
+local breakoutG = U.guard("breakout", function() BRK.update() end)
 wum.timers.every(0, function()
     pcall(AU.sweep)
     updateG()
-    if G.inMatch then directorG() end
+    if G.inMatch then directorG(); breakoutG() end
 end)
 
 wum.draw.on("world", U.guard("draw.world", function()
     if not G.inMatch then return end
     CU.drawWorld()
+    BRK.drawWorld()
 end))
 wum.draw.on("worldLate", U.guard("draw.worldLate", function()
     if not G.inMatch then return end
@@ -2467,6 +3686,7 @@ end))
 if wum.draw.hudImage and wum.draw.hudText then
     wum.draw.on("hud", U.guard("draw.hud", function()
         if not G.inMatch then return end
+        BRK.drawHud()
         BAN.draw()
         HG.draw()
     end))
@@ -2480,6 +3700,9 @@ on("Sandtide.Line", MSG.line)
 on("Sandtide.Curse", MSG.curse)
 on("melange.turnHold", MSG.hold)
 on("melange.turnHoldEnd", MSG.holdEnd)
+on("Sandtide.Break", BRK.msg)
+on("Sandtide.State", BRK.state)
+on("mod.bloodsand.state", BRK.hearBloodsand)
 on("melange.match.end", function() resetMatch() end)
 Petrify.install()
 -- A reload already stops this mod's voices (Melange does it); this only makes sure of it.
