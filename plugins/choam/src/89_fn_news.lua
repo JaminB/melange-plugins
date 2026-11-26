@@ -187,6 +187,19 @@ do
     return (panel.sec.label or "") .. "  " .. (panel.fn == "CN" and "Company news" or "News")
   end
 
+  -- Read-only: what panel i lists, as plain data (the harness reads it). {n, sources = {name = count}, first, status}.
+  function CHOAM.news(i)
+    local st = ST["p" .. tostring(i or 1)]
+    if not st or not st.items then return {n = 0, loading = st and st.loading or false, err = st and st.err} end
+    local out = {n = #st.items, sources = {}, first = st.items[1] and st.items[1].title, status = st.status,
+      links = 0, loading = st.loading}
+    for _, it in ipairs(st.items) do
+      out.sources[it.source or "?"] = (out.sources[it.source or "?"] or 0) + 1
+      if it.linkId then out.links = out.links + 1 end
+    end
+    return out
+  end
+
   for _, name in ipairs{"N", "CN", "TOP"} do
     FN.register(name, {subscribe = subscribe, unsubscribe = unsubscribe, draw = drawNews, caption = caption,
       onKey = function(panel, action) return FN.scrollKey(panel, action) end})

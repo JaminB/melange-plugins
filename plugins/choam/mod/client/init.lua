@@ -5992,6 +5992,18 @@ do
     caption = function() return "HOUSE  Game board" end,
   })
 
+  -- Read-only: the board as plain data (the harness compares it with wum.game.worms). Samples the game first.
+  function CHOAM.house()
+    HOUSE.sample(true)
+    local out = {turn = m.turn, houses = {}}
+    for _, slot in ipairs(m.order) do
+      local h = m.houses[slot]
+      out.houses[#out.houses + 1] = {slot = slot, sym = h.sym, name = h.name, price = h.last, start = h.start,
+        volume = h.volume, spark = h.spark, flashed = h.flashAt ~= nil}
+    end
+    return out
+  end
+
   wum.events.on("melange.turn", U.guard("house.turn", function(ev)
     if type(ev) == "table" and ev.index then HOUSE.turnStarted(ev.index, ev.team) end
   end))
@@ -6188,6 +6200,19 @@ do
   local function caption(panel)
     if panel.fn == "TOP" or not panel.sec then return "TOP  Top news" end
     return (panel.sec.label or "") .. "  " .. (panel.fn == "CN" and "Company news" or "News")
+  end
+
+  -- Read-only: what panel i lists, as plain data (the harness reads it). {n, sources = {name = count}, first, status}.
+  function CHOAM.news(i)
+    local st = ST["p" .. tostring(i or 1)]
+    if not st or not st.items then return {n = 0, loading = st and st.loading or false, err = st and st.err} end
+    local out = {n = #st.items, sources = {}, first = st.items[1] and st.items[1].title, status = st.status,
+      links = 0, loading = st.loading}
+    for _, it in ipairs(st.items) do
+      out.sources[it.source or "?"] = (out.sources[it.source or "?"] or 0) + 1
+      if it.linkId then out.links = out.links + 1 end
+    end
+    return out
   end
 
   for _, name in ipairs{"N", "CN", "TOP"} do
