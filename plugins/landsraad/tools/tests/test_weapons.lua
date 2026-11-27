@@ -340,6 +340,28 @@ do
   H.noErrors(mock, "peer")
 end
 
+-- 11b. the lobby hands a peer the RESOLVED document: every weapon as [ammo, crate, delay] (core rules::Resolve)
+do
+  local _, mock, ns = openWeapons(function(wm, m)
+    m.rules.lobby(false, {format = "melange-rules-1", resolved = 1, mode = "vanilla/FE.Scheme.Standard",
+      schemeName = "FE.Scheme.Standard",
+      weapons = {Bazooka = {0, 8, 0}, Grenade = {-1, 8, 3}, Sheep = {1, 3, 0}}},
+      {{id = 1, name = "Host", owner = true, ack = "ok"}, {id = 2, name = "Me", self = true, ack = "ok"}})
+  end)
+  mock.frames(10)
+  local WPN, doc = ns.WPN, ns.ST.view()
+  local a, c, d = WPN.effective(doc, row(ns, "Bazooka"))
+  check(a == 0 and c == 8 and d == 0, "a resolved entry's ammo shows (Bazooka off), not the mode's base")
+  check(WPN.value(doc, row(ns, "Grenade"), "delay") == 3 and WPN.value(doc, row(ns, "Grenade"), "ammo") == -1,
+    "a resolved delay and infinite ammo show")
+  check(WPN.isChanged(doc, row(ns, "Bazooka")), "a resolved value that differs from the base counts as changed")
+  check(not WPN.isChanged(doc, row(ns, "Sheep")), "a resolved entry equal to the base is not a change")
+  check(WPN.rowMatches(row(ns, "Bazooka"), doc, "", "off") and not WPN.rowMatches(row(ns, "Grenade"), doc, "", "off")
+    and WPN.rowMatches(row(ns, "Grenade"), doc, "", "delayed"), "the Off and Delayed filters read the resolved values")
+  check(WPN.effective(doc, row(ns, "Bazooka")) == 0, "the field view is stable across frames")
+  H.noErrors(mock, "peer-resolved")
+end
+
 -- 12. the selection follows the keys down the grid
 do
   local _, mock, ns = openWeapons()

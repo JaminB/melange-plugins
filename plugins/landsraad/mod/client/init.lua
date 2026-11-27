@@ -3945,10 +3945,24 @@ do
 
   ---------------------------------------------------------------- reading and writing a document
 
+  -- A resolved document (what a peer reads from the lobby) writes every weapon as [ammo, crate, delay]; the authoring
+  -- form writes {ammo, crate, delay}. Read both: a peer's grid used to show the mode's base values for the host's
+  -- resolved weapons. The field view of an array is made once per array table.
+  local asFields = setmetatable({}, {__mode = "k"})
+
   local function entry(doc, key)
     local w = type(doc) == "table" and doc.weapons
     local e = type(w) == "table" and w[key]
-    return type(e) == "table" and e or nil
+    if type(e) ~= "table" then return nil end
+    if e[1] ~= nil and e.ammo == nil and e.crate == nil and e.delay == nil then
+      local f = asFields[e]
+      if not f then
+        f = {ammo = e[1], crate = e[2], delay = e[3]}
+        asFields[e] = f
+      end
+      return f
+    end
+    return e
   end
 
   local function isMystery(row) return row.kind == "mystery" end
