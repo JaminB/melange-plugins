@@ -140,7 +140,8 @@ do
   -- Rows for people from a change list: {label, from, to, kind, change, n, names}. A mode, scheme or setting change
   -- is one row each and comes first. Weapon changes that give minGroup (3) or more weapons the same value of the same
   -- field are one row ("12 weapons: delay", names = theirs, from = the old value when they shared one), so "melee
-  -- only for three turns" reads as two lines instead of forty. Returns the rows and the counts by kind.
+  -- only for three turns" reads as two lines instead of forty; the biggest groups come first, single weapons last.
+  -- Returns the rows and the counts by kind.
   function ST.condense(list, minGroup)
     minGroup = minGroup or 3
     local rows, groups, order = {}, {}, {}
@@ -168,6 +169,12 @@ do
         rows[#rows + 1] = rowOf(c)
       end
     end
+    -- the groups that tell most come first (the biggest; ties keep the order of the list)
+    for i, g in ipairs(order) do g.at = i end
+    table.sort(order, function(x, y)
+      if #x.items ~= #y.items then return #x.items > #y.items end
+      return x.at < y.at
+    end)
     for _, g in ipairs(order) do
       if #g.items >= minGroup then
         local first = rowOf(g.items[1])

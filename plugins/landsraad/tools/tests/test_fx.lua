@@ -172,6 +172,78 @@ do
   H.noErrors(mock, "peer story")
 end
 
+-- 6b. the host turning its rules on or off is told as that; a peer's footer has no buttons it can never use
+do
+  local none = {inLobby = true, owner = false, hash16 = "", members = MEMBERS, holding = false, status = ""}
+  local wum, mock, ns = H.load(function(_, m) m.rules.lobbyTable = none end)
+  mock.frames(30)
+  check(ns.LOBBY.isPeer() and not ns.LOBBY.hasRules(), "a peer in a lobby without rules")
+  local function lastToast()
+    local t = ns.MAIN.toasts()
+    return t[#t] and t[#t].text or nil
+  end
+  mock.rules.lobby(false, {format = FORMAT, mode = "sandtide/sandworms"}, MEMBERS)
+  mock.frames(30)
+  check(lastToast() == "Host turned its rules on: Sandworms, the mode's own values", "rules on, no changes: " .. tostring(lastToast()))
+  mock.rules.lobbyTable = none
+  mock.frames(30)
+  check(lastToast() == "Host turned its rules off: the standard rules apply", "rules off: " .. tostring(lastToast()))
+  mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 150, TurnTime = 20000}}, MEMBERS)
+  mock.frames(30)
+  check(lastToast() == "Host turned its rules on: Standard, 2 changes: Turn time 20 s, Worm health 150 hp",
+    "rules on with changes: " .. tostring(lastToast()))
+  open(mock)
+  check(H.region(mock, "shell.reset") == nil and H.region(mock, "shell.revert") == nil, "a peer's footer has no Reset or Revert button")
+  check(H.region(mock, "shell.active") ~= nil and H.drawn(mock, "The host's rules apply"), "it still says whose rules apply")
+  -- opening the panel took the host's-change toast away, and a change under the open panel makes none: the panel
+  -- itself tells it
+  local function hostToasts()
+    local n = 0
+    for _, t in ipairs(ns.MAIN.toasts()) do if t.id == "host-changed" then n = n + 1 end end
+    return n
+  end
+  check(hostToasts() == 0, "the open panel has no host-changed toast over it")
+  mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 200, TurnTime = 20000}}, MEMBERS)
+  mock.frames(30)
+  local told = H.drawn(mock, "New from the host:")
+  -- (this player last looked while the host played Sandworms: the footer names the mode, not each value it moved)
+  check(hostToasts() == 0 and told == "New from the host: the mode is now Standard (2 changes)",
+    "a change under the open panel is told by the footer, not a toast: " .. tostring(told))
+  key(mock, "ESCAPE")
+  mock.frame()
+  open(mock)
+  mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 250, TurnTime = 20000}}, MEMBERS)
+  mock.frames(30)
+  told = H.drawn(mock, "New from the host:")
+  check(hostToasts() == 0 and told == "New from the host: Worm health 250 hp", "and a value changed in the same mode by its name: " .. tostring(told))
+  -- any other toast sits under the open panel, never over it
+  ns.MAIN.toast("something else", "info", 5000)
+  mock.frames(20)
+  local _, _, _, py1 = ns.SHELL.rect(ns.SHELL.scale())
+  local ty
+  for _, c in ipairs(mock.drawOf("hudText")) do
+    if c.args[3] == "something else" then ty = c.args[2] end
+  end
+  check(ty ~= nil and ty >= py1, "a toast is drawn under the open panel: " .. tostring(ty) .. " >= " .. py1)
+  H.noErrors(mock, "on and off")
+end
+
+-- 6c. condensed rows: the biggest group first, single weapons last
+do
+  local _, mock, ns = H.load()
+  local list = {
+    {kind = "weapon", key = "Airstrike", field = "delay", from = 4, to = 6},
+    {kind = "weapon", key = "Bazooka", field = "delay", from = 0, to = 1},
+    {kind = "weapon", key = "Grenade", field = "delay", from = 0, to = 1},
+    {kind = "weapon", key = "Sheep", field = "delay", from = 0, to = 1},
+  }
+  local rows = ns.ST.condense(list)
+  check(#rows == 2 and rows[1].n == 3 and rows[1].label == "3 weapons: delay" and rows[1].from == "Now" and rows[2].label == "Air Strike delay",
+    "the group of three comes before the single weapon that the list names first: " .. tostring(rows[1].label))
+  check(ns.ST.changesLine(list, 1) == "3 weapons: delay Turn 2, +1 more", "and leads the one-line form: " .. ns.ST.changesLine(list, 1))
+  H.noErrors(mock, "condense order")
+end
+
 -- 7. Landsraad's own settings show under the labels of its spice.json; another plugin's keep their keys
 do
   local wum, mock, ns = H.load(function(w)

@@ -79,7 +79,16 @@ do
     max = max or 2
     local t = newText[max]
     if not t then
-      t = ST.changesLine(newList, max)
+      local d = LOBBY.doc()
+      if d and baseline and d.mode ~= baseline.mode then
+        -- another mode moves most values through its defaults: say the mode, not each value it moved
+        local m = ST.mode(d.mode)
+        local _, own = ST.changes(d)
+        t = string.format("the mode is now %s (%s)", m and m.title or tostring(d.mode),
+          own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
+      else
+        t = ST.changesLine(newList, max)
+      end
       newText[max] = t
     end
     return t
@@ -102,7 +111,16 @@ do
     local list, n
     if prev then list, n = ST.changes(cur, prev) else list, n = ST.changes(cur) end
     local text
-    if prev and cur.mode ~= prev.mode then
+    if not prev then
+      -- the host had no rules in use before: say that they are on now, and how far from the mode's own values
+      local m = ST.mode(cur.mode)
+      local title = m and m.title or tostring(cur.mode)
+      if n == 0 or not list[1] then
+        text = string.format("Host turned its rules on: %s, the mode's own values", title)
+      else
+        text = string.format("Host turned its rules on: %s, %d change%s: %s", title, n, n == 1 and "" or "s", (ST.changesLine(list, 2)))
+      end
+    elseif cur.mode ~= prev.mode then
       -- a new mode changes most values through its defaults: say what the host picked, not each value it moved
       local m = ST.mode(cur.mode)
       local _, own = ST.changes(cur)
@@ -152,7 +170,14 @@ do
       prevHash, prevDoc = hash, s.doc and U.copy(s.doc) or nil
       if baseline == nil and not SHELL.isOpen() then baseline = before end
       newFor = nil
-      if LOBBY.isPeer() and s.doc and CFG.get("peerToast") then hostChanged(before, s.doc) end
+      -- (not over the open panel: there the footer and the marks tell what changed)
+      if LOBBY.isPeer() and CFG.get("peerToast") and not SHELL.isOpen() then
+        if s.doc then
+          hostChanged(before, s.doc)
+        elseif before then
+          toast{id = "host-changed", text = "Host turned its rules off: the standard rules apply", kind = "info", life = 8000}
+        end
+      end
       U.emit("lobby.changed")
     end
     return true

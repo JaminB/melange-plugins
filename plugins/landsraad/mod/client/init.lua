@@ -2832,7 +2832,8 @@ do
   -- Rows for people from a change list: {label, from, to, kind, change, n, names}. A mode, scheme or setting change
   -- is one row each and comes first. Weapon changes that give minGroup (3) or more weapons the same value of the same
   -- field are one row ("12 weapons: delay", names = theirs, from = the old value when they shared one), so "melee
-  -- only for three turns" reads as two lines instead of forty. Returns the rows and the counts by kind.
+  -- only for three turns" reads as two lines instead of forty; the biggest groups come first, single weapons last.
+  -- Returns the rows and the counts by kind.
   function ST.condense(list, minGroup)
     minGroup = minGroup or 3
     local rows, groups, order = {}, {}, {}
@@ -2860,6 +2861,12 @@ do
         rows[#rows + 1] = rowOf(c)
       end
     end
+    -- the groups that tell most come first (the biggest; ties keep the order of the list)
+    for i, g in ipairs(order) do g.at = i end
+    table.sort(order, function(x, y)
+      if #x.items ~= #y.items then return #x.items > #y.items end
+      return x.at < y.at
+    end)
     for _, g in ipairs(order) do
       if #g.items >= minGroup then
         local first = rowOf(g.items[1])
@@ -3370,7 +3377,8 @@ do
       W.isOpen("shell.preset")
     end
     local _, n = ST.changes(view)
-    local cx, dot = px + 736 * s, 12 * s
+    -- (a peer has no preset button: its count sits next to the title and has room for "(3 new)")
+    local cx, dot = px + (ro and 470 or 736) * s, 12 * s
     -- the dot swells for a moment when the count changes
     local bump = FX.flash("shell.count", n) * 5 * s
     SKIN.rect(cx - bump, py + 28 * s - bump, cx + dot + bump, py + 28 * s + dot + bump, n > 0 and C.gold or C.light2)
@@ -3380,7 +3388,7 @@ do
       if fresh > 0 then ctext = ctext .. " (" .. fresh .. " new)" end
     end
     SKIN.text(cx + 20 * s, py + 14 * s, ctext, 19 * s, n > 0 and C.gold or C.cream,
-      {kind = "display", vcenter = 44 * s, maxWidth = 170 * s})
+      {kind = "display", vcenter = 44 * s, maxWidth = (ro and 440 or 170) * s})
     if LOBBY.inLobby() then
       local a, m = LOBBY.agreed()
       SKIN.badge(px + 940 * s, py + 22 * s, "Agreed " .. a .. "/" .. m, 17 * s, a == m and C.ok or C.warn)
@@ -3445,12 +3453,15 @@ do
   local function drawFooter(px, py, s, ro)
     local y0, y1 = py + 736 * s, py + 784 * s
     local _, n = ST.changes(ST.view())
-    if W.button("shell.reset", px + 28 * s, y0, px + 198 * s, y1, "Reset to mode", {size = 18 * s, enabled = not ro and n > 0}) then
-      ST.resetToMode()
-    end
-    if W.button("shell.revert", px + 208 * s, y0, px + 398 * s, y1, "Revert to preset",
-      {size = 18 * s, enabled = not ro and ST.preset ~= nil}) then
-      ST.revertPreset()
+    -- a peer can never reset or revert: its footer is the story of what the host changed instead
+    if not ro then
+      if W.button("shell.reset", px + 28 * s, y0, px + 198 * s, y1, "Reset to mode", {size = 18 * s, enabled = n > 0}) then
+        ST.resetToMode()
+      end
+      if W.button("shell.revert", px + 208 * s, y0, px + 398 * s, y1, "Revert to preset",
+        {size = 18 * s, enabled = ST.preset ~= nil}) then
+        ST.revertPreset()
+      end
     end
     local text, rgb
     local st, lob = ST.statusLine(), LOBBY.state()
@@ -3461,14 +3472,18 @@ do
     elseif ro and AI.ui and AI.ui.peerBanner() then
       text, rgb = AI.ui.peerBanner(), C.title
     elseif ro then
-      local fresh = LOBBY.newLine and LOBBY.newLine(2)
+      local fresh = LOBBY.newLine and LOBBY.newLine(3)
       if fresh then text, rgb = "New from the host: " .. fresh, C.title
       else text, rgb = "Read-only: the host decides these rules.", C.gold end
     else
       local m = ST.viewMode()
       text, rgb = countText(n) .. " from " .. (m and m.title or "the mode") .. ".", C.cream
     end
-    SKIN.text(px + 416 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 570 * s})
+    if ro then
+      SKIN.text(px + 32 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 950 * s})
+    else
+      SKIN.text(px + 416 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 570 * s})
+    end
     local on = ST.isActive()
     local label = ro and "The host's rules apply" or ("Use these rules: " .. (on and "ON" or "OFF"))
     if W.button("shell.active", px + 1000 * s, y0, px + 1252 * s, y1, label, {size = 18 * s, enabled = not ro, on = on}) then
@@ -7286,7 +7301,16 @@ do
     max = max or 2
     local t = newText[max]
     if not t then
-      t = ST.changesLine(newList, max)
+      local d = LOBBY.doc()
+      if d and baseline and d.mode ~= baseline.mode then
+        -- another mode moves most values through its defaults: say the mode, not each value it moved
+        local m = ST.mode(d.mode)
+        local _, own = ST.changes(d)
+        t = string.format("the mode is now %s (%s)", m and m.title or tostring(d.mode),
+          own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
+      else
+        t = ST.changesLine(newList, max)
+      end
       newText[max] = t
     end
     return t
@@ -7309,7 +7333,16 @@ do
     local list, n
     if prev then list, n = ST.changes(cur, prev) else list, n = ST.changes(cur) end
     local text
-    if prev and cur.mode ~= prev.mode then
+    if not prev then
+      -- the host had no rules in use before: say that they are on now, and how far from the mode's own values
+      local m = ST.mode(cur.mode)
+      local title = m and m.title or tostring(cur.mode)
+      if n == 0 or not list[1] then
+        text = string.format("Host turned its rules on: %s, the mode's own values", title)
+      else
+        text = string.format("Host turned its rules on: %s, %d change%s: %s", title, n, n == 1 and "" or "s", (ST.changesLine(list, 2)))
+      end
+    elseif cur.mode ~= prev.mode then
       -- a new mode changes most values through its defaults: say what the host picked, not each value it moved
       local m = ST.mode(cur.mode)
       local _, own = ST.changes(cur)
@@ -7359,7 +7392,14 @@ do
       prevHash, prevDoc = hash, s.doc and U.copy(s.doc) or nil
       if baseline == nil and not SHELL.isOpen() then baseline = before end
       newFor = nil
-      if LOBBY.isPeer() and s.doc and CFG.get("peerToast") then hostChanged(before, s.doc) end
+      -- (not over the open panel: there the footer and the marks tell what changed)
+      if LOBBY.isPeer() and CFG.get("peerToast") and not SHELL.isOpen() then
+        if s.doc then
+          hostChanged(before, s.doc)
+        elseif before then
+          toast{id = "host-changed", text = "Host turned its rules off: the standard rules apply", kind = "info", life = 8000}
+        end
+      end
       U.emit("lobby.changed")
     end
     return true
@@ -7486,8 +7526,15 @@ do
     end
     local s = SKIN.s
     local ww = select(1, wum.render.windowSize())
-    local y = 20 * s
+    -- below the core's own notices at the top of the window: both tell of the host's change at the same moment
+    local y = 78 * s
     local h, size = 46 * s, 17 * s
+    if SHELL.isOpen() then
+      -- never over the open panel: under it (or on the window's bottom edge when the panel leaves no room)
+      local _, wh = wum.render.windowSize()
+      local _, _, _, py1 = SHELL.rect(s)
+      y = math.min(py1 + 10 * s, wh - h - 4 * s)
+    end
     for i = 1, math.min(#toasts, MAX_TOASTS) do
       local t = toasts[i]
       local left = (t.life or TOAST_MS) - (now - t.at)
@@ -7496,7 +7543,8 @@ do
       -- a new toast drops in from above (and the ones under it follow)
       local drop = 1 - SHELL.fx.ease(t.at, 220)
       if drop > 0 then y = y - drop * 18 * s end
-      local tw = math.min(SKIN.measure(t.text, size, "display"), ww * 0.6)
+      -- (the measure is cached at half-pixel sizes: a little room keeps a long text from being cut by a pixel)
+      local tw = math.min(SKIN.measure(t.text, size, "display") * 1.02 + 2 * s, ww * 0.7)
       local bws, bw = {}, 0
       for j, act in ipairs(t.actions or {}) do
         bws[j] = SKIN.measure(act[1], 15 * s, "display") + 36 * s
@@ -7539,6 +7587,10 @@ do
   U.on("shell.open", function(open)
     if open then
       focusOn()
+      -- the open panel tells what the host changed: its toast has done its work
+      for i = #toasts, 1, -1 do
+        if toasts[i].id == "host-changed" then table.remove(toasts, i) end
+      end
     else
       W.closePopover()
       focusOff()

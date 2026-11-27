@@ -50,8 +50,15 @@ do
     end
     local s = SKIN.s
     local ww = select(1, wum.render.windowSize())
-    local y = 20 * s
+    -- below the core's own notices at the top of the window: both tell of the host's change at the same moment
+    local y = 78 * s
     local h, size = 46 * s, 17 * s
+    if SHELL.isOpen() then
+      -- never over the open panel: under it (or on the window's bottom edge when the panel leaves no room)
+      local _, wh = wum.render.windowSize()
+      local _, _, _, py1 = SHELL.rect(s)
+      y = math.min(py1 + 10 * s, wh - h - 4 * s)
+    end
     for i = 1, math.min(#toasts, MAX_TOASTS) do
       local t = toasts[i]
       local left = (t.life or TOAST_MS) - (now - t.at)
@@ -60,7 +67,8 @@ do
       -- a new toast drops in from above (and the ones under it follow)
       local drop = 1 - SHELL.fx.ease(t.at, 220)
       if drop > 0 then y = y - drop * 18 * s end
-      local tw = math.min(SKIN.measure(t.text, size, "display"), ww * 0.6)
+      -- (the measure is cached at half-pixel sizes: a little room keeps a long text from being cut by a pixel)
+      local tw = math.min(SKIN.measure(t.text, size, "display") * 1.02 + 2 * s, ww * 0.7)
       local bws, bw = {}, 0
       for j, act in ipairs(t.actions or {}) do
         bws[j] = SKIN.measure(act[1], 15 * s, "display") + 36 * s
@@ -103,6 +111,10 @@ do
   U.on("shell.open", function(open)
     if open then
       focusOn()
+      -- the open panel tells what the host changed: its toast has done its work
+      for i = #toasts, 1, -1 do
+        if toasts[i].id == "host-changed" then table.remove(toasts, i) end
+      end
     else
       W.closePopover()
       focusOff()

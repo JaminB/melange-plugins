@@ -465,7 +465,8 @@ do
       W.isOpen("shell.preset")
     end
     local _, n = ST.changes(view)
-    local cx, dot = px + 736 * s, 12 * s
+    -- (a peer has no preset button: its count sits next to the title and has room for "(3 new)")
+    local cx, dot = px + (ro and 470 or 736) * s, 12 * s
     -- the dot swells for a moment when the count changes
     local bump = FX.flash("shell.count", n) * 5 * s
     SKIN.rect(cx - bump, py + 28 * s - bump, cx + dot + bump, py + 28 * s + dot + bump, n > 0 and C.gold or C.light2)
@@ -475,7 +476,7 @@ do
       if fresh > 0 then ctext = ctext .. " (" .. fresh .. " new)" end
     end
     SKIN.text(cx + 20 * s, py + 14 * s, ctext, 19 * s, n > 0 and C.gold or C.cream,
-      {kind = "display", vcenter = 44 * s, maxWidth = 170 * s})
+      {kind = "display", vcenter = 44 * s, maxWidth = (ro and 440 or 170) * s})
     if LOBBY.inLobby() then
       local a, m = LOBBY.agreed()
       SKIN.badge(px + 940 * s, py + 22 * s, "Agreed " .. a .. "/" .. m, 17 * s, a == m and C.ok or C.warn)
@@ -540,12 +541,15 @@ do
   local function drawFooter(px, py, s, ro)
     local y0, y1 = py + 736 * s, py + 784 * s
     local _, n = ST.changes(ST.view())
-    if W.button("shell.reset", px + 28 * s, y0, px + 198 * s, y1, "Reset to mode", {size = 18 * s, enabled = not ro and n > 0}) then
-      ST.resetToMode()
-    end
-    if W.button("shell.revert", px + 208 * s, y0, px + 398 * s, y1, "Revert to preset",
-      {size = 18 * s, enabled = not ro and ST.preset ~= nil}) then
-      ST.revertPreset()
+    -- a peer can never reset or revert: its footer is the story of what the host changed instead
+    if not ro then
+      if W.button("shell.reset", px + 28 * s, y0, px + 198 * s, y1, "Reset to mode", {size = 18 * s, enabled = n > 0}) then
+        ST.resetToMode()
+      end
+      if W.button("shell.revert", px + 208 * s, y0, px + 398 * s, y1, "Revert to preset",
+        {size = 18 * s, enabled = ST.preset ~= nil}) then
+        ST.revertPreset()
+      end
     end
     local text, rgb
     local st, lob = ST.statusLine(), LOBBY.state()
@@ -556,14 +560,18 @@ do
     elseif ro and AI.ui and AI.ui.peerBanner() then
       text, rgb = AI.ui.peerBanner(), C.title
     elseif ro then
-      local fresh = LOBBY.newLine and LOBBY.newLine(2)
+      local fresh = LOBBY.newLine and LOBBY.newLine(3)
       if fresh then text, rgb = "New from the host: " .. fresh, C.title
       else text, rgb = "Read-only: the host decides these rules.", C.gold end
     else
       local m = ST.viewMode()
       text, rgb = countText(n) .. " from " .. (m and m.title or "the mode") .. ".", C.cream
     end
-    SKIN.text(px + 416 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 570 * s})
+    if ro then
+      SKIN.text(px + 32 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 950 * s})
+    else
+      SKIN.text(px + 416 * s, y0, text, 18 * s, rgb, {vcenter = y1 - y0, maxWidth = 570 * s})
+    end
     local on = ST.isActive()
     local label = ro and "The host's rules apply" or ("Use these rules: " .. (on and "ON" or "OFF"))
     if W.button("shell.active", px + 1000 * s, y0, px + 1252 * s, y1, label, {size = 18 * s, enabled = not ro, on = on}) then
