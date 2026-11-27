@@ -261,13 +261,18 @@ do
   check(S.draft and S.draft.scheme.WormHealth == 40 and S.status == "", "draft holds the proposal; status cleared")
   check(call("proposal_status", {id = 2}).status == "accepted" and call("proposal_status", {id = 2}).note == "good", "status accepted with the note")
   check(select(1, ns.AI.accept(2)) == false, "cannot accept twice")
+  local after = call("get_rules", {which = "proposal"})
+  check(after.exists == false and after.rev == 0 and after.draftRev == 1 and after.doc.scheme.WormHealth == 40,
+    "an accepted proposal is spent: the next edit starts from the new draft")
   -- reject
-  call("proposal_patch", {baseRev = 2, ops = {{op = "replace", path = "/scheme/WormHealth", value = 30}}})
+  check(call("proposal_patch", {baseRev = 0, ops = {{op = "replace", path = "/scheme/WormHealth", value = 30}}}).ok, "edit after accept")
   local p3 = call("propose", {title = "Third", summary = "y"})
   check(ns.AI.reject(p3.id, "no") == true and call("proposal_status", {id = p3.id}).status == "rejected", "reject")
+  check(call("get_rules", {which = "proposal"}).rev == 1, "a rejected proposal stays for a refine")
   -- accept after the host edited the draft meanwhile: conflict
-  call("proposal_patch", {baseRev = 2, ops = {{op = "replace", path = "/scheme/WormHealth", value = 20}}})
+  check(call("proposal_patch", {baseRev = 1, ops = {{op = "replace", path = "/scheme/WormHealth", value = 20}}}).ok, "refine")
   local p4 = call("propose", {title = "Fourth", summary = "z"})
+  check(p4.ok and p4.status == "awaiting-host", "the refined proposal is sent")
   S.draftRev = S.draftRev + 1
   local a4, code = ns.AI.accept(p4.id)
   check(a4 == false and code == "conflict", "accept conflicts when the host's draft moved")
@@ -307,6 +312,44 @@ do
   local before = S2.draftRev
   local r4 = call2("propose", {title = "Direct 4", summary = "s"})
   check(r4.status == "not-host" and S2.draftRev == before, "direct: a guest gets not-host")
+end
+
+-- 7c. va-27 gate r2: an in-lobby Accept and Undo moved the draft to rev 2; an external MCP client then sent a whole
+-- document with proposal_set (no discard first) and proposed it. The host's Accept must apply it.
+do
+  local _, _, ns, S, call = load()
+  S.lobby = {inLobby = true, owner = true, doc = {format = "melange-rules-1", mode = "vanilla/FE.Scheme.Standard"}}
+  -- a leftover proposal from an earlier session, started when the draft was at rev 0
+  check(call("proposal_patch", {baseRev = 0, ops = {{op = "add", path = "/scheme", value = {TurnTime = 30000}}}}).ok, "leftover edit")
+  check(call("get_rules", {which = "proposal"}).stale == nil, "a proposal on the current draft is not stale")
+  S.draft, S.draftRev = {format = "melange-rules-1", mode = "vanilla/FE.Scheme.Standard", scheme = {TurnTime = 30000}}, 2
+  local g = call("get_rules", {which = "proposal"})
+  check(g.exists and g.stale == true and g.draftRev == 0 and g.message, "a proposal the draft moved past says stale")
+  check(call("overview").proposal.stale == true, "overview says stale too")
+  -- a patch of the stale proposal is refused at propose, where the AI can still act on it
+  check(call("proposal_patch", {baseRev = g.rev, ops = {{op = "add", path = "/scheme/WormHealth", value = 60}}}).ok, "patch of a stale proposal")
+  local sp = call("propose", {title = "Stale", summary = "s"})
+  check(sp.ok == false and sp.status == "conflict" and sp.draftRev == 2 and ns.AI.pending() == nil, "propose refuses a stale proposal: " .. tostring(sp.status))
+  -- the external client replaces the whole document without discarding first
+  local cur = call("get_rules", {which = "proposal"})
+  local doc = {format = "melange-rules-1", mode = "vanilla/FE.Scheme.Standard", scheme = {WormHealth = 50}, weapons = {["*"] = {delay = 3}}}
+  local set = call("proposal_set", {doc = doc, baseRev = cur.rev})
+  check(set.ok and set.rev == cur.rev + 1, "proposal_set over the leftover")
+  local after = call("get_rules", {which = "proposal"})
+  check(after.draftRev == 2 and after.stale == nil, "a whole new document starts from the current draft: draftRev " .. tostring(after.draftRev))
+  local p = call("propose", {title = "External", summary = "50 hp, melee first"})
+  check(p.ok and p.status == "awaiting-host", "proposed")
+  local ok, rev = ns.AI.accept(p.id)
+  check(ok == true and rev == 3 and S.draft.scheme.WormHealth == 50, "the host's Accept applies it: " .. tostring(rev))
+  -- preset_load is a whole new document too
+  call("proposal_patch", {baseRev = 0, ops = {{op = "add", path = "/scheme", value = {WormHealth = 70}}}})
+  check(call("preset_save", {title = "Seventy"}).ok, "preset saved")
+  S.draftRev = S.draftRev + 1
+  check(call("get_rules", {which = "proposal"}).stale == true, "stale again after a host edit")
+  local l = call("preset_load", {id = "seventy"})
+  check(l.ok and call("get_rules", {which = "proposal"}).stale == nil, "preset_load starts from the current draft")
+  local p2 = call("propose", {title = "Preset", summary = "s"})
+  check(p2.ok and ns.AI.accept(p2.id) == true and S.draft.scheme.WormHealth == 70, "a loaded preset is accepted")
 end
 
 -- 8. presets

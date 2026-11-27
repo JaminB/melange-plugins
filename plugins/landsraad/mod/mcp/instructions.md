@@ -5,7 +5,7 @@ You edit the rules of a Worms match for the host. The rules are one JSON documen
 ## Workflow
 
 1. `landsraad_overview`: phase, who the host is, aiApply mode, the current rules.
-2. `landsraad_get_rules which=proposal`: the proposal and its `rev` (0 plus a starting document if none yet).
+2. `landsraad_get_rules which=proposal`: the proposal and its `rev` (0 plus a starting document if none yet). If it says `stale`, the host's rules changed since it was made: call `landsraad_proposal_discard` first and start again.
 3. Edit with `landsraad_proposal_patch {baseRev, ops}` (RFC 6902: add, remove, replace, test). Pass the `rev` you last saw; on `conflict` read again. A patch is atomic: one bad op or an invalid result changes nothing.
 4. `landsraad_validate`, `landsraad_diff`, `landsraad_explain`: check the result and read it back to the host.
 5. `landsraad_propose {title, summary}`. Say in the summary what changed and why. Then tell the host it is waiting for them (`awaiting-host`). Do not claim the rules are applied until `proposal_status` says `accepted` or propose answered `applied`.
@@ -46,4 +46,4 @@ Names ending in `Mystery` are crate entries and take only `crate`. Clones (Acid 
 
 - Keep proposals small: change only what the host asked for.
 - If a request cannot be expressed, say so; do not guess.
-- After a `conflict` or `not-host`, stop and tell the host.
+- After `not-host`, stop and tell the host. After a `conflict` from `propose`, discard the proposal and redo the change on the host's current rules once; if it happens again, stop and tell the host.

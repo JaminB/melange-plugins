@@ -41,7 +41,7 @@
     {
       "name": "get_rules",
       "title": "Read a rules document",
-      "description": "Returns {doc, rev?, hash16?, exists}. which 'lobby': the rules the lobby is using (the host's, read only for guests). 'draft': the host's working rules and their revision. 'proposal': the AI proposal and its revision (rev 0 and a starting document when there is none yet; start from it). 'preset': a saved preset, by 'id' (its slug from presets_list).",
+      "description": "Returns {doc, rev?, hash16?, exists}. which 'lobby': the rules the lobby is using (the host's, read only for guests). 'draft': the host's working rules and their revision. 'proposal': the AI proposal and its revision (rev 0 and a starting document when there is none yet; start from it). A stored proposal that the host's rules moved past says stale: true; discard it or replace it whole. 'preset': a saved preset, by 'id' (its slug from presets_list).",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -134,7 +134,7 @@
     {
       "name": "proposal_set",
       "title": "Replace the proposal",
-      "description": "Replaces the whole proposal with a document. It must be valid (see validate); otherwise nothing changes. Optional baseRev gives the same conflict check as proposal_patch. Does not change the host's rules; use propose for that.",
+      "description": "Replaces the whole proposal with a document. It must be valid (see validate); otherwise nothing changes. The new document starts from the host's current rules revision. Optional baseRev gives the same conflict check as proposal_patch. Does not change the host's rules; use propose for that.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -176,7 +176,7 @@
     {
       "name": "preset_load",
       "title": "Load a preset into the proposal",
-      "description": "Replaces the proposal with a saved preset (by slug). The host's rules do not change until propose is accepted.",
+      "description": "Replaces the proposal with a saved preset (by slug); like proposal_set, it starts from the host's current rules revision. The host's rules do not change until propose is accepted.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -207,7 +207,7 @@
     {
       "name": "propose",
       "title": "Propose the rules to the host",
-      "description": "Sends the proposal to the host. With the host's aiApply=confirm (the default) the result is status 'awaiting-host' and a proposal id: the host sees a summary and accepts or rejects it, and nothing changes until then. With aiApply=direct the host's draft is set at once (status 'applied'). Tell the host what you changed. A stale host draft gives status 'conflict'. Poll proposal_status with the id.",
+      "description": "Sends the proposal to the host. With the host's aiApply=confirm (the default) the result is status 'awaiting-host' and a proposal id: the host sees a summary and accepts or rejects it, and nothing changes until then. With aiApply=direct the host's draft is set at once (status 'applied'). Tell the host what you changed. A proposal started before the host's rules last changed gives status 'conflict' (discard it and start again). Poll proposal_status with the id.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

@@ -2040,11 +2040,14 @@ do
     return {format = "melange-rules-1", mode = defaultMode()}, rev
   end
 
-  -- The proposal as stored, or a virtual one (rev 0) seeded from the draft.
+  -- The proposal as stored, or a virtual one (rev 0) seeded from the draft. A stored one is stale when the host's
+  -- draft moved after it was started (its draftRev is not the draft's rev): accepting it would be a conflict.
   local function proposal()
     local p = sget("ai.proposal")
     if type(p) == "table" and type(p.doc) == "table" then
       p.exists = true
+      local _, cur = draftDoc()
+      p.stale = (p.draftRev or 0) ~= (cur or 0)
       return p
     end
     local doc, draftRev = seed()
@@ -2240,8 +2243,10 @@ do
   -- the proposal document
   ---------------------------------------------------------------------------------------------------------------
 
-  -- Stores newDoc as the proposal after the checks; returns the reply table.
-  local function commit(p, newDoc, note, tool)
+  -- Stores newDoc as the proposal after the checks; returns the reply table. An edit of the proposal (a patch) keeps
+  -- the draft revision it was started from; a whole new document (rebase: proposal_set, preset_load) owes nothing to
+  -- the old proposal, so it starts from the host's draft as it is now, as it would with no stored proposal (va-27).
+  local function commit(p, newDoc, note, tool, rebase)
     local bytes = size(newDoc)
     if bytes > MAX_BYTES then
       return {ok = false, status = "too-large", message = "The proposal would be " .. bytes .. " bytes; the limit is " .. MAX_BYTES .. "."}
@@ -2251,7 +2256,9 @@ do
       return {ok = false, status = "invalid", message = "The result is not a valid rules document; nothing changed.", problems = problemsOut(problems)}
     end
     local rev = (p.rev or 0) + 1
-    sset("ai.proposal", {rev = rev, doc = newDoc, draftRev = p.draftRev or 0, note = note, hash16 = hash, at = U.now()})
+    local draftRev = p.draftRev or 0
+    if rebase then draftRev = select(2, draftDoc()) or 0 end
+    sset("ai.proposal", {rev = rev, doc = newDoc, draftRev = draftRev, note = note, hash16 = hash, at = U.now()})
     local changes, count = wum.rules.diff(newDoc)  -- against the mode's defaults
     U.emit("ai.proposal", rev)
     return {
@@ -2306,6 +2313,9 @@ do
     if not ok then return false, rev, hash end
     it.status, it.note = "accepted", U.trim(note or "", 280)
     saveItems(list)
+    -- the draft now holds the accepted rules, so the stored proposal is spent (as in direct mode): the next edit starts
+    -- from the new draft instead of an old base that the next Accept would refuse as a conflict (va-27)
+    AI.discardProposal()
     setStatus("")
     U.emit("ai.sent", it)
     return true, rev, hash
@@ -2381,7 +2391,7 @@ do
       lobbyStatus = l.status,
       useTheseRules = wum.rules.isActive() and true or false,
       draft = {exists = dDoc ~= nil, rev = dRev, mode = dDoc and dDoc.mode or nil},
-      proposal = {exists = p.exists, rev = p.rev, bytes = size(p.doc), mode = p.doc.mode},
+      proposal = {exists = p.exists, rev = p.rev, bytes = size(p.doc), mode = p.doc.mode, stale = p.stale and true or nil},
       pending = pend and {id = pend.id, title = pend.title, hash16 = pend.hash16} or nil,
       aiApply = CFG.get("aiApply"),
       mods = mods,
@@ -2505,7 +2515,13 @@ do
     local w = args.which
     if w == "proposal" then
       local p = proposal()
-      return {ok = true, which = w, exists = p.exists, rev = p.rev, hash16 = p.hash16, draftRev = p.draftRev, note = p.note, doc = p.doc}
+      local r = {ok = true, which = w, exists = p.exists, rev = p.rev, hash16 = p.hash16, draftRev = p.draftRev, note = p.note, doc = p.doc}
+      if p.stale then
+        r.stale = true
+        r.message = "The host's rules changed after this proposal was started, so the host could not accept it. Discard it "
+          .. "and start from the host's current rules, unless you replace the whole document."
+      end
+      return r
     elseif w == "draft" then
       local d, rev = draftDoc()
       return {ok = true, which = w, exists = d ~= nil, rev = rev, doc = d}
@@ -2588,7 +2604,7 @@ do
     local p = proposal()
     local c = conflict(p, args.baseRev)
     if c then return c end
-    return commit(p, clone(args.doc), args.note, "proposal_set")
+    return commit(p, clone(args.doc), args.note, "proposal_set", true)
   end)
 
   def("proposal_discard", true, function()
@@ -2609,7 +2625,7 @@ do
   def("preset_load", true, function(args)
     local doc, name, problems = wum.rules.presets.load(args.id)
     if not doc then return {ok = false, status = tostring(name or "not-found"), message = why(name or "not-found", problems)} end
-    local r = commit(proposal(), clone(doc), "preset " .. args.id, "preset_load")
+    local r = commit(proposal(), clone(doc), "preset " .. args.id, "preset_load", true)
     r.preset = name
     return r
   end)
@@ -2623,6 +2639,11 @@ do
   def("propose", true, function(args)
     local p = proposal()
     if not p.exists then return {ok = false, status = "no-proposal", message = "There is no proposal yet. Edit one with proposal_patch or proposal_set first."} end
+    -- refused here, where the AI can still act on it, rather than at the host's Accept (the documented conflict)
+    if p.stale then
+      return {ok = false, status = "conflict", draftRev = select(2, draftDoc()), rev = p.rev,
+              message = "The host's rules changed after this proposal was started. Discard the proposal and make the changes again on the host's current rules."}
+    end
     local ok, problems, resolved, hash = wum.rules.validate(p.doc)
     if not ok then return {ok = false, status = "invalid", message = "The proposal is no longer valid.", problems = problemsOut(problems)} end
     local list = items()
