@@ -82,8 +82,8 @@ swallows), then the aim, then the Jump key again:
    another one. The game may have no key bound to backflip, in which case waiting out the 4 s is the way to cancel.
 
 The break-out is accepted only while the worm is the active one, cursed, alive, at rest and anchored, with the turn
-clock running, and before it has fired this turn. It ends the turn at once, and the next turn start is held while every
-client plays the show (about 11 to 12 s):
+clock running, and before it has fired this turn (the first shot of a two-shot weapon such as the Shotgun counts). It
+ends the turn at once, and the next turn start is held while every client plays the show (about 11 to 12 s):
 
 | Technique | Show | Tail off | Over |
 | --- | --- | --- | --- |

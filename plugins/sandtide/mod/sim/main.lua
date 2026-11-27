@@ -98,6 +98,7 @@
 --   sandtide: break t tick=<t> slot=<s> tech=<id> id=<n> hp=<hp0>-><hp1>
 --   sandtide: break e tick=<t> slot=<s> tech=<id> id=<n>     sandtide: break x tick=<t> slot=<s> tech=<id> id=<n> why=<why>
 --   sandtide: break refused tick=<t> slot=<s> why=<why>     (a JUMP of a cursed worm that may not break out now)
+--   sandtide: break fired tick=<t> slot=<s>                 (the first fire press of a cursed worm in play this turn)
 --   sandtide: no curse check on a break-out turn end team=<k> tick=<t>
 
 -- >>> tuning.lua (a verbatim copy of mod/sim/tuning.lua: edit that file, then run tools/sync_tuning.py)
@@ -573,8 +574,12 @@ end
 --   2. Choose: with technique = "player" the worm's aim pitch at the confirm picks the technique (BAND).
 --   3. Confirm: a second "jump" from BRK.MIN to BRK.WINDOW ticks after the first starts the break-out ("s"): the next
 --      turn start is held for BRK.HOLD ticks and the turn ends now (wum.sim.endTurn), the way its timer running out does.
---   4. Cancel ("c"): "backflip", the window running out, Weapon.Fired, the turn end, or the worm no longer standing
---      (state 0 or 6), alive and anchored. A cancelled window spends nothing: the worm may open another one.
+--   4. Cancel ("c"): "backflip", the window running out, a shot (the fire press, or Weapon.Fired), the turn end, or the
+--      worm no longer standing (state 0 or 6), alive and anchored. A cancelled window spends nothing: the worm may open
+--      another one. Once the worm has fired in a turn it cannot break out in that turn. The engine posts Weapon.Fired
+--      only once a weapon is done (the Shotgun: after its second shot, and the turn clock runs again between the two),
+--      so the fire press itself counts: Melange 0.18 raises it as sim.anchorInput "fire" for an anchored worm. A press
+--      counts only in play (the turn clock ran within BRK.LIVE ticks), not in the "Ready?" intro.
 -- At t0 + TEAR the worm is freed ("t"): anchor(false), moveScale(slowWalk, slowJump) and its health cut to
 -- max(1, floor(hp * (1000 - healthCost) / 1000)) through worm:damage. At t0 + END the hold is released while it is still
 -- ours ("e"). A worm that dies or drowns during the break-out aborts it ("x") and the hold is released at once.
@@ -826,6 +831,13 @@ end
 
 -- One swallowed press of an anchored active worm (sim.anchorInput), or one made by Sandtide.Debug.
 local function press(slot, input, tick, force)
+    if input == "fire" then
+        if S.turnTeam < 0 or S.fired or S.live < 0 or wum.sim.tick() - S.live > BRK.LIVE then return end
+        S.fired = true
+        if isCursed(slot) then info(string.format("sandtide: break fired tick=%d slot=%d", wum.sim.tick(), slot)) end
+        if S.win then cancelWindow("fired") end
+        return
+    end
     if input == "backflip" then
         if S.win and S.win.slot == slot then cancelWindow("backflip") end
         return
@@ -986,7 +998,7 @@ local okFired, firedHandle = pcall(wum.events.on, "Weapon.Fired", function()
     if S.win then cancelWindow("fired") end
 end)
 if not okFired or not firedHandle then
-    warn("sandtide: Weapon.Fired cannot be subscribed; a JUMP press after the shot is refused by the stopped clock only")
+    warn("sandtide: Weapon.Fired cannot be subscribed; a JUMP press after the shot is refused by the fire press only")
 end
 
 local okDbg, dbgHandle = pcall(wum.events.on, "Sandtide.Debug", onDebug)
