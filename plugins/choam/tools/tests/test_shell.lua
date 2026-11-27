@@ -398,11 +398,19 @@ do
   mock.frame(0.008)
   mock.type("[]oiqevb")
   mock.frame(0.008)
-  check(not SHELL.panel().line.text:find("oiqevb", 1, true), "the tail of a burst spread over two frames is dropped at any time (" .. SHELL.panel().line.text .. ")")
-  before2 = SHELL.panel().line.text
-  mock.frame(0.4)
+  check(SHELL.panel().line.text == before2, "a burst spread over two frames is dropped whole, its head too, at any time (" .. SHELL.panel().line.text .. ")")
+  -- spread thinner, over three frames of the loading scene, each under BURST alone
+  mock.frame(0.5)
+  mock.type("adwsqe")
+  mock.frame(0.03)
+  mock.type("rfzx[]")
+  mock.frame(0.03)
+  mock.type("oiqevb")
+  mock.frame(0.03)
+  check(SHELL.panel().line.text == before2, "a burst spread over three frames is dropped whole (" .. SHELL.panel().line.text .. ")")
+  mock.frame(0.5)
   typeLine(mock, "y")
-  check(SHELL.panel().line.text == before2 .. "y", "and typing works right after")
+  check(SHELL.panel().line.text == before2 .. "y", "and typing works right after (" .. SHELL.panel().line.text .. " vs " .. before2 .. ")")
   mock.frame(0.9)
   -- keys that arrive while closed are never replayed on the next open
   mock.key("ESCAPE")

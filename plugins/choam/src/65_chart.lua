@@ -1124,6 +1124,12 @@ do
       while not tradingDay(days) do days = days - 1 end
       local _, y, m, d = tradingDay(days)
       local open = U.nyToUtc(y, m, d, 9, 30, 0)
+      if open > endUtc - 300 then   -- before the first bar of today's session: the last full session
+        days = days - 1
+        while not tradingDay(days) do days = days - 1 end
+        _, y, m, d = tradingDay(days)
+        open = U.nyToUtc(y, m, d, 9, 30, 0)
+      end
       local early = U.NYSE_EARLY[fmt("%04d-%02d-%02d", y, m, d)]
       local close = open + (early and EARLY_LEN or DAY_LEN)
       local t = open

@@ -378,10 +378,14 @@ do
   -- fx-ch saw them land in the line while the scene loaded and long after the demo was left, so this is checked at
   -- every moment, not only around a match edge). A person sends a few events a frame; more than BURST in one frame, or
   -- in WINDOW_MS across frames, is the game. Keys the debug hook injects are not counted.
+  -- A burst spread over frames has its head applied before the window trips: each frame remembers the active line as it
+  -- was before its keys, and a trip puts back the line of the oldest frame in the window that held more than one key's
+  -- events (HEAD_MIN or more). A person's single keys just before a burst stay.
   SHELL.BURST = 14
   SHELL.WINDOW_MS = 100
-  local recent = {}   -- {at, n} of the last frames' real key events
-  local function gameBurst(q)
+  SHELL.HEAD_MIN = 3
+  local recent = {}   -- {at, n, panel, text, caret} of the last frames' real key events
+  local function gameBurst(q, p)
     local n = 0
     for _, e in ipairs(q) do
       if (e.kind == "char" or (e.kind == "key" and e.down ~= false)) and not e.injected then n = n + 1 end
@@ -391,22 +395,35 @@ do
     for _, r in ipairs(recent) do
       if now - r.at < SHELL.WINDOW_MS then keep[#keep + 1] = r; total = total + r.n end
     end
-    if n > 0 then keep[#keep + 1] = {at = now, n = n} end
+    if n > 0 then
+      keep[#keep + 1] = {at = now, n = n, panel = p, text = p and p.line.text, caret = p and p.line.caret}
+    end
     recent = keep
-    return total > SHELL.BURST
+    if total <= SHELL.BURST then return false end
+    for _, r in ipairs(keep) do
+      if r.n >= SHELL.HEAD_MIN then return true, r end
+    end
+    return true
   end
   SHELL.gameBurst = gameBurst
 
   function SHELL.handleKeys()
     local q = W.takeKeys()
     if view ~= "open" or paused then return end
-    if gameBurst(q) then
+    local p = panels[active]
+    local burst, first = gameBurst(q, p)
+    if burst then
       U.dlog("dropped a burst of", #q, "key events from the game")
+      if first and first.panel and first.text and first.panel.line.text ~= first.text then
+        U.dlog("put back the line the burst's head changed")
+        first.panel.line.text, first.panel.line.caret = first.text, first.caret
+        complete = {items = {}, sel = 0, prefix = ""}
+        updateComplete(first.panel)
+      end
       recent = {}
       W.muteKeys(400)   -- and the tail of it, should it spill into the next frame
       return
     end
-    local p = panels[active]
     for _, e in ipairs(q) do
       if view ~= "open" then break end
       if e.kind == "key" and e.down ~= false and e.ctrl and type(e.key) == "string" and e.key:match("^[1-4]$") then
