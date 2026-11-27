@@ -226,7 +226,9 @@ do
   local function thisYear() return U.nyTime(os.time()).year end
 
   -- this year's CSV and last year's (for the 1 Y snapshot); a missing last year still gives the curve
-  function MAC.fetchCurve(cb)
+  -- onPartial(curve), optional: the curve from this year's file alone, as soon as it lands before last year's (the
+  -- Treasury host can take 18 s a file, and core fetches one at a time per source); cb still gets the full curve.
+  function MAC.fetchCurve(cb, onPartial)
     local year = thisYear()
     local got, errs = {}, {}
     local function final()
@@ -252,6 +254,13 @@ do
           query = {type = "daily_treasury_yield_curve", field_tdr_date_value = tostring(y), _format = "csv"},
         }, function(res)
           if res.ok then got[y] = MAC.parseTreasury(res.data) else errs[y] = res end
+          if onPartial and y == year and got[year] and got[year - 1] == nil and errs[year - 1] == nil then
+            local c = MAC.buildCurve(got[year])
+            if c then
+              c.partial = true
+              onPartial(c)
+            end
+          end
           done()
         end)
       end

@@ -95,6 +95,25 @@ do
   end
   check(#q == 2 and q[1].query.type == "daily_treasury_yield_curve" and q[1].query._format == "csv", "two CSV requests, this year and last")
 end
+do -- this year's file first: the partial curve is handed over before last year's file lands
+  local realFetch = wum.net.fetch
+  local held = {}
+  wum.net.fetch = function(source, req, cb)
+    if source == "treasury-rates" and tostring(req.path):find("/2025/", 1, true) then
+      return realFetch(source, req, function(res) held[#held + 1] = function() cb(res) end end)
+    end
+    return realFetch(source, req, cb)
+  end
+  local parts, full = {}, nil
+  MAC.fetchCurve(function(c) full = c end, function(c) parts[#parts + 1] = c end)
+  settle()
+  check(#parts == 1 and parts[1].partial == true and full == nil, "this year alone comes first, marked partial")
+  check(#held == 1, "last year's answer is held back")
+  for _, f in ipairs(held) do f() end
+  check(full and not full.partial and #full.snapshots == 3, "then the full curve with its 1Y snapshot")
+  wum.net.fetch = realFetch
+end
+
 do
   -- helper: run fn with the fixtures matching `pattern` removed
   local function without(pattern, fn)

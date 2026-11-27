@@ -134,6 +134,7 @@ do
     if d.nextAt > now then return d end
     if d.data ~= nil and d.at and now - d.at < every then return d end
     d.loading, d.startedAt = true, now
+    -- a loader may hand over a first part early (progress): drawn while the rest still loads
     loader(function(data, err)
       d.loading = false
       if data ~= nil then
@@ -143,6 +144,11 @@ do
         d.err = err or {error = "nodata"}
         d.fails = d.fails + 1
         d.nextAt = os.time() + min(900, 60 * (1 << min(d.fails - 1, 4)))
+      end
+    end, function(part)
+      if part ~= nil and d.loading then
+        d.data, d.at = part, os.time()
+        d.rev = (d.rev or 0) + 1
       end
     end)
     return d
@@ -920,9 +926,12 @@ do
   })
 
   ---------------------------------------------------------------- GC / CRVF
-  local function gcLoader(cb)
+  local function gcLoader(cb, progress)
     local out, left = {}, 2
     local firstErr
+    local function part()
+      if progress and left > 0 and (out.us or out.eu) then progress({us = out.us, eu = out.eu}) end
+    end
     local function done()
       left = left - 1
       if left > 0 then return end
@@ -930,13 +939,17 @@ do
       cb(nil, firstErr)
     end
     MAC.fetchCurve(function(c, e)
-      out.us = c
+      out.us = c or out.us
       firstErr = firstErr or e
       done()
+    end, function(c)
+      out.us = c
+      part()
     end)
     MAC.fetchEcbCurve(function(c, e)
       out.eu = c
       firstErr = firstErr or e
+      if left > 1 then part() end
       done()
     end)
   end
