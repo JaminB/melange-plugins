@@ -150,6 +150,10 @@ do
     aiApply = {"enum", "confirm", {"confirm", "direct"}},
   }
   CFG.DEFS = DEFS
+  -- The labels of spice.json: the Mode tab's "Your settings" shows them (the registry lists a plugin's player
+  -- settings by key only).
+  CFG.LABELS = {keyOpen = "Open the rules panel", uiScale = "Panel size (%)", confirmDelete = "Ask before deleting a preset",
+    peerToast = "Tell me when the host changes the rules", aiApply = "Apply Claude's proposed rules"}
   local KEYS = {}
   for k in pairs(DEFS) do KEYS[#KEYS + 1] = k end
   table.sort(KEYS)
@@ -2685,6 +2689,219 @@ do
   end
 end
 
+-- ==== src/74_fx.lua ====
+-- fx: Landsraad's own motion and marking helpers (the vendored kit in 55, 60 and 70 stays as Holo ships it). The
+-- eased progress of a timed motion, the flash of a value that just changed, the slow pulse of what is new from the
+-- host, the rounded gold ring of a selected card or cell, a count badge, an empty state, and the condensed form of a
+-- change list (many weapons that got the same value read as one line). Everything here is cheap on purpose: a marker
+-- is one draw call, and a motion that has ended costs a table lookup.
+do
+  local C = SKIN.C
+  local FX = {}
+  SHELL.fx = FX
+
+  FX.OPEN_MS, FX.TAB_MS, FX.FLASH_MS, FX.POP_MS = 140, 130, 750, 260
+
+  -- 0..1 of a motion that began at t0 (U.now() ms) and lasts dur ms, eased out; 1 when it never began.
+  function FX.ease(t0, dur)
+    if not t0 then return 1 end
+    local t = (U.now() - t0) / dur
+    if t >= 1 then return 1 end
+    if t <= 0 then return 0 end
+    local k = 1 - t
+    return 1 - k * k * k
+  end
+
+  -- 0..1, slow and smooth (a period of about 1.6 s): what is new from the host breathes until the player has seen it.
+  function FX.pulse()
+    return 0.5 + 0.5 * math.sin(U.now() / 260)
+  end
+
+  ---------------------------------------------------------------- the flash of a changed value
+
+  -- FX.flash(key, value) -> 0..1: how strongly the thing `key` shows that its value just changed (1 at the change,
+  -- 0 from FLASH_MS on, and 0 the first time a key is seen). Whoever changed it: a stepper, Undo, a preset, Claude's
+  -- proposal, the host. The caller draws a gold wash of that strength.
+  local seen = {}
+  local frame = 0
+
+  -- Once per drawn frame (MAIN): a key that was not asked about in the frame before starts over without a flash, so
+  -- a row that scrolls back into view, or the panel opening again, never flashes for an old change.
+  function FX.tick() frame = frame + 1 end
+
+  function FX.flash(key, value)
+    local e = seen[key]
+    if not e or e.f < frame - 1 then
+      if not e then
+        e = {}
+        seen[key] = e
+      end
+      e.v, e.at, e.f = value, nil, frame
+      return 0
+    end
+    e.f = frame
+    if e.v ~= value then e.v, e.at = value, U.now() end
+    local at = e.at
+    if not at then return 0 end
+    local t = (U.now() - at) / FX.FLASH_MS
+    if t >= 1 then
+      e.at = nil
+      return 0
+    end
+    return (1 - t) * (1 - t)
+  end
+
+  -- Nothing flashes for what changed while nobody looked.
+  function FX.forget() seen = {} end
+
+  -- A gold wash over a rect, `k` strong (0..1).
+  function FX.wash(x0, y0, x1, y1, k, rgb)
+    if k > 0.01 then SKIN.rect(x0, y0, x1, y1, rgb or C.seek, 0.34 * k) end
+  end
+
+  ---------------------------------------------------------------- markers
+
+  -- The ring of a selected card or cell: the kit's rounded white frame tinted gold, its hole over the shape, so the
+  -- corners follow the card instead of cutting across it. One draw call (a plain outline without the atlas).
+  function FX.ring(x0, y0, x1, y1, rgb, a)
+    local s = SKIN.s
+    local rects = SKIN.atlas and SKIN.atlas.panels and SKIN.atlas.panels.rects
+    if rects and rects.frame_corner and SKIN.texture("panels") then
+      local g = 5 * s
+      SKIN.frameAround("frame_corner", x0 + g, y0 + g, x1 - g, y1 - g, {tint = rgb or C.title, a = a})
+    else
+      wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(rgb or C.title, a or 1), false, math.max(2, 2.5 * s))
+    end
+  end
+
+  -- The thin gold outline of the chosen segment of a row of choices (the pressed look alone is hard to tell from the
+  -- rest, and a read-only row draws every segment alike).
+  function FX.chosen(x0, y0, x1, y1, rgb)
+    local s = SKIN.s
+    wum.draw.hudRect(x0 + 2 * s, y0 + 2 * s, x1 - 2 * s, y1 - 2 * s, SKIN.col(rgb or C.title, 1), false, math.max(2, 2 * s))
+  end
+
+  -- A small round count on the corner of a control (the changes behind a tab). Returns its width.
+  local countText = {}
+  function FX.count(xr, y, n, rgb)
+    local s = SKIN.s
+    local t = countText[n]
+    if not t then
+      t = n > 99 and "99+" or tostring(n)
+      countText[n] = t
+    end
+    local size = 13 * s
+    local w = math.max(SKIN.measure(t, size, "body") + size * 1.1, size * 1.7)
+    local h = size * 1.7
+    SKIN.nine("bar_fill", xr - w, y, xr, y + h, {tint = rgb or C.white})
+    SKIN.text(xr - w / 2, y, t, size, C.ink, {align = "center", vcenter = h})
+    return w
+  end
+
+  ---------------------------------------------------------------- an empty state
+
+  -- A centred "nothing here" for a tab body: an atlas icon, a title and a line or two of what to do about it.
+  function FX.empty(x0, y0, x1, y1, icon, title, text)
+    local s = SKIN.s
+    local cx = (x0 + x1) / 2
+    local w = math.min((x1 - x0) - 80 * s, 640 * s)
+    local lines = (text and text ~= "") and SKIN.wrap(text, 18 * s, "body", w, 3) or {}
+    local isz = icon and 56 * s or 0
+    local total = isz + (icon and 10 * s or 0) + 34 * s + #lines * 24 * s
+    local y = math.max(y0 + 16 * s, y0 + ((y1 - y0) - total) * 0.42)
+    if icon then
+      SKIN.icon(icon, cx - isz / 2, y, isz, "normal", {a = 0.85})
+      y = y + isz + 10 * s
+    end
+    SKIN.text(cx, y, title, 24 * s, C.gold, {kind = "display", align = "center", maxWidth = (x1 - x0) - 40 * s})
+    y = y + 34 * s
+    for i, ln in ipairs(lines) do
+      SKIN.text(cx, y + (i - 1) * 24 * s, ln, 18 * s, C.offText, {align = "center"})
+    end
+    return y + #lines * 24 * s
+  end
+
+  ---------------------------------------------------------------- condensed changes
+
+  local FIELD_WORD = {ammo = "ammo", delay = "delay", crate = "crate weight"}
+
+  local function rowOf(c)
+    return {label = ST.labelText(c), from = ST.valueText(c, c.from), to = ST.valueText(c, c.to), kind = c.kind, change = c}
+  end
+
+  -- Rows for people from a change list: {label, from, to, kind, change, n, names}. A mode, scheme or setting change
+  -- is one row each and comes first. Weapon changes that give minGroup (3) or more weapons the same value of the same
+  -- field are one row ("12 weapons: delay", names = theirs, from = the old value when they shared one), so "melee
+  -- only for three turns" reads as two lines instead of forty. Returns the rows and the counts by kind.
+  function ST.condense(list, minGroup)
+    minGroup = minGroup or 3
+    local rows, groups, order = {}, {}, {}
+    local counts = {mode = 0, scheme = 0, weapon = 0, setting = 0}
+    local weapons = {}
+    for _, c in ipairs(type(list) == "table" and list or {}) do
+      if c.kind == "weapon" then
+        if not weapons[c.key] then
+          weapons[c.key] = true
+          counts.weapon = counts.weapon + 1
+        end
+      elseif counts[c.kind] then
+        counts[c.kind] = counts[c.kind] + 1
+      end
+      if c.kind == "weapon" and c.field then
+        local k = c.field .. "\0" .. ST.valueText(c, c.to)
+        local g = groups[k]
+        if not g then
+          g = {field = c.field, items = {}}
+          groups[k] = g
+          order[#order + 1] = g
+        end
+        g.items[#g.items + 1] = c
+      else
+        rows[#rows + 1] = rowOf(c)
+      end
+    end
+    for _, g in ipairs(order) do
+      if #g.items >= minGroup then
+        local first = rowOf(g.items[1])
+        local names, same = {}, true
+        for i, c in ipairs(g.items) do
+          local w = ST.weapon(c.key)
+          names[i] = w and w.name or tostring(c.key)
+          if ST.valueText(c, c.from) ~= first.from then same = false end
+        end
+        rows[#rows + 1] = {label = #g.items .. " weapons: " .. (FIELD_WORD[g.field] or g.field), from = same and first.from or nil,
+          to = first.to, kind = "weapon", change = g.items[1], n = #g.items, names = names}
+      else
+        for _, c in ipairs(g.items) do rows[#rows + 1] = rowOf(c) end
+      end
+    end
+    return rows, counts
+  end
+
+  -- "2 rules, 12 weapons, 1 mode setting" from the counts of ST.condense ("" when nothing changed).
+  function ST.countsText(counts)
+    local parts = {}
+    local function add(n, one, many)
+      if n > 0 then parts[#parts + 1] = n .. " " .. (n == 1 and one or many) end
+    end
+    if counts.mode > 0 then parts[#parts + 1] = "the mode" end
+    add(counts.scheme, "rule", "rules")
+    add(counts.weapon, "weapon", "weapons")
+    add(counts.setting, "mode setting", "mode settings")
+    return table.concat(parts, ", ")
+  end
+
+  -- "Worm health 150 hp, 12 weapons: delay Turn 3, ..." for a toast or a status line: at most `max` condensed rows.
+  function ST.changesLine(list, max)
+    local rows = ST.condense(list)
+    max = max or 3
+    local parts = {}
+    for i = 1, math.min(max, #rows) do parts[i] = rows[i].label .. " " .. rows[i].to end
+    local more = #rows - #parts
+    return table.concat(parts, ", ") .. (more > 0 and (", +" .. more .. " more") or ""), #rows, rows
+  end
+end
+
 -- ==== src/80_shell.lua ====
 -- shell: the panel frame (1280x800 at 1080p): the header (title, preset, change count, the agreed chip, undo, close),
 -- the mode cards, the tabs with the global search, the tab body, the footer, the re-base modal, and the compact
@@ -2692,8 +2909,10 @@ end
 -- and settings plug in without touching this file; until then each tab lists the changes made to its kind of value.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local DESIGN_W, DESIGN_H = 1280, 800
   local MAX_FRACTION = 0.92
+  local MIN_TEXT_SCALE = 0.8        -- below 1080p the panel stops shrinking with the window (while it still fits)
   local CARD_W, CARD_H, CARD_GAP = 180, 96, 12
   local CARD_ART_ASPECT = 2         -- a mode's card PNG is 2:1 (at most 512x256)
 
@@ -2706,6 +2925,8 @@ do
   local tip = nil                   -- a tooltip to draw last: {text, x, y}
   local cardTex = {}
   local lastMode = nil
+  local openedAt, tabAt = nil, nil  -- when the panel opened and when the tab changed (their short fades)
+  local pickedAt = nil              -- when the mode changed while the panel was open (the selected card's pop)
 
   SHELL.tab = "rules"
 
@@ -2727,6 +2948,8 @@ do
       cardTex = {}
       if not LOBBY.hasBaseline() then LOBBY.markSeen() end
       scrollTo = true
+      openedAt, tabAt, pickedAt = U.now(), nil, nil
+      FX.forget()
     else
       modal = nil
       LOBBY.markSeen()
@@ -2738,10 +2961,11 @@ do
   function SHELL.toggle() return SHELL.setOpen(not open) end
 
   -- The layout scale: the window height over 1080 times the uiScale setting, kept so the panel is at most 92 % of
-  -- the window in both directions.
+  -- the window in both directions. Below 1080p the scale stops following the window at 0.8, so the text of a
+  -- 1280x720 window stays readable (the panel then fills more of the window instead of shrinking with it).
   function SHELL.scale()
     local ww, wh = wum.render.windowSize()
-    local base = U.clamp(wh / 1080, 0.4, 2.5) * CFG.get("uiScale") / 100
+    local base = U.clamp(wh / 1080, MIN_TEXT_SCALE, 2.5) * CFG.get("uiScale") / 100
     return math.min(base, MAX_FRACTION * wh / DESIGN_H, MAX_FRACTION * ww / DESIGN_W)
   end
 
@@ -2791,6 +3015,7 @@ do
 
   function SHELL.selectTab(id)
     if tabs[id] then
+      if SHELL.tab ~= id then tabAt = U.now() end
       SHELL.tab = id
       U.emit("shell.tab", id)
     end
@@ -2914,8 +3139,31 @@ do
     return h
   end
 
-  -- The card art of a mode with no card picture: a tinted field, three strokes and the initial.
-  local function sigil(id, title, x0, y0, x1, y1)
+  -- The Classic card shows three of the game's own weapon icons (the core draws them from the game's files at run
+  -- time; the plugin ships none). Until they are read, and on a build without them, it shows its initial.
+  local CLASSIC_ICONS = {"Bazooka", "Grenade", "Sheep"}
+  local iconOpts = {state = "normal", fallback = false}
+
+  local function weaponRow(icons, x0, y0, x1, y1)
+    local f = wum.draw.weaponIcon
+    if type(f) ~= "function" then return false end
+    local hh = y1 - y0
+    local size = hh * 0.9
+    local gap = size * 0.3
+    local x = (x0 + x1) / 2 - (#icons * size + (#icons - 1) * gap) / 2
+    local y = y0 + (hh - size) / 2
+    local drawn = 0
+    iconOpts.tint = SKIN.col(0xFFFFFF)
+    for _, name in ipairs(icons) do
+      local ok, r = pcall(f, name, x, y, x + size, y + size, iconOpts)
+      if ok and r == true then drawn = drawn + 1 end
+      x = x + size + gap
+    end
+    return drawn > 0
+  end
+
+  -- The card art of a mode with no card picture: a tinted field, three strokes and the initial (or `icons`).
+  local function sigil(id, title, x0, y0, x1, y1, icons)
     local h = hashOf(id)
     SKIN.rect(x0, y0, x1, y1, SIGIL[h % #SIGIL + 1])
     SKIN.rect(x0, y0, x1, y0 + (y1 - y0) * 0.35, 0xFFFFFF, 0.08)
@@ -2926,6 +3174,7 @@ do
       wum.draw.hudLine(x0 + w * (0.1 + 0.25 * i), y1, x0 + w * (0.3 + 0.25 * i + k * 0.04), y0, line,
         math.max(1, SKIN.s * 2))
     end
+    if icons and weaponRow(icons, x0, y0, x1, y1) then return end
     local initial = U.trim(title, 1)
     if #initial == 1 then initial = initial:upper() end
     SKIN.text((x0 + x1) / 2, y0, initial == "" and "?" or initial, hh * 0.78, C.cream,
@@ -2973,6 +3222,10 @@ do
     local id = "shell.card." .. (c.classic and "classic" or c.mode.id)
     W.region(id, x0, y0, x1, y1, enabled and "hand" or "arrow")
     local st = W.state(id, x0, y0, x1, y1, enabled)
+    -- a card under the cursor lifts a little (its region stays where it is)
+    if st == "hover" and not selected then
+      y0, y1 = y0 - 3 * s, y1 - 3 * s
+    end
     local title, blurb, m
     if c.classic then
       title = "CLASSIC"
@@ -2998,7 +3251,8 @@ do
       end
       wum.draw.hudImageUV(ax0, ay0, ax1, ay1, tex, u0, v0, u1, v1, SKIN.col(0xFFFFFF, 1))
     else
-      sigil(c.classic and "classic" or m.id, c.classic and "C" or (m.title or m.id), ax0, ay0, ax1, ay1)
+      sigil(c.classic and "classic" or m.id, c.classic and "C" or (m.title or m.id), ax0, ay0, ax1, ay1,
+        c.classic and CLASSIC_ICONS or nil)
     end
     if m then
       local bx = ax0 + 4 * s
@@ -3012,7 +3266,9 @@ do
       SKIN.text(x0 + 10 * s, y0 + 64 * s + (i - 1) * 14 * s, ln, 12 * s, enabled and C.cream or C.offText)
     end
     if selected then
-      wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s))
+      -- the ring pops outwards when the mode was just picked, then settles on the card
+      local grow = (1 - FX.ease(pickedAt, FX.POP_MS)) * 7 * s
+      FX.ring(x0 - grow, y0 - grow, x1 + grow, y1 + grow, C.title)
     end
     if (st == "hover" or (not enabled and W.inside(x0, y0, x1, y1))) and blurb ~= "" then
       tip = {text = (c.classic and "Vanilla game styles. " or "") .. blurb, x = x0, y = y1 + 8 * s}
@@ -3048,6 +3304,7 @@ do
       if (c.classic and curMode and curMode.kind == "vanilla") or (c.mode and c.mode.id == curId) then selected = i end
     end
     if curId ~= lastMode then
+      if lastMode ~= nil then pickedAt = U.now() end
       lastMode = curId
       scrollTo = true
     end
@@ -3114,7 +3371,9 @@ do
     end
     local _, n = ST.changes(view)
     local cx, dot = px + 736 * s, 12 * s
-    SKIN.rect(cx, py + 28 * s, cx + dot, py + 28 * s + dot, n > 0 and C.gold or C.light2)
+    -- the dot swells for a moment when the count changes
+    local bump = FX.flash("shell.count", n) * 5 * s
+    SKIN.rect(cx - bump, py + 28 * s - bump, cx + dot + bump, py + 28 * s + dot + bump, n > 0 and C.gold or C.light2)
     local ctext = countText(n)
     if ro then
       local fresh = LOBBY.newCount()
@@ -3124,7 +3383,7 @@ do
       {kind = "display", vcenter = 44 * s, maxWidth = 170 * s})
     if LOBBY.inLobby() then
       local a, m = LOBBY.agreed()
-      SKIN.badge(px + 916 * s, py + 20 * s, "Agreed " .. a .. "/" .. m, 14 * s, a == m and C.ok or C.warn)
+      SKIN.badge(px + 940 * s, py + 22 * s, "Agreed " .. a .. "/" .. m, 17 * s, a == m and C.ok or C.warn)
     end
     if W.button("shell.undo", px + 1100 * s, py + 14 * s, px + 1206 * s, py + 58 * s, "Undo",
       {size = 18 * s, enabled = not ro and ST.undoDepth() > 0}) then
@@ -3132,16 +3391,35 @@ do
     end
   end
 
+  -- How many changes sit behind each tab, per change list (the list of a document is cached by ST.changes).
+  local tabCounts = setmetatable({}, {__mode = "k"})
+
+  function SHELL.tabCounts(list)
+    local hit = tabCounts[list]
+    if hit then return hit end
+    hit = {}
+    for _, c in ipairs(list) do
+      local id = ST.TAB_OF[c.kind] or "rules"
+      hit[id] = (hit[id] or 0) + 1
+    end
+    tabCounts[list] = hit
+    return hit
+  end
+
   local function drawTabs(px, py, s)
     local list = SHELL.tabList()
     local cur = tabs[SHELL.tab] and SHELL.tab or (list[1] and list[1].id)
     SHELL.tab = cur
+    local counts = SHELL.tabCounts((ST.changes(ST.view())))
     local x = px + 28 * s
     for _, t in ipairs(list) do
       if W.button("shell.tab." .. t.id, x, py + 206 * s, x + 128 * s, py + 250 * s, t.label,
         {size = 19 * s, on = t.id == cur}) then
         SHELL.selectTab(t.id)
       end
+      -- the changes behind the tab, on its corner
+      local n = counts[t.id]
+      if n then FX.count(x + 132 * s, py + 198 * s, n, C.seek) end
       x = x + 136 * s
     end
     local sx0, sx1 = px + 900 * s, px + 1252 * s
@@ -3183,7 +3461,9 @@ do
     elseif ro and AI.ui and AI.ui.peerBanner() then
       text, rgb = AI.ui.peerBanner(), C.title
     elseif ro then
-      text, rgb = "Read-only: the host decides these rules.", C.gold
+      local fresh = LOBBY.newLine and LOBBY.newLine(2)
+      if fresh then text, rgb = "New from the host: " .. fresh, C.title
+      else text, rgb = "Read-only: the host decides these rules.", C.gold end
     else
       local m = ST.viewMode()
       text, rgb = countText(n) .. " from " .. (m and m.title or "the mode") .. ".", C.cream
@@ -3259,6 +3539,12 @@ do
     local s = SKIN.s
     local x0, y0, x1, y1 = SHELL.rect(s)
     tip = nil
+    -- the panel fades in over a light scrim, so it reads against a busy menu or lobby
+    local alpha = SKIN.alpha
+    local shown = FX.ease(openedAt, FX.OPEN_MS)
+    if shown < 1 then SKIN.alpha = alpha * shown end
+    local ww, wh = wum.render.windowSize()
+    SKIN.rect(0, 0, ww, wh, C.black, 0.2)
     -- one region over the whole panel: a click inside it never reaches the menu underneath
     W.region("shell.panel", x0, y0, x1, y1, "arrow")
     SKIN.nine("panel", x0, y0, x1, y1)
@@ -3273,9 +3559,14 @@ do
     SKIN.nine("panel_dark", bx0, by0, bx1, by1)
     local t = tabs[cur]
     if t then
+      -- a tab's body fades in when the tab changes
+      local body = SKIN.alpha
+      local k = FX.ease(tabAt, FX.TAB_MS)
+      if k < 1 then SKIN.alpha = body * (0.2 + 0.8 * k) end
       SKIN.clip(bx0, by0, bx1, by1)
       local ok, err = pcall(t.draw, bx0, by0, bx1, by1, SHELL.ctx())
       SKIN.clipEnd()
+      SKIN.alpha = body
       if not ok then error(err, 0) end
     end
     drawFooter(x0, y0, s, ro)
@@ -3290,6 +3581,7 @@ do
         SKIN.text(tip.x + 14 * s, tip.y + 10 * s + (i - 1) * 20 * s, ln, 15 * s, C.cream)
       end
     end
+    SKIN.alpha = alpha
   end
 
   ---------------------------------------------------------------- the card in a match
@@ -3373,13 +3665,16 @@ end
 -- ==== src/81_rules.lua ====
 -- rules: the Rules tab. The catalog's scheme fields in collapsible groups, two columns, scrolled with the wheel. A
 -- row is a label with a control: a stepper with its unit ("30 s", "4:00", "150 hp"), a segmented choice for an
--- enum, a toggle for a bool; Objects is two toggles (mines, oil drums). A gold dot marks a value that differs from
--- the mode's, a "reset" link puts it back. A field the mode pins shows a lock and cannot change; a field read before
+-- enum, a toggle for a bool; Objects is two toggles (mines, oil drums). A value that differs from the mode's wears a
+-- gold edge and a light gold wash and says what it was ("was 100 hp"); a "reset" link puts it back, and its group's
+-- header counts it. A value flashes when it changes, whoever changed it. The chosen segment of a choice wears a gold
+-- outline. A field the mode pins shows a lock and cannot change; a field read before
 -- the match starts is greyed with "not supported yet". The mode's featured fields come first under the mode's own
 -- labels. Hovering a row shows the field's help. A value the core refuses shows its message under the row in red.
 -- The pure part (rows, values, steps, clamping, writing) lives on ST so it is tested without a draw.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local GROUPS = {"time", "worms", "suddendeath", "crates", "objects", "match", "special"}
   local GROUP_TITLE = {time = "Time", worms = "Worms", suddendeath = "Sudden death", crates = "Crates",
     objects = "Objects", match = "Match", special = "Special", featured = "Featured"}
@@ -3711,6 +4006,8 @@ do
         {size = 15 * s, enabled = enabled, on = on}) and not on then
         ST.setField(row.name, f.type == "strenum" and (o.key or o.value) or o.value)
       end
+      -- the chosen one wears a gold outline: a read-only row draws every segment alike
+      if on then FX.chosen(bx0 + (i - 1) * w, by0, bx0 + i * w, by1, enabled and C.title or C.gold) end
     end
     return wheelOf(rowId .. ".o1", rowId .. ".o2", rowId .. ".o3", rowId .. ".o4")
   end
@@ -3756,21 +4053,50 @@ do
     local hover = ry1 > ry0 and W.inside(x0, ry0, x1, ry1)
     if hover then SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.light, 0.18)
     elseif row.i and row.i % 2 == 0 then SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.black, 0.1) end
-    -- the modified dot
+    -- the marks of a value that differs from the mode's: a gold edge and a light wash; what is new from the host
+    -- breathes; a value that just changed flashes
     local modified = st.modified
-    if row.kind == "bit" and modified then
-      modified = (asInt(st.value) & row.bit) ~= (asInt(st.base) & row.bit)
+    local shown = st.value
+    if row.kind == "bit" then
+      shown = asInt(st.value) & row.bit
+      if modified then modified = shown ~= (asInt(st.base) & row.bit) end
     end
     local isNew = ctx.isNew("scheme." .. row.name)
+    if isNew then
+      SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.title, 0.1 + 0.14 * FX.pulse())
+    elseif modified then
+      SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.seek, 0.07)
+    end
+    FX.wash(x0, y0, x1, y0 + h - 2 * s, FX.flash(rowId, shown))
     if modified or isNew then
-      local dot = 9 * s
-      SKIN.rect(x0 + 8 * s, y0 + (h - dot) / 2, x0 + 8 * s + dot, y0 + (h + dot) / 2, isNew and C.title or C.gold)
+      SKIN.rect(x0, y0, x0 + 5 * s, y0 + h - 2 * s, isNew and C.title or C.seek)
     end
     local lx = x0 + 26 * s
     local dim = early or ro
     SKIN.text(lx, y0, row.label, 19 * s, dim and C.offText or (modified and C.title or C.cream),
       {vcenter = h, maxWidth = (x1 - x0) * 0.4})
     local cx1 = x1 - 66 * s
+    -- what the mode's own value is, between the label and the control when there is room
+    if modified and not early and not st.locked then
+      local cw = 96 * s
+      if row.kind == "stepper" then
+        cw = 212 * s
+      elseif row.kind == "choice" then
+        local n = math.max(#(type(f.options) == "table" and f.options or {}), 1)
+        cw = n * math.min(104 * s, 330 * s / n)
+      end
+      local lw = math.min(SKIN.measure(row.label, 19 * s, "body"), (x1 - x0) * 0.4)
+      local wx = cx1 - cw - 12 * s
+      local room = wx - (lx + lw + 14 * s)
+      if room >= 60 * s then
+        local base = st.base
+        if row.kind == "bit" then base = (asInt(st.base) & row.bit) ~= 0 end
+        if row.wasFor ~= base or not row.wasText then
+          row.wasFor, row.wasText = base, "was " .. ST.formatField(f, base)
+        end
+        SKIN.text(wx, y0, row.wasText, 15 * s, C.offText, {align = "right", vcenter = h, maxWidth = room})
+      end
+    end
     local wheel = 0
     if early then
       SKIN.text(cx1, y0, NOT_YET, 17 * s, C.offText, {align = "right", vcenter = h, maxWidth = (x1 - x0) * 0.46})
@@ -3805,6 +4131,30 @@ do
     return rh, wheel
   end
 
+  -- How many rows of a group differ from the mode's values, per document (asked for every header every frame).
+  local changedBy = setmetatable({}, {__mode = "k"})
+  local CHANGED = {}
+
+  local function changedIn(g, d)
+    local t = changedBy[d]
+    if not t then
+      t = {}
+      changedBy[d] = t
+    end
+    local n = t[g.id]
+    if n == nil then
+      n = 0
+      for _, r in ipairs(g.rows) do
+        local st = ST.fieldState(r.name)
+        local m = st.modified
+        if m and r.kind == "bit" then m = (asInt(st.value) & r.bit) ~= (asInt(st.base) & r.bit) end
+        if m then n = n + 1 end
+      end
+      t[g.id] = n
+    end
+    return n
+  end
+
   local function drawGroup(g, x0, x1, y0, by0, by1, ro, ctx, forceOpen)
     local s = SKIN.s
     local open = forceOpen or not collapsed[g.id]
@@ -3815,8 +4165,23 @@ do
     if hy1 > hy0 then W.region(id, x0, hy0, x1, hy1) end
     local st = W.state(id, x0, y0, x1, y0 + hh, true)
     SKIN.rect(x0, y0, x1, y0 + hh - 2 * s, st == "hover" and C.btnHover or C.btn, 0.9)
-    SKIN.text(x0 + 12 * s, y0, (open and "- " or "+ ") .. g.title, 20 * s, C.title, {kind = "display", vcenter = hh})
-    SKIN.text(x1 - 12 * s, y0, tostring(#g.rows), 16 * s, C.offText, {align = "right", vcenter = hh})
+    -- a chevron while open, a plus while folded
+    local isz = 22 * s
+    SKIN.icon(open and "down" or "add", x0 + 8 * s, y0 + (hh - 2 * s - isz) / 2, isz, st == "hover" and "hover" or "normal")
+    SKIN.text(x0 + 36 * s, y0, g.title, 20 * s, C.title, {kind = "display", vcenter = hh})
+    -- the rows that differ from the mode's (not while a search trims the group), else how many rows there are
+    local d = ST.view()
+    local n = (not forceOpen and type(d) == "table") and changedIn(g, d) or 0
+    if n > 0 then
+      local t = CHANGED[n]
+      if not t then
+        t = n .. " changed"
+        CHANGED[n] = t
+      end
+      SKIN.text(x1 - 12 * s, y0, t, 16 * s, C.seek, {kind = "display", align = "right", vcenter = hh})
+    else
+      SKIN.text(x1 - 12 * s, y0, tostring(#g.rows), 16 * s, C.offText, {align = "right", vcenter = hh})
+    end
     if W.clicked(id) and not forceOpen then collapsed[g.id] = open or nil end
     wheel = W.wheel(id)
     local y = y0 + hh
@@ -3851,13 +4216,20 @@ do
     W.region("rules.body", x0, y0, x1, y1, "arrow")
     local d = ST.view()
     if type(d) ~= "table" or not ST.registry() then
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, d and "The rules registry is not ready yet." or "The host has not published any rules yet.",
-        20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if d then
+        FX.empty(x0, y0, x1, y1, nil, "The rules registry is not ready yet.", "")
+      else
+        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
+          "The standard rules of the game style apply until the host turns its own rules on.")
+      end
       return
     end
     if #groups == 0 then
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, q ~= "" and ("Nothing matches \"" .. q .. "\".") or "This mode has no rule fields.",
-        20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if q ~= "" then
+        FX.empty(x0, y0, x1, y1, nil, "Nothing matches \"" .. q .. "\".", "Search looks at names, groups and option labels.")
+      else
+        FX.empty(x0, y0, x1, y1, nil, "This mode has no rule fields.", "")
+      end
       return
     end
     local problems = ST.problemsOf(d)
@@ -3907,6 +4279,7 @@ end
 -- directly. Only the cells inside the scroll viewport are drawn, and only they claim mouse regions (one per cell).
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local COLS, ROWS = 6, 7
   local CELL_H, GAP, PAD = 116, 8, 10
   local AMMO_MAX_STEP, DELAY_MAX, CRATE_MAX, STEP_AMMO_MAX = 9, 20, 100, 99
@@ -4597,8 +4970,11 @@ do
     if dim then SKIN.alpha = base * 0.3 end
     local ammo, crate, delay = WPN.effective(doc, row)
     local b = row.base
-    local changed = b ~= nil and ((ammo ~= nil and ammo ~= b.ammo) or (crate ~= nil and crate ~= b.crate)
-      or (delay ~= nil and delay ~= b.delay))
+    -- which of the three values differ from the mode's: each is written in a stronger gold, the cell wears a pip
+    local aCh = b ~= nil and ammo ~= nil and ammo ~= b.ammo
+    local dCh = b ~= nil and delay ~= nil and delay ~= b.delay
+    local cCh = b ~= nil and crate ~= nil and crate ~= b.crate
+    local changed = aCh or dCh or cCh
     local off = ammo == 0
     local cy0, cy1 = clamp(y0, y1)
     local shown = cy1 > cy0
@@ -4614,34 +4990,50 @@ do
     local st = shown and W.state(inf.rid, x0, cy0, x1, cy1, true) or "normal"
     SKIN.nine(selected and "btn_press" or (st == "hover" and "btn_hover" or "panel_dark"), x0, y0, x1, y1)
     local pad, isz = 6 * s, 44 * s
+    -- a value that just changed (a step, Undo, a preset, the host) flashes the cell
+    FX.wash(x0 + pad, y0 + pad, x1 - pad, y1 - pad,
+      FX.flash(inf.rid, ((ammo or 0) + 1) * 100000 + (delay or 0) * 1000 + (crate or 0)))
     local ix0, iy0 = x0 + pad, y0 + pad
     iconIn(row.key, ix0, iy0, ix0 + isz, iy0 + isz, off)
     local tx = ix0 + isz + 6 * s
     local tw = x1 - tx - pad
+    if changed then
+      -- the pip of a cell that differs from the mode's, in its top right corner
+      SKIN.rect(x1 - pad - 11 * s, y0 + pad + 2 * s, x1 - pad - 2 * s, y0 + pad + 11 * s, C.seek)
+      tw = tw - 14 * s
+    end
     O_NAME.maxWidth = tw
     SKIN.text(tx, y0 + pad - 2 * s, inf.name, 16 * s, off and C.offText or C.title, O_NAME)
     if inf.chip then
-      O_CHIP.maxWidth = tw
-      SKIN.text(tx, y0 + pad + 20 * s, inf.chip, 11 * s, inf.taken and C.offText or C.seek, O_CHIP)
+      O_CHIP.maxWidth = x1 - tx - pad
+      SKIN.text(tx, y0 + pad + 20 * s, inf.chip, 12 * s, inf.taken and C.offText or C.seek, O_CHIP)
     end
     -- the steppers, in one well
     local lx, rx, ay0, ay1, dy0, dy1, dx1, cx0 = stepRects(x0, y0, x1, y1, s)
     SKIN.nine(ro and "btn_off" or "btn", lx, ay0, rx, dy1 + 4 * s)
     local en = not ro
-    local size = 13 * s
-    local rgb = (ro and isNew(inf.pa)) and C.title or (off and C.offText or (changed and C.gold or nil))
+    local size = 15 * s
+    local newA, newD, newC = ro and isNew(inf.pa), ro and isNew(inf.pd), ro and showCrate and isNew(inf.pc)
+    local rgb = newA and C.title or (off and C.offText or (aCh and C.seek or nil))
     local da = stepper(lx, ay0, rx, ay1, ammo == -1 and "Ammo" or label(AMMO_LABEL, ammo, ammoLabel), en,
       ammo ~= 0, ammo ~= -1, ammo == -1, size, rgb, click)
-    rgb = (ro and isNew(inf.pd)) and C.title or ((delay or 0) > 0 and C.gold or nil)
+    rgb = newD and C.title or (dCh and C.seek or ((delay or 0) > 0 and C.gold or nil))
+    -- Delay shares its row with Crate while the crate weights show: the half rows keep the smaller text
+    local half = showCrate and 13 * s or size
     local dd = stepper(lx, dy0, dx1, dy1, label(DELAY_LABEL, delay, ST.delayText), en, (delay or 0) > 0,
-      (delay or 0) < DELAY_MAX, false, size, rgb, click)
+      (delay or 0) < DELAY_MAX, false, half, rgb, click)
     local dc = nil
     if showCrate then
-      rgb = (ro and isNew(inf.pc)) and C.title or nil
+      rgb = newC and C.title or (cCh and C.seek or nil)
       dc = stepper(cx0, dy0, rx, dy1, label(CRATE_LABEL, crate, crateLabel), en, (crate or 0) > 0,
-        (crate or 0) < CRATE_MAX, false, size, rgb, click)
+        (crate or 0) < CRATE_MAX, false, half, rgb, click)
     end
-    if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
+    if selected then
+      FX.ring(x0, y0, x1, y1, C.title)
+    elseif newA or newD or newC then
+      -- what the host changed since the player last looked breathes
+      FX.ring(x0, y0, x1, y1, C.title, 0.35 + 0.65 * FX.pulse())
+    end
     SKIN.alpha = base
     if shown and st == "hover" and inf.tip ~= "" then
       -- under the cell when it fits in the grid, else above it (never over the hovered cell's own steppers; the
@@ -4841,8 +5233,12 @@ do
     local doc = ST.view()
     local rows = ST.weaponRows()
     if not doc or #rows.list == 0 then
-      local msg = not doc and "The host has not published any rules yet." or "The weapon list is not available yet."
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, msg, 20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 32 * s})
+      if not doc then
+        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
+          "The standard weapons of the game style apply until the host turns its own rules on.")
+      else
+        FX.empty(x0, y0, x1, y1, nil, "The weapon list is not available yet.", "")
+      end
       return
     end
     frameNo = frameNo + 1
@@ -5160,6 +5556,26 @@ do
     return true
   end
 
+  -- Landsraad's own player settings with the labels of its spice.json (the registry gives keys only; another
+  -- plugin's settings keep their prettified keys). One labelled copy per registry list.
+  local labelled = setmetatable({}, {__mode = "k"})
+
+  local function ownSettings(list)
+    local hit = labelled[list]
+    if hit then return hit end
+    hit = {}
+    for i, s in ipairs(list) do
+      local label = CFG.LABELS and CFG.LABELS[s.key]
+      if label and not (type(s.label) == "string" and s.label ~= "") then
+        s = U.copy(s)
+        s.label = label
+      end
+      hit[i] = s
+    end
+    labelled[list] = hit
+    return hit
+  end
+
   -- {{mod, title, settings}}: every enabled plugin that has player settings.
   function MODE.playerGroups()
     local reg = ST.registry()
@@ -5167,7 +5583,7 @@ do
     for _, m in ipairs(reg and reg.mods or {}) do
       if m.enabled ~= false and type(m.player) == "table" and #m.player > 0 then
         groups[#groups + 1] = {mod = m.id, title = tostring(m.name or m.id), sub = m.version and ("v" .. m.version) or nil,
-          settings = m.player}
+          settings = m.id == "landsraad" and ownSettings(m.player) or m.player}
       end
     end
     return groups
@@ -5363,15 +5779,20 @@ do
     if match then value = matchValue(doc, it.mod, s) else value = MODE.getPlayer(it.mod, s) end
     local differs = match and not same(value, s.default)
     local pad = 22 * sc
-    local dot = 10 * sc
-    if differs then SKIN.rect(x0 + pad, y0 + (h - dot) / 2, x0 + pad + dot, y0 + (h + dot) / 2, C.gold) end
+    local id = "mode." .. it.src:sub(1, 1) .. "." .. shortId(it.mod .. "." .. s.key)
+    -- a match setting off its default wears the gold edge and wash of a changed rule; any value flashes when it changes
+    local fx = SHELL.fx
+    if differs then
+      SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.seek, 0.07)
+      SKIN.rect(x0 + 8 * sc, y0, x0 + 13 * sc, y1 - 2 * sc, C.seek)
+    end
+    fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(id, value))
     local tx = x0 + pad + 24 * sc
     local labelW = (x1 - x0) * 0.46
     SKIN.text(tx, y0 + 6 * sc, labelOf(s), 19 * sc, enabled and C.cream or C.offText, {maxWidth = labelW})
     local help = type(s.help) == "string" and s.help or ""
     if help ~= "" then SKIN.text(tx, y0 + 31 * sc, help, 14 * sc, C.offText, {maxWidth = labelW}) end
     local cx1 = x1 - pad
-    local id = "mode." .. it.src:sub(1, 1) .. "." .. shortId(it.mod .. "." .. s.key)
     local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
     local nv = control(id, s, cx1, cy0, cy1, value, enabled or not match, sc, (x1 - x0) * 0.42)
     if differs and enabled then
@@ -5857,9 +6278,12 @@ do
       y = y + extra
     end
     if #rows == 0 then
-      local text = ctx.query ~= "" and ("Nothing matches \"" .. ctx.query .. "\".")
-        or "No presets yet. Type a name and press Save as to keep these rules."
-      SKIN.text((x0 + x1) / 2, y + 20 * sc, text, 19 * sc, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if ctx.query ~= "" then
+        SHELL.fx.empty(x0, y, x1, ly1, nil, "Nothing matches \"" .. ctx.query .. "\".", "")
+      else
+        SHELL.fx.empty(x0, y, x1, ly1, "download", "No presets yet",
+          "Type a name and press Save as to keep these rules. Paste preset takes one that somebody sent you.")
+      end
     end
     for i, p in ipairs(rows) do
       local ry = y + (i - 1) * rowH
@@ -5882,6 +6306,7 @@ end
 -- that opens Melange's own key entry.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local UI = {}
   AI.ui = UI
 
@@ -5896,6 +6321,13 @@ do
   local box = W.newText("ai.prompt", "")
   box.maxChars = MAX_PROMPT
   UI.box = box
+
+  -- Ideas the empty tab offers: a click writes one into the box (the Ask button still sends it).
+  UI.EXAMPLES = {
+    "Melee weapons only for 3 turns, then airstrikes",
+    "A fast match: 20 second turns and worms with 50 health",
+    "Sheep, bananas and holy hand grenades only, with no limit",
+  }
 
   local S = {
     job = nil,            -- {id, prompt, rows, steps, refine, backend, model, at}
@@ -6392,11 +6824,19 @@ do
     local pending = it.status == "pending"
     local list, n, good
     if pending then list, n, good = ST.changes(it.doc, ST.doc()) else list, n, good = ST.changes(it.doc) end
+    -- the rows of the list: many weapons that get the same value are one row with their names under it
+    local arrow = SKIN.font("body") and "  \u{2192}" or "  ->"
     local rows = {}
-    for _, c in ipairs(good and list or {}) do
-      local label, value = ST.rowTexts(c)
-      rows[#rows + 1] = {label, value}
+    local cond, counts = ST.condense(good and list or {})
+    for _, r in ipairs(cond) do
+      rows[#rows + 1] = {r.label, r.to, r.from and (r.from .. arrow) or nil}
+      if r.names then
+        local shown = {}
+        for i = 1, math.min(4, #r.names) do shown[i] = r.names[i] end
+        rows[#rows + 1] = {sub = table.concat(shown, ", ") .. (#r.names > 4 and (" +" .. (#r.names - 4) .. " more") or "")}
+      end
     end
+    local what = ST.countsText(counts)
     local lines = {}
     local function para(t)
       for ln in (t .. "\n"):gmatch("(.-)\n") do
@@ -6410,7 +6850,8 @@ do
       if #lines > 0 then lines[#lines + 1] = "" end
       para(text)
     end
-    S.card = {key = key, rows = rows, count = n or #rows, lines = lines, ok = good, vsDraft = pending}
+    S.card = {key = key, rows = rows, count = n or #rows, lines = lines, ok = good, vsDraft = pending,
+      head = (pending and "Changes from your rules" or "Rules") .. (what ~= "" and (": " .. what) or (" (" .. (n or #rows) .. ")"))}
     return S.card
   end
 
@@ -6539,8 +6980,7 @@ do
     local cy0, cy1 = y0 + 40 * s, y1 - 58 * s
     local rowH = 21 * s
     -- changes
-    SKIN.text(px, cy0, (card.vsDraft and "Changes from your rules" or "Rules") .. " (" .. card.count .. ")", 15 * s, C.gold,
-      {kind = "display"})
+    SKIN.text(px, cy0, card.head, 15 * s, C.gold, {kind = "display", maxWidth = w1})
     local ly0 = cy0 + 22 * s
     W.region("ai.card.rows", px, ly0, px + w1, cy1, "arrow")
     local maxS = math.max(0, #card.rows * rowH - (cy1 - ly0))
@@ -6549,14 +6989,33 @@ do
     if #card.rows == 0 then
       SKIN.text(px, ly0, card.ok and "Nothing differs." or "Could not compare.", size, C.offText)
     end
+    local bar = maxS > 0 and 8 * s or 0
+    local vx1 = px + w1 - bar
     for i, r in ipairs(card.rows) do
       local ry = ly0 + (i - 1) * rowH - S.rowsScroll
       if ry + rowH > ly0 and ry < cy1 then
-        SKIN.text(px, ry, r[1], size, C.cream, {vcenter = rowH, maxWidth = w1 * 0.55})
-        SKIN.text(px + w1, ry, r[2], size, C.gold, {vcenter = rowH, align = "right", maxWidth = w1 * 0.45})
+        if r.sub then
+          -- the weapons of the row above
+          SKIN.text(px + 14 * s, ry - 2 * s, r.sub, 14 * s, C.offText, {vcenter = rowH, maxWidth = vx1 - px - 14 * s})
+        else
+          -- name, then what it was (dim) and what it becomes (gold)
+          SKIN.text(px, ry, r[1], size, C.cream, {vcenter = rowH, maxWidth = w1 * 0.5})
+          local tw = math.min(SKIN.measure(r[2], size, "body"), w1 * 0.26)
+          SKIN.text(vx1, ry, r[2], size, C.seek, {vcenter = rowH, align = "right", maxWidth = w1 * 0.26})
+          if r[3] then
+            SKIN.text(vx1 - tw - 8 * s, ry, r[3], size, C.offText, {vcenter = rowH, align = "right", maxWidth = w1 * 0.22})
+          end
+        end
       end
     end
     SKIN.clipEnd()
+    if maxS > 0 then
+      -- there is more than fits: a thumb says where
+      local vh, total = cy1 - ly0, #card.rows * rowH
+      local th = math.max(18 * s, vh * vh / total)
+      local ty = ly0 + (vh - th) * (S.rowsScroll / maxS)
+      SKIN.rect(px + w1 - 3 * s, ty, px + w1, ty + th, C.light2, 0.9)
+    end
     -- the meaning
     local tx = px + w1 + 20 * s
     SKIN.text(tx, cy0, "What it does", 15 * s, C.gold, {kind = "display"})
@@ -6570,19 +7029,25 @@ do
       if ry + lineH > ly0 and ry < cy1 then SKIN.text(tx, ry, ln, size, C.cream) end
     end
     SKIN.clipEnd()
+    if maxT > 0 then
+      local vh, total = cy1 - ly0, #card.lines * lineH
+      local th = math.max(18 * s, vh * vh / total)
+      local ty = ly0 + (vh - th) * (S.textScroll / maxT)
+      SKIN.rect(tx + w2 + 3 * s, ty, tx + w2 + 6 * s, ty + th, C.light2, 0.9)
+    end
     -- the buttons
     local by0, by1 = y1 - 50 * s, y1 - 10 * s
     local x = px
     local pending, busy = it.status == "pending", S.job ~= nil
     if pending then
-      if W.button("ai.accept", x, by0, x + 140 * s, by1, "Accept", {size = 18 * s, enabled = not busy, on = not busy}) then
+      if W.button("ai.accept", x, by0, x + 150 * s, by1, "Accept", {size = 18 * s, enabled = not busy, icon = "check"}) then
         UI.accept()
       end
-      x = x + 150 * s
-      if W.button("ai.reject", x, by0, x + 130 * s, by1, "Reject", {size = 18 * s, enabled = not busy}) then
+      x = x + 160 * s
+      if W.button("ai.reject", x, by0, x + 140 * s, by1, "Reject", {size = 18 * s, enabled = not busy, icon = "cross"}) then
         UI.reject()
       end
-      x = x + 140 * s
+      x = x + 150 * s
     end
     if W.button("ai.refine", x, by0, x + 150 * s, by1, "Refine...", {size = 18 * s, enabled = not busy and it.status ~= "superseded"}) then
       UI.refine()
@@ -6686,28 +7151,42 @@ do
     elseif #S.rows == 0 and not (r and (r.ok or r.reason)) and not busy then
       SKIN.text(x0 + pad, ty0 + 4 * s, "Claude reads the rules, drafts a proposal and shows it here. Nothing changes until you accept.",
         17 * s, C.offText, {maxWidth = (x1 - x0) - 2 * pad})
+      -- ideas to start from: a click writes one into the box; Ask still sends it
+      if not S.refining then
+        SKIN.text(x0 + pad, ty0 + 44 * s, "Or start from an idea:", 17 * s, C.gold, {kind = "display"})
+        local y = ty0 + 74 * s
+        for i, e in ipairs(UI.EXAMPLES) do
+          local w = math.min(SKIN.measure(e, 16 * s, "display") + 48 * s, (x1 - x0) - 2 * pad)
+          if y + 38 * s <= y1 and W.button("ai.example." .. i, x0 + pad, y, x0 + pad + w, y + 38 * s, e, {size = 16 * s}) then
+            UI.useExample(i)
+          end
+          y = y + 46 * s
+        end
+      end
     end
   end
 
-  -- The tab body for a peer: read-only.
+  -- Writes an idea into the prompt box and gives the box the keyboard.
+  function UI.useExample(i)
+    local e = UI.EXAMPLES[i]
+    if not e or S.job then return false end
+    box.text, box.caret, box.anchor, box.scroll = e, #e, nil, 0
+    if W.focusText(box) then box.drawn = true end
+    return true
+  end
+
+  -- The tab body for a peer: read-only, one centred message.
   local function drawPeer(x0, y0, x1, y1)
-    local s = SKIN.s
-    local pad = 24 * s
     local lob = LOBBY.state()
-    local w = (x1 - x0) - 2 * pad
-    local msg, rgb
     local status = type(lob.status) == "string" and lob.status or ""
+    local icon, msg = "people", "Only the host can ask Claude to draft the rules."
     if status == "drafting" then
-      SKIN.icon(SKIN.spinner(), x0 + pad, y0 + 36 * s, 30 * s)
-      msg, rgb = "The host is drafting rules with Claude...", C.title
+      icon, msg = SKIN.spinner(), "The host is drafting rules with Claude..."
     elseif status == "proposed" then
-      msg, rgb = "The host has a proposal from Claude and is deciding on it.", C.title
-    else
-      msg, rgb = "Only the host can ask Claude to draft the rules.", C.cream
+      icon, msg = "people", "The host has a proposal from Claude and is deciding on it."
     end
-    SKIN.text(x0 + pad + (status == "drafting" and 42 * s or 0), y0 + 34 * s, msg, 24 * s, rgb, {kind = "display", maxWidth = w - 50 * s})
-    drawWrapped(x0 + pad, y0 + 86 * s, "This tab is read-only for you. When the host accepts a proposal, the new rules show in the other tabs and in the lobby.",
-      18 * s, C.offText, w, 3, 24 * s)
+    FX.empty(x0, y0, x1, y1, icon, msg,
+      "This tab is read-only for you. When the host accepts a proposal, the new rules show in the other tabs and in the lobby.")
   end
 
   local function drawTab(x0, y0, x1, y1)
@@ -6737,6 +7216,7 @@ do
   local prevHash, prevDoc = nil, nil -- the host's document at the last poll in this lobby
   local baseline = nil               -- the host's document when the player last looked at the panel
   local newSet, newFor = {}, nil     -- change paths since the baseline, and the document they were made for
+  local newList, newText = {}, {}    -- the same changes as a list, and their one-line texts (per row limit)
 
   function LOBBY.state() return s end
   function LOBBY.inLobby() return s.inLobby == true end
@@ -6778,10 +7258,11 @@ do
   local function recompute()
     local d = LOBBY.doc()
     if newFor == d and (d ~= nil or next(newSet) == nil) then return end
-    newFor, newSet = d, {}
+    newFor, newSet, newList, newText = d, {}, {}, {}
     if d and baseline then
       local list = ST.changes(d, baseline)
       for _, c in ipairs(list) do newSet[c.path or (c.kind .. "." .. tostring(c.key))] = true end
+      newList = list
     end
   end
 
@@ -6795,6 +7276,20 @@ do
     local n = 0
     for _ in pairs(newSet) do n = n + 1 end
     return n
+  end
+
+  -- What the host changed since the player last looked, in one line ("Worm health 150 hp, 12 weapons: delay Turn
+  -- 3, +1 more"), or nil when nothing is new. Built once per document.
+  function LOBBY.newLine(max)
+    recompute()
+    if #newList == 0 then return nil end
+    max = max or 2
+    local t = newText[max]
+    if not t then
+      t = ST.changesLine(newList, max)
+      newText[max] = t
+    end
+    return t
   end
 
   function LOBBY.hasBaseline() return baseline ~= nil end
@@ -6822,11 +7317,14 @@ do
         own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
     elseif n == 0 or not list[1] then
       text = "Host changed the rules"
+    elseif n == 1 and prev then
+      -- one change tells the whole story: what it was and what it is now
+      local c = list[1]
+      text = string.format("Host changed %s: %s to %s", ST.labelText(c), ST.valueText(c, c.from), ST.valueText(c, c.to))
     else
-      local parts = {}
-      for i = 1, math.min(3, #list) do parts[i] = ST.changeText(list[i]) end
-      text = string.format("Host changed %d rule%s: %s%s", n, n == 1 and "" or "s", table.concat(parts, ", "),
-        n > 3 and ", ..." or "")
+      -- many weapons that got the same value read as one part ("12 weapons: delay Turn 3")
+      local line = ST.changesLine(list, 3)
+      text = string.format("Host changed %d rule%s: %s", n, n == 1 and "" or "s", line)
     end
     local first = list and list[1]
     toast{id = "host-changed", text = text, kind = "info", life = 8000, actions = {{"Show", function()
@@ -6924,8 +7422,10 @@ do
     local x0, y0 = 20 * sc, wh - h - 20 * sc
     W.region("lobby.pill", x0, y0, x0 + w, y0 + h)
     local st = W.state("lobby.pill", x0, y0, x0 + w, y0 + h, true)
-    SKIN.nine(st == "hover" and "btn_hover" or (good == false and "btn_press" or "btn"), x0, y0, x0 + w, y0 + h)
-    SKIN.text(x0 + w / 2, y0, text, size, good == false and C.warn or C.cream,
+    -- it lights up for a moment when what it says changes (the host changed the rules, a member agreed)
+    local lit = SHELL.fx.flash("lobby.pill", text) > 0.2
+    SKIN.nine((st == "hover" or lit) and "btn_hover" or (good == false and "btn_press" or "btn"), x0, y0, x0 + w, y0 + h)
+    SKIN.text(x0 + w / 2, y0, text, size, lit and C.title or (good == false and C.warn or C.cream),
       {kind = "display", align = "center", vcenter = h, maxWidth = w - 20 * sc})
     if W.clicked("lobby.pill") then SHELL.setOpen(true) end
   end
@@ -6993,6 +7493,9 @@ do
       local left = (t.life or TOAST_MS) - (now - t.at)
       local base = SKIN.alpha
       SKIN.alpha = base * U.clamp(left / 300, 0, 1) * U.clamp((now - t.at) / 150, 0, 1)
+      -- a new toast drops in from above (and the ones under it follow)
+      local drop = 1 - SHELL.fx.ease(t.at, 220)
+      if drop > 0 then y = y - drop * 18 * s end
       local tw = math.min(SKIN.measure(t.text, size, "display"), ww * 0.6)
       local bws, bw = {}, 0
       for j, act in ipairs(t.actions or {}) do
@@ -7084,6 +7587,7 @@ do
   function MAIN.draw()
     SKIN.ensure()
     SKIN.s = SHELL.scale()
+    SHELL.fx.tick()
     W.beginFrame()
     -- a match began under the open panel: it has no use there
     if SHELL.isOpen() and LOBBY.inMatch() then SHELL.setOpen(false) end

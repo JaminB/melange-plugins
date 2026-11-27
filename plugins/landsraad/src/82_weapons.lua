@@ -6,6 +6,7 @@
 -- directly. Only the cells inside the scroll viewport are drawn, and only they claim mouse regions (one per cell).
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local COLS, ROWS = 6, 7
   local CELL_H, GAP, PAD = 116, 8, 10
   local AMMO_MAX_STEP, DELAY_MAX, CRATE_MAX, STEP_AMMO_MAX = 9, 20, 100, 99
@@ -696,8 +697,11 @@ do
     if dim then SKIN.alpha = base * 0.3 end
     local ammo, crate, delay = WPN.effective(doc, row)
     local b = row.base
-    local changed = b ~= nil and ((ammo ~= nil and ammo ~= b.ammo) or (crate ~= nil and crate ~= b.crate)
-      or (delay ~= nil and delay ~= b.delay))
+    -- which of the three values differ from the mode's: each is written in a stronger gold, the cell wears a pip
+    local aCh = b ~= nil and ammo ~= nil and ammo ~= b.ammo
+    local dCh = b ~= nil and delay ~= nil and delay ~= b.delay
+    local cCh = b ~= nil and crate ~= nil and crate ~= b.crate
+    local changed = aCh or dCh or cCh
     local off = ammo == 0
     local cy0, cy1 = clamp(y0, y1)
     local shown = cy1 > cy0
@@ -713,34 +717,50 @@ do
     local st = shown and W.state(inf.rid, x0, cy0, x1, cy1, true) or "normal"
     SKIN.nine(selected and "btn_press" or (st == "hover" and "btn_hover" or "panel_dark"), x0, y0, x1, y1)
     local pad, isz = 6 * s, 44 * s
+    -- a value that just changed (a step, Undo, a preset, the host) flashes the cell
+    FX.wash(x0 + pad, y0 + pad, x1 - pad, y1 - pad,
+      FX.flash(inf.rid, ((ammo or 0) + 1) * 100000 + (delay or 0) * 1000 + (crate or 0)))
     local ix0, iy0 = x0 + pad, y0 + pad
     iconIn(row.key, ix0, iy0, ix0 + isz, iy0 + isz, off)
     local tx = ix0 + isz + 6 * s
     local tw = x1 - tx - pad
+    if changed then
+      -- the pip of a cell that differs from the mode's, in its top right corner
+      SKIN.rect(x1 - pad - 11 * s, y0 + pad + 2 * s, x1 - pad - 2 * s, y0 + pad + 11 * s, C.seek)
+      tw = tw - 14 * s
+    end
     O_NAME.maxWidth = tw
     SKIN.text(tx, y0 + pad - 2 * s, inf.name, 16 * s, off and C.offText or C.title, O_NAME)
     if inf.chip then
-      O_CHIP.maxWidth = tw
-      SKIN.text(tx, y0 + pad + 20 * s, inf.chip, 11 * s, inf.taken and C.offText or C.seek, O_CHIP)
+      O_CHIP.maxWidth = x1 - tx - pad
+      SKIN.text(tx, y0 + pad + 20 * s, inf.chip, 12 * s, inf.taken and C.offText or C.seek, O_CHIP)
     end
     -- the steppers, in one well
     local lx, rx, ay0, ay1, dy0, dy1, dx1, cx0 = stepRects(x0, y0, x1, y1, s)
     SKIN.nine(ro and "btn_off" or "btn", lx, ay0, rx, dy1 + 4 * s)
     local en = not ro
-    local size = 13 * s
-    local rgb = (ro and isNew(inf.pa)) and C.title or (off and C.offText or (changed and C.gold or nil))
+    local size = 15 * s
+    local newA, newD, newC = ro and isNew(inf.pa), ro and isNew(inf.pd), ro and showCrate and isNew(inf.pc)
+    local rgb = newA and C.title or (off and C.offText or (aCh and C.seek or nil))
     local da = stepper(lx, ay0, rx, ay1, ammo == -1 and "Ammo" or label(AMMO_LABEL, ammo, ammoLabel), en,
       ammo ~= 0, ammo ~= -1, ammo == -1, size, rgb, click)
-    rgb = (ro and isNew(inf.pd)) and C.title or ((delay or 0) > 0 and C.gold or nil)
+    rgb = newD and C.title or (dCh and C.seek or ((delay or 0) > 0 and C.gold or nil))
+    -- Delay shares its row with Crate while the crate weights show: the half rows keep the smaller text
+    local half = showCrate and 13 * s or size
     local dd = stepper(lx, dy0, dx1, dy1, label(DELAY_LABEL, delay, ST.delayText), en, (delay or 0) > 0,
-      (delay or 0) < DELAY_MAX, false, size, rgb, click)
+      (delay or 0) < DELAY_MAX, false, half, rgb, click)
     local dc = nil
     if showCrate then
-      rgb = (ro and isNew(inf.pc)) and C.title or nil
+      rgb = newC and C.title or (cCh and C.seek or nil)
       dc = stepper(cx0, dy0, rx, dy1, label(CRATE_LABEL, crate, crateLabel), en, (crate or 0) > 0,
-        (crate or 0) < CRATE_MAX, false, size, rgb, click)
+        (crate or 0) < CRATE_MAX, false, half, rgb, click)
     end
-    if selected then wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s)) end
+    if selected then
+      FX.ring(x0, y0, x1, y1, C.title)
+    elseif newA or newD or newC then
+      -- what the host changed since the player last looked breathes
+      FX.ring(x0, y0, x1, y1, C.title, 0.35 + 0.65 * FX.pulse())
+    end
     SKIN.alpha = base
     if shown and st == "hover" and inf.tip ~= "" then
       -- under the cell when it fits in the grid, else above it (never over the hovered cell's own steppers; the
@@ -940,8 +960,12 @@ do
     local doc = ST.view()
     local rows = ST.weaponRows()
     if not doc or #rows.list == 0 then
-      local msg = not doc and "The host has not published any rules yet." or "The weapon list is not available yet."
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, msg, 20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 32 * s})
+      if not doc then
+        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
+          "The standard weapons of the game style apply until the host turns its own rules on.")
+      else
+        FX.empty(x0, y0, x1, y1, nil, "The weapon list is not available yet.", "")
+      end
       return
     end
     frameNo = frameNo + 1

@@ -1,12 +1,15 @@
 -- rules: the Rules tab. The catalog's scheme fields in collapsible groups, two columns, scrolled with the wheel. A
 -- row is a label with a control: a stepper with its unit ("30 s", "4:00", "150 hp"), a segmented choice for an
--- enum, a toggle for a bool; Objects is two toggles (mines, oil drums). A gold dot marks a value that differs from
--- the mode's, a "reset" link puts it back. A field the mode pins shows a lock and cannot change; a field read before
+-- enum, a toggle for a bool; Objects is two toggles (mines, oil drums). A value that differs from the mode's wears a
+-- gold edge and a light gold wash and says what it was ("was 100 hp"); a "reset" link puts it back, and its group's
+-- header counts it. A value flashes when it changes, whoever changed it. The chosen segment of a choice wears a gold
+-- outline. A field the mode pins shows a lock and cannot change; a field read before
 -- the match starts is greyed with "not supported yet". The mode's featured fields come first under the mode's own
 -- labels. Hovering a row shows the field's help. A value the core refuses shows its message under the row in red.
 -- The pure part (rows, values, steps, clamping, writing) lives on ST so it is tested without a draw.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local GROUPS = {"time", "worms", "suddendeath", "crates", "objects", "match", "special"}
   local GROUP_TITLE = {time = "Time", worms = "Worms", suddendeath = "Sudden death", crates = "Crates",
     objects = "Objects", match = "Match", special = "Special", featured = "Featured"}
@@ -338,6 +341,8 @@ do
         {size = 15 * s, enabled = enabled, on = on}) and not on then
         ST.setField(row.name, f.type == "strenum" and (o.key or o.value) or o.value)
       end
+      -- the chosen one wears a gold outline: a read-only row draws every segment alike
+      if on then FX.chosen(bx0 + (i - 1) * w, by0, bx0 + i * w, by1, enabled and C.title or C.gold) end
     end
     return wheelOf(rowId .. ".o1", rowId .. ".o2", rowId .. ".o3", rowId .. ".o4")
   end
@@ -383,21 +388,50 @@ do
     local hover = ry1 > ry0 and W.inside(x0, ry0, x1, ry1)
     if hover then SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.light, 0.18)
     elseif row.i and row.i % 2 == 0 then SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.black, 0.1) end
-    -- the modified dot
+    -- the marks of a value that differs from the mode's: a gold edge and a light wash; what is new from the host
+    -- breathes; a value that just changed flashes
     local modified = st.modified
-    if row.kind == "bit" and modified then
-      modified = (asInt(st.value) & row.bit) ~= (asInt(st.base) & row.bit)
+    local shown = st.value
+    if row.kind == "bit" then
+      shown = asInt(st.value) & row.bit
+      if modified then modified = shown ~= (asInt(st.base) & row.bit) end
     end
     local isNew = ctx.isNew("scheme." .. row.name)
+    if isNew then
+      SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.title, 0.1 + 0.14 * FX.pulse())
+    elseif modified then
+      SKIN.rect(x0, y0, x1, y0 + h - 2 * s, C.seek, 0.07)
+    end
+    FX.wash(x0, y0, x1, y0 + h - 2 * s, FX.flash(rowId, shown))
     if modified or isNew then
-      local dot = 9 * s
-      SKIN.rect(x0 + 8 * s, y0 + (h - dot) / 2, x0 + 8 * s + dot, y0 + (h + dot) / 2, isNew and C.title or C.gold)
+      SKIN.rect(x0, y0, x0 + 5 * s, y0 + h - 2 * s, isNew and C.title or C.seek)
     end
     local lx = x0 + 26 * s
     local dim = early or ro
     SKIN.text(lx, y0, row.label, 19 * s, dim and C.offText or (modified and C.title or C.cream),
       {vcenter = h, maxWidth = (x1 - x0) * 0.4})
     local cx1 = x1 - 66 * s
+    -- what the mode's own value is, between the label and the control when there is room
+    if modified and not early and not st.locked then
+      local cw = 96 * s
+      if row.kind == "stepper" then
+        cw = 212 * s
+      elseif row.kind == "choice" then
+        local n = math.max(#(type(f.options) == "table" and f.options or {}), 1)
+        cw = n * math.min(104 * s, 330 * s / n)
+      end
+      local lw = math.min(SKIN.measure(row.label, 19 * s, "body"), (x1 - x0) * 0.4)
+      local wx = cx1 - cw - 12 * s
+      local room = wx - (lx + lw + 14 * s)
+      if room >= 60 * s then
+        local base = st.base
+        if row.kind == "bit" then base = (asInt(st.base) & row.bit) ~= 0 end
+        if row.wasFor ~= base or not row.wasText then
+          row.wasFor, row.wasText = base, "was " .. ST.formatField(f, base)
+        end
+        SKIN.text(wx, y0, row.wasText, 15 * s, C.offText, {align = "right", vcenter = h, maxWidth = room})
+      end
+    end
     local wheel = 0
     if early then
       SKIN.text(cx1, y0, NOT_YET, 17 * s, C.offText, {align = "right", vcenter = h, maxWidth = (x1 - x0) * 0.46})
@@ -432,6 +466,30 @@ do
     return rh, wheel
   end
 
+  -- How many rows of a group differ from the mode's values, per document (asked for every header every frame).
+  local changedBy = setmetatable({}, {__mode = "k"})
+  local CHANGED = {}
+
+  local function changedIn(g, d)
+    local t = changedBy[d]
+    if not t then
+      t = {}
+      changedBy[d] = t
+    end
+    local n = t[g.id]
+    if n == nil then
+      n = 0
+      for _, r in ipairs(g.rows) do
+        local st = ST.fieldState(r.name)
+        local m = st.modified
+        if m and r.kind == "bit" then m = (asInt(st.value) & r.bit) ~= (asInt(st.base) & r.bit) end
+        if m then n = n + 1 end
+      end
+      t[g.id] = n
+    end
+    return n
+  end
+
   local function drawGroup(g, x0, x1, y0, by0, by1, ro, ctx, forceOpen)
     local s = SKIN.s
     local open = forceOpen or not collapsed[g.id]
@@ -442,8 +500,23 @@ do
     if hy1 > hy0 then W.region(id, x0, hy0, x1, hy1) end
     local st = W.state(id, x0, y0, x1, y0 + hh, true)
     SKIN.rect(x0, y0, x1, y0 + hh - 2 * s, st == "hover" and C.btnHover or C.btn, 0.9)
-    SKIN.text(x0 + 12 * s, y0, (open and "- " or "+ ") .. g.title, 20 * s, C.title, {kind = "display", vcenter = hh})
-    SKIN.text(x1 - 12 * s, y0, tostring(#g.rows), 16 * s, C.offText, {align = "right", vcenter = hh})
+    -- a chevron while open, a plus while folded
+    local isz = 22 * s
+    SKIN.icon(open and "down" or "add", x0 + 8 * s, y0 + (hh - 2 * s - isz) / 2, isz, st == "hover" and "hover" or "normal")
+    SKIN.text(x0 + 36 * s, y0, g.title, 20 * s, C.title, {kind = "display", vcenter = hh})
+    -- the rows that differ from the mode's (not while a search trims the group), else how many rows there are
+    local d = ST.view()
+    local n = (not forceOpen and type(d) == "table") and changedIn(g, d) or 0
+    if n > 0 then
+      local t = CHANGED[n]
+      if not t then
+        t = n .. " changed"
+        CHANGED[n] = t
+      end
+      SKIN.text(x1 - 12 * s, y0, t, 16 * s, C.seek, {kind = "display", align = "right", vcenter = hh})
+    else
+      SKIN.text(x1 - 12 * s, y0, tostring(#g.rows), 16 * s, C.offText, {align = "right", vcenter = hh})
+    end
     if W.clicked(id) and not forceOpen then collapsed[g.id] = open or nil end
     wheel = W.wheel(id)
     local y = y0 + hh
@@ -478,13 +551,20 @@ do
     W.region("rules.body", x0, y0, x1, y1, "arrow")
     local d = ST.view()
     if type(d) ~= "table" or not ST.registry() then
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, d and "The rules registry is not ready yet." or "The host has not published any rules yet.",
-        20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if d then
+        FX.empty(x0, y0, x1, y1, nil, "The rules registry is not ready yet.", "")
+      else
+        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
+          "The standard rules of the game style apply until the host turns its own rules on.")
+      end
       return
     end
     if #groups == 0 then
-      SKIN.text((x0 + x1) / 2, y0 + 40 * s, q ~= "" and ("Nothing matches \"" .. q .. "\".") or "This mode has no rule fields.",
-        20 * s, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if q ~= "" then
+        FX.empty(x0, y0, x1, y1, nil, "Nothing matches \"" .. q .. "\".", "Search looks at names, groups and option labels.")
+      else
+        FX.empty(x0, y0, x1, y1, nil, "This mode has no rule fields.", "")
+      end
       return
     end
     local problems = ST.problemsOf(d)

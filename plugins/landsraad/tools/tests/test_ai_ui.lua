@@ -380,4 +380,43 @@ do
   H.noErrors(mock, "external")
 end
 
+-- 10. the empty tab offers ideas: a click writes one into the box and gives it the keyboard; Ask still sends it
+do
+  local wum, mock, ns, S, A = load()
+  openAI(mock, ns)
+  check(H.drawn(mock, "Or start from an idea") ~= nil and H.region(mock, "ai.example.1") ~= nil, "the ideas show on the empty tab")
+  check(H.press(mock, "ai.example.2"), "click the second idea")
+  check(ns.AI.ui.box.text == ns.AI.ui.EXAMPLES[2] and mock.focused(), "it is in the box, with the keyboard")
+  check(#A.calls == 0, "nothing was sent")
+  for _, e in ipairs(ns.AI.ui.EXAMPLES) do check(#e <= 500, "an idea fits the box") end
+  check(H.press(mock, "ai.ask") and #A.calls == 1 and A.calls[1].prompt == ns.AI.ui.EXAMPLES[2], "Ask sends it")
+  mock.frame()
+  check(H.region(mock, "ai.example.1") == nil, "the ideas are gone while Claude works")
+  H.noErrors(mock, "ideas")
+end
+
+-- 11. the card condenses a long list: weapons that get the same value are one row with their names, and the head
+-- says what kinds of things change
+do
+  local wum, mock, ns, S, A, tool = load()
+  openAI(mock, ns)
+  local r = tool("proposal_set", {doc = {format = "melange-rules-1", mode = "vanilla/FE.Scheme.Standard", scheme = {WormHealth = 50},
+    weapons = {Bazooka = {delay = 3}, Grenade = {delay = 3}, Sheep = {delay = 3}, Airstrike = {delay = 3}, Prod = {delay = 3}}}}, "external")
+  assert(r and r.ok, "proposal_set")
+  tool("propose", {title = "Slow start", summary = "x"}, "external")
+  mock.frame(2)
+  mock.frame()
+  check(H.drawn(mock, "Proposed rules: Slow start") ~= nil, "the card shows")
+  check(H.drawn(mock, "Changes from your rules: 1 rule, 5 weapons") ~= nil, "the head counts by kind: " .. tostring(H.drawn(mock, "Changes from")))
+  check(H.drawn(mock, "5 weapons: delay") ~= nil and H.drawn(mock, "Turn 4") ~= nil, "five delays are one row")
+  check(H.drawn(mock, "+1 more") ~= nil, "with the weapons' names under it: " .. tostring(H.drawn(mock, "more")))
+  local card = ns.AI.ui.S.card
+  local rule = card and card.rows[1] or {}
+  check(rule[2] ~= nil and rule[3] ~= nil and rule[3]:find(utf8.char(0x2192), 1, true) ~= nil
+    and H.drawn(mock, rule[3]) ~= nil and H.drawn(mock, rule[2]) ~= nil,
+    "a rule row shows what it was, an arrow, and what it becomes: " .. tostring(rule[3]) .. " " .. tostring(rule[2]))
+  check(card and #card.rows == 3, "three lines in all (rule, group, names): " .. tostring(card and #card.rows))
+  H.noErrors(mock, "condensed card")
+end
+
 H.finish("test_ai_ui")

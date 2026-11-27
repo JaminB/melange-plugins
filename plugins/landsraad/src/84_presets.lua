@@ -420,9 +420,12 @@ do
       y = y + extra
     end
     if #rows == 0 then
-      local text = ctx.query ~= "" and ("Nothing matches \"" .. ctx.query .. "\".")
-        or "No presets yet. Type a name and press Save as to keep these rules."
-      SKIN.text((x0 + x1) / 2, y + 20 * sc, text, 19 * sc, C.offText, {align = "center", maxWidth = x1 - x0 - 2 * pad})
+      if ctx.query ~= "" then
+        SHELL.fx.empty(x0, y, x1, ly1, nil, "Nothing matches \"" .. ctx.query .. "\".", "")
+      else
+        SHELL.fx.empty(x0, y, x1, ly1, "download", "No presets yet",
+          "Type a name and press Save as to keep these rules. Paste preset takes one that somebody sent you.")
+      end
     end
     for i, p in ipairs(rows) do
       local ry = y + (i - 1) * rowH

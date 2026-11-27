@@ -186,6 +186,26 @@ do
     return true
   end
 
+  -- Landsraad's own player settings with the labels of its spice.json (the registry gives keys only; another
+  -- plugin's settings keep their prettified keys). One labelled copy per registry list.
+  local labelled = setmetatable({}, {__mode = "k"})
+
+  local function ownSettings(list)
+    local hit = labelled[list]
+    if hit then return hit end
+    hit = {}
+    for i, s in ipairs(list) do
+      local label = CFG.LABELS and CFG.LABELS[s.key]
+      if label and not (type(s.label) == "string" and s.label ~= "") then
+        s = U.copy(s)
+        s.label = label
+      end
+      hit[i] = s
+    end
+    labelled[list] = hit
+    return hit
+  end
+
   -- {{mod, title, settings}}: every enabled plugin that has player settings.
   function MODE.playerGroups()
     local reg = ST.registry()
@@ -193,7 +213,7 @@ do
     for _, m in ipairs(reg and reg.mods or {}) do
       if m.enabled ~= false and type(m.player) == "table" and #m.player > 0 then
         groups[#groups + 1] = {mod = m.id, title = tostring(m.name or m.id), sub = m.version and ("v" .. m.version) or nil,
-          settings = m.player}
+          settings = m.id == "landsraad" and ownSettings(m.player) or m.player}
       end
     end
     return groups
@@ -389,15 +409,20 @@ do
     if match then value = matchValue(doc, it.mod, s) else value = MODE.getPlayer(it.mod, s) end
     local differs = match and not same(value, s.default)
     local pad = 22 * sc
-    local dot = 10 * sc
-    if differs then SKIN.rect(x0 + pad, y0 + (h - dot) / 2, x0 + pad + dot, y0 + (h + dot) / 2, C.gold) end
+    local id = "mode." .. it.src:sub(1, 1) .. "." .. shortId(it.mod .. "." .. s.key)
+    -- a match setting off its default wears the gold edge and wash of a changed rule; any value flashes when it changes
+    local fx = SHELL.fx
+    if differs then
+      SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.seek, 0.07)
+      SKIN.rect(x0 + 8 * sc, y0, x0 + 13 * sc, y1 - 2 * sc, C.seek)
+    end
+    fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(id, value))
     local tx = x0 + pad + 24 * sc
     local labelW = (x1 - x0) * 0.46
     SKIN.text(tx, y0 + 6 * sc, labelOf(s), 19 * sc, enabled and C.cream or C.offText, {maxWidth = labelW})
     local help = type(s.help) == "string" and s.help or ""
     if help ~= "" then SKIN.text(tx, y0 + 31 * sc, help, 14 * sc, C.offText, {maxWidth = labelW}) end
     local cx1 = x1 - pad
-    local id = "mode." .. it.src:sub(1, 1) .. "." .. shortId(it.mod .. "." .. s.key)
     local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
     local nv = control(id, s, cx1, cy0, cy1, value, enabled or not match, sc, (x1 - x0) * 0.42)
     if differs and enabled then

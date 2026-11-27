@@ -212,7 +212,11 @@ function F.install(wum, opts)
       if fa[k] ~= fb[k] then
         local kind = k == "mode" and "mode" or k:match("^(%a+)%.")
         kind = kind == "weapons" and "weapon" or kind
-        rows[#rows + 1] = {kind = kind, path = k, key = k, from = fa[k], to = fb[k]}
+        local row = {kind = kind, path = k, key = k, from = fa[k], to = fb[k]}
+        -- a weapon row is shaped like the core's: key = the weapon, field = ammo | delay | crate
+        local w, f = k:match("^weapons%.([^%.]+)%.(%a+)$")
+        if w then row.key, row.field = w, f end
+        rows[#rows + 1] = row
       end
     end
     return rows, #rows

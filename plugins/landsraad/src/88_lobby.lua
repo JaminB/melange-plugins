@@ -9,6 +9,7 @@ do
   local prevHash, prevDoc = nil, nil -- the host's document at the last poll in this lobby
   local baseline = nil               -- the host's document when the player last looked at the panel
   local newSet, newFor = {}, nil     -- change paths since the baseline, and the document they were made for
+  local newList, newText = {}, {}    -- the same changes as a list, and their one-line texts (per row limit)
 
   function LOBBY.state() return s end
   function LOBBY.inLobby() return s.inLobby == true end
@@ -50,10 +51,11 @@ do
   local function recompute()
     local d = LOBBY.doc()
     if newFor == d and (d ~= nil or next(newSet) == nil) then return end
-    newFor, newSet = d, {}
+    newFor, newSet, newList, newText = d, {}, {}, {}
     if d and baseline then
       local list = ST.changes(d, baseline)
       for _, c in ipairs(list) do newSet[c.path or (c.kind .. "." .. tostring(c.key))] = true end
+      newList = list
     end
   end
 
@@ -67,6 +69,20 @@ do
     local n = 0
     for _ in pairs(newSet) do n = n + 1 end
     return n
+  end
+
+  -- What the host changed since the player last looked, in one line ("Worm health 150 hp, 12 weapons: delay Turn
+  -- 3, +1 more"), or nil when nothing is new. Built once per document.
+  function LOBBY.newLine(max)
+    recompute()
+    if #newList == 0 then return nil end
+    max = max or 2
+    local t = newText[max]
+    if not t then
+      t = ST.changesLine(newList, max)
+      newText[max] = t
+    end
+    return t
   end
 
   function LOBBY.hasBaseline() return baseline ~= nil end
@@ -94,11 +110,14 @@ do
         own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
     elseif n == 0 or not list[1] then
       text = "Host changed the rules"
+    elseif n == 1 and prev then
+      -- one change tells the whole story: what it was and what it is now
+      local c = list[1]
+      text = string.format("Host changed %s: %s to %s", ST.labelText(c), ST.valueText(c, c.from), ST.valueText(c, c.to))
     else
-      local parts = {}
-      for i = 1, math.min(3, #list) do parts[i] = ST.changeText(list[i]) end
-      text = string.format("Host changed %d rule%s: %s%s", n, n == 1 and "" or "s", table.concat(parts, ", "),
-        n > 3 and ", ..." or "")
+      -- many weapons that got the same value read as one part ("12 weapons: delay Turn 3")
+      local line = ST.changesLine(list, 3)
+      text = string.format("Host changed %d rule%s: %s", n, n == 1 and "" or "s", line)
     end
     local first = list and list[1]
     toast{id = "host-changed", text = text, kind = "info", life = 8000, actions = {{"Show", function()
@@ -196,8 +215,10 @@ do
     local x0, y0 = 20 * sc, wh - h - 20 * sc
     W.region("lobby.pill", x0, y0, x0 + w, y0 + h)
     local st = W.state("lobby.pill", x0, y0, x0 + w, y0 + h, true)
-    SKIN.nine(st == "hover" and "btn_hover" or (good == false and "btn_press" or "btn"), x0, y0, x0 + w, y0 + h)
-    SKIN.text(x0 + w / 2, y0, text, size, good == false and C.warn or C.cream,
+    -- it lights up for a moment when what it says changes (the host changed the rules, a member agreed)
+    local lit = SHELL.fx.flash("lobby.pill", text) > 0.2
+    SKIN.nine((st == "hover" or lit) and "btn_hover" or (good == false and "btn_press" or "btn"), x0, y0, x0 + w, y0 + h)
+    SKIN.text(x0 + w / 2, y0, text, size, lit and C.title or (good == false and C.warn or C.cream),
       {kind = "display", align = "center", vcenter = h, maxWidth = w - 20 * sc})
     if W.clicked("lobby.pill") then SHELL.setOpen(true) end
   end

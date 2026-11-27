@@ -6,6 +6,7 @@
 - Weapons tab: a grid like the in-game weapon panel, with Ammo (Off, 1 to 9, infinite) and Delay steppers, crate weights, filters, tags, bulk actions, Copy from mode, the Crate surprises weights, and keys: arrows, + and -, [ and ], 0, I, Enter.
 - Mode tab: the settings the mode and other mods declare. In a lobby the host's match settings show read-only for everyone else; your own settings stay editable.
 - Presets tab: Load, Save, Save as, Rename, Duplicate, Delete and Paste preset, with the problems of a bad preset listed.
-- In a lobby the host's rules show read-only for everyone else, with what changed in gold, a toast when the host changes them, and a pill that reads "Agreed 2/3". In a match F8 shows a read-only card on other players' turns.
-- AI tab: describe the match in 500 characters and Claude Code or an API key drafts a proposal to Accept, Reject, Refine or Undo, with live steps and cost. 16 MCP tools let Claude Code read the rules and build a proposal. Only the host can change anything.
+- In a lobby the host's rules show read-only for everyone else, with what changed in gold, a toast and a footer line that say what the host changed, and a pill that reads "Agreed 2/3". In a match F8 shows a read-only card on other players' turns.
+- Changes show at a glance: a gold edge and "was 45 s" on a changed rule, a pip on a changed weapon, a count on each tab, and a flash when a value changes. Below 1080p the panel stops shrinking at 80 %, so a 1280x720 window stays readable.
+- AI tab: describe the match in 500 characters and Claude Code or an API key drafts a proposal to Accept, Reject, Refine or Undo, with live steps and cost; a long proposal is condensed ("37 weapons: delay Turn 4"). 16 MCP tools let Claude Code read the rules and build a proposal. Only the host can change anything.
 - Needs Melange 0.18.0 or later.

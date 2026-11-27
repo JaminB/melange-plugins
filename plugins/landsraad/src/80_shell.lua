@@ -4,8 +4,10 @@
 -- and settings plug in without touching this file; until then each tab lists the changes made to its kind of value.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local DESIGN_W, DESIGN_H = 1280, 800
   local MAX_FRACTION = 0.92
+  local MIN_TEXT_SCALE = 0.8        -- below 1080p the panel stops shrinking with the window (while it still fits)
   local CARD_W, CARD_H, CARD_GAP = 180, 96, 12
   local CARD_ART_ASPECT = 2         -- a mode's card PNG is 2:1 (at most 512x256)
 
@@ -18,6 +20,8 @@ do
   local tip = nil                   -- a tooltip to draw last: {text, x, y}
   local cardTex = {}
   local lastMode = nil
+  local openedAt, tabAt = nil, nil  -- when the panel opened and when the tab changed (their short fades)
+  local pickedAt = nil              -- when the mode changed while the panel was open (the selected card's pop)
 
   SHELL.tab = "rules"
 
@@ -39,6 +43,8 @@ do
       cardTex = {}
       if not LOBBY.hasBaseline() then LOBBY.markSeen() end
       scrollTo = true
+      openedAt, tabAt, pickedAt = U.now(), nil, nil
+      FX.forget()
     else
       modal = nil
       LOBBY.markSeen()
@@ -50,10 +56,11 @@ do
   function SHELL.toggle() return SHELL.setOpen(not open) end
 
   -- The layout scale: the window height over 1080 times the uiScale setting, kept so the panel is at most 92 % of
-  -- the window in both directions.
+  -- the window in both directions. Below 1080p the scale stops following the window at 0.8, so the text of a
+  -- 1280x720 window stays readable (the panel then fills more of the window instead of shrinking with it).
   function SHELL.scale()
     local ww, wh = wum.render.windowSize()
-    local base = U.clamp(wh / 1080, 0.4, 2.5) * CFG.get("uiScale") / 100
+    local base = U.clamp(wh / 1080, MIN_TEXT_SCALE, 2.5) * CFG.get("uiScale") / 100
     return math.min(base, MAX_FRACTION * wh / DESIGN_H, MAX_FRACTION * ww / DESIGN_W)
   end
 
@@ -103,6 +110,7 @@ do
 
   function SHELL.selectTab(id)
     if tabs[id] then
+      if SHELL.tab ~= id then tabAt = U.now() end
       SHELL.tab = id
       U.emit("shell.tab", id)
     end
@@ -226,8 +234,31 @@ do
     return h
   end
 
-  -- The card art of a mode with no card picture: a tinted field, three strokes and the initial.
-  local function sigil(id, title, x0, y0, x1, y1)
+  -- The Classic card shows three of the game's own weapon icons (the core draws them from the game's files at run
+  -- time; the plugin ships none). Until they are read, and on a build without them, it shows its initial.
+  local CLASSIC_ICONS = {"Bazooka", "Grenade", "Sheep"}
+  local iconOpts = {state = "normal", fallback = false}
+
+  local function weaponRow(icons, x0, y0, x1, y1)
+    local f = wum.draw.weaponIcon
+    if type(f) ~= "function" then return false end
+    local hh = y1 - y0
+    local size = hh * 0.9
+    local gap = size * 0.3
+    local x = (x0 + x1) / 2 - (#icons * size + (#icons - 1) * gap) / 2
+    local y = y0 + (hh - size) / 2
+    local drawn = 0
+    iconOpts.tint = SKIN.col(0xFFFFFF)
+    for _, name in ipairs(icons) do
+      local ok, r = pcall(f, name, x, y, x + size, y + size, iconOpts)
+      if ok and r == true then drawn = drawn + 1 end
+      x = x + size + gap
+    end
+    return drawn > 0
+  end
+
+  -- The card art of a mode with no card picture: a tinted field, three strokes and the initial (or `icons`).
+  local function sigil(id, title, x0, y0, x1, y1, icons)
     local h = hashOf(id)
     SKIN.rect(x0, y0, x1, y1, SIGIL[h % #SIGIL + 1])
     SKIN.rect(x0, y0, x1, y0 + (y1 - y0) * 0.35, 0xFFFFFF, 0.08)
@@ -238,6 +269,7 @@ do
       wum.draw.hudLine(x0 + w * (0.1 + 0.25 * i), y1, x0 + w * (0.3 + 0.25 * i + k * 0.04), y0, line,
         math.max(1, SKIN.s * 2))
     end
+    if icons and weaponRow(icons, x0, y0, x1, y1) then return end
     local initial = U.trim(title, 1)
     if #initial == 1 then initial = initial:upper() end
     SKIN.text((x0 + x1) / 2, y0, initial == "" and "?" or initial, hh * 0.78, C.cream,
@@ -285,6 +317,10 @@ do
     local id = "shell.card." .. (c.classic and "classic" or c.mode.id)
     W.region(id, x0, y0, x1, y1, enabled and "hand" or "arrow")
     local st = W.state(id, x0, y0, x1, y1, enabled)
+    -- a card under the cursor lifts a little (its region stays where it is)
+    if st == "hover" and not selected then
+      y0, y1 = y0 - 3 * s, y1 - 3 * s
+    end
     local title, blurb, m
     if c.classic then
       title = "CLASSIC"
@@ -310,7 +346,8 @@ do
       end
       wum.draw.hudImageUV(ax0, ay0, ax1, ay1, tex, u0, v0, u1, v1, SKIN.col(0xFFFFFF, 1))
     else
-      sigil(c.classic and "classic" or m.id, c.classic and "C" or (m.title or m.id), ax0, ay0, ax1, ay1)
+      sigil(c.classic and "classic" or m.id, c.classic and "C" or (m.title or m.id), ax0, ay0, ax1, ay1,
+        c.classic and CLASSIC_ICONS or nil)
     end
     if m then
       local bx = ax0 + 4 * s
@@ -324,7 +361,9 @@ do
       SKIN.text(x0 + 10 * s, y0 + 64 * s + (i - 1) * 14 * s, ln, 12 * s, enabled and C.cream or C.offText)
     end
     if selected then
-      wum.draw.hudRect(x0, y0, x1, y1, SKIN.col(C.title, 1), false, math.max(2, 2.5 * s))
+      -- the ring pops outwards when the mode was just picked, then settles on the card
+      local grow = (1 - FX.ease(pickedAt, FX.POP_MS)) * 7 * s
+      FX.ring(x0 - grow, y0 - grow, x1 + grow, y1 + grow, C.title)
     end
     if (st == "hover" or (not enabled and W.inside(x0, y0, x1, y1))) and blurb ~= "" then
       tip = {text = (c.classic and "Vanilla game styles. " or "") .. blurb, x = x0, y = y1 + 8 * s}
@@ -360,6 +399,7 @@ do
       if (c.classic and curMode and curMode.kind == "vanilla") or (c.mode and c.mode.id == curId) then selected = i end
     end
     if curId ~= lastMode then
+      if lastMode ~= nil then pickedAt = U.now() end
       lastMode = curId
       scrollTo = true
     end
@@ -426,7 +466,9 @@ do
     end
     local _, n = ST.changes(view)
     local cx, dot = px + 736 * s, 12 * s
-    SKIN.rect(cx, py + 28 * s, cx + dot, py + 28 * s + dot, n > 0 and C.gold or C.light2)
+    -- the dot swells for a moment when the count changes
+    local bump = FX.flash("shell.count", n) * 5 * s
+    SKIN.rect(cx - bump, py + 28 * s - bump, cx + dot + bump, py + 28 * s + dot + bump, n > 0 and C.gold or C.light2)
     local ctext = countText(n)
     if ro then
       local fresh = LOBBY.newCount()
@@ -436,7 +478,7 @@ do
       {kind = "display", vcenter = 44 * s, maxWidth = 170 * s})
     if LOBBY.inLobby() then
       local a, m = LOBBY.agreed()
-      SKIN.badge(px + 916 * s, py + 20 * s, "Agreed " .. a .. "/" .. m, 14 * s, a == m and C.ok or C.warn)
+      SKIN.badge(px + 940 * s, py + 22 * s, "Agreed " .. a .. "/" .. m, 17 * s, a == m and C.ok or C.warn)
     end
     if W.button("shell.undo", px + 1100 * s, py + 14 * s, px + 1206 * s, py + 58 * s, "Undo",
       {size = 18 * s, enabled = not ro and ST.undoDepth() > 0}) then
@@ -444,16 +486,35 @@ do
     end
   end
 
+  -- How many changes sit behind each tab, per change list (the list of a document is cached by ST.changes).
+  local tabCounts = setmetatable({}, {__mode = "k"})
+
+  function SHELL.tabCounts(list)
+    local hit = tabCounts[list]
+    if hit then return hit end
+    hit = {}
+    for _, c in ipairs(list) do
+      local id = ST.TAB_OF[c.kind] or "rules"
+      hit[id] = (hit[id] or 0) + 1
+    end
+    tabCounts[list] = hit
+    return hit
+  end
+
   local function drawTabs(px, py, s)
     local list = SHELL.tabList()
     local cur = tabs[SHELL.tab] and SHELL.tab or (list[1] and list[1].id)
     SHELL.tab = cur
+    local counts = SHELL.tabCounts((ST.changes(ST.view())))
     local x = px + 28 * s
     for _, t in ipairs(list) do
       if W.button("shell.tab." .. t.id, x, py + 206 * s, x + 128 * s, py + 250 * s, t.label,
         {size = 19 * s, on = t.id == cur}) then
         SHELL.selectTab(t.id)
       end
+      -- the changes behind the tab, on its corner
+      local n = counts[t.id]
+      if n then FX.count(x + 132 * s, py + 198 * s, n, C.seek) end
       x = x + 136 * s
     end
     local sx0, sx1 = px + 900 * s, px + 1252 * s
@@ -495,7 +556,9 @@ do
     elseif ro and AI.ui and AI.ui.peerBanner() then
       text, rgb = AI.ui.peerBanner(), C.title
     elseif ro then
-      text, rgb = "Read-only: the host decides these rules.", C.gold
+      local fresh = LOBBY.newLine and LOBBY.newLine(2)
+      if fresh then text, rgb = "New from the host: " .. fresh, C.title
+      else text, rgb = "Read-only: the host decides these rules.", C.gold end
     else
       local m = ST.viewMode()
       text, rgb = countText(n) .. " from " .. (m and m.title or "the mode") .. ".", C.cream
@@ -571,6 +634,12 @@ do
     local s = SKIN.s
     local x0, y0, x1, y1 = SHELL.rect(s)
     tip = nil
+    -- the panel fades in over a light scrim, so it reads against a busy menu or lobby
+    local alpha = SKIN.alpha
+    local shown = FX.ease(openedAt, FX.OPEN_MS)
+    if shown < 1 then SKIN.alpha = alpha * shown end
+    local ww, wh = wum.render.windowSize()
+    SKIN.rect(0, 0, ww, wh, C.black, 0.2)
     -- one region over the whole panel: a click inside it never reaches the menu underneath
     W.region("shell.panel", x0, y0, x1, y1, "arrow")
     SKIN.nine("panel", x0, y0, x1, y1)
@@ -585,9 +654,14 @@ do
     SKIN.nine("panel_dark", bx0, by0, bx1, by1)
     local t = tabs[cur]
     if t then
+      -- a tab's body fades in when the tab changes
+      local body = SKIN.alpha
+      local k = FX.ease(tabAt, FX.TAB_MS)
+      if k < 1 then SKIN.alpha = body * (0.2 + 0.8 * k) end
       SKIN.clip(bx0, by0, bx1, by1)
       local ok, err = pcall(t.draw, bx0, by0, bx1, by1, SHELL.ctx())
       SKIN.clipEnd()
+      SKIN.alpha = body
       if not ok then error(err, 0) end
     end
     drawFooter(x0, y0, s, ro)
@@ -602,6 +676,7 @@ do
         SKIN.text(tip.x + 14 * s, tip.y + 10 * s + (i - 1) * 20 * s, ln, 15 * s, C.cream)
       end
     end
+    SKIN.alpha = alpha
   end
 
   ---------------------------------------------------------------- the card in a match

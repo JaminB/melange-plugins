@@ -446,10 +446,15 @@ do
   local calls, regions = #mock.drawCalls(), #mock.regions()
   check(ns.WPN.cellsDrawn() >= 18, "three rows of cells or more are in view: " .. ns.WPN.cellsDrawn())
   check(calls <= 240, "a frame of the full tab stays under 240 draw calls: " .. calls)
+  if os.getenv("LANDSRAAD_TEST_VERBOSE") then print("budget: " .. calls .. " calls, " .. regions .. " regions") end
   check(regions <= 64, "and 64 mouse regions: " .. regions)
   ns.WPN.bulk("inf", nil, "")
   mock.frames(2)
-  check(#mock.drawCalls() <= calls + ns.WPN.cellsDrawn(), "All Inf adds at most one call per cell: " .. #mock.drawCalls())
+  local cells = ns.WPN.cellsDrawn()
+  check(#mock.drawCalls() <= calls + 3 * cells, "All Inf adds at most three calls per cell while the change flashes (the sign, the pip, the flash): " .. #mock.drawCalls())
+  check(#mock.drawCalls() > calls + cells, "and the changed cells flash")
+  mock.frames(60)
+  check(#mock.drawCalls() <= calls + 2 * cells + 2, "and two once the flash is over (the sign and the pip; the Weapons tab's count): " .. #mock.drawCalls())
   H.noErrors(mock, "budget")
 end
 

@@ -57,6 +57,9 @@ do
       local left = (t.life or TOAST_MS) - (now - t.at)
       local base = SKIN.alpha
       SKIN.alpha = base * U.clamp(left / 300, 0, 1) * U.clamp((now - t.at) / 150, 0, 1)
+      -- a new toast drops in from above (and the ones under it follow)
+      local drop = 1 - SHELL.fx.ease(t.at, 220)
+      if drop > 0 then y = y - drop * 18 * s end
       local tw = math.min(SKIN.measure(t.text, size, "display"), ww * 0.6)
       local bws, bw = {}, 0
       for j, act in ipairs(t.actions or {}) do
@@ -148,6 +151,7 @@ do
   function MAIN.draw()
     SKIN.ensure()
     SKIN.s = SHELL.scale()
+    SHELL.fx.tick()
     W.beginFrame()
     -- a match began under the open panel: it has no use there
     if SHELL.isOpen() and LOBBY.inMatch() then SHELL.setOpen(false) end

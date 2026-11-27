@@ -8,6 +8,7 @@
 -- that opens Melange's own key entry.
 do
   local C = SKIN.C
+  local FX = SHELL.fx
   local UI = {}
   AI.ui = UI
 
@@ -22,6 +23,13 @@ do
   local box = W.newText("ai.prompt", "")
   box.maxChars = MAX_PROMPT
   UI.box = box
+
+  -- Ideas the empty tab offers: a click writes one into the box (the Ask button still sends it).
+  UI.EXAMPLES = {
+    "Melee weapons only for 3 turns, then airstrikes",
+    "A fast match: 20 second turns and worms with 50 health",
+    "Sheep, bananas and holy hand grenades only, with no limit",
+  }
 
   local S = {
     job = nil,            -- {id, prompt, rows, steps, refine, backend, model, at}
@@ -518,11 +526,19 @@ do
     local pending = it.status == "pending"
     local list, n, good
     if pending then list, n, good = ST.changes(it.doc, ST.doc()) else list, n, good = ST.changes(it.doc) end
+    -- the rows of the list: many weapons that get the same value are one row with their names under it
+    local arrow = SKIN.font("body") and "  \u{2192}" or "  ->"
     local rows = {}
-    for _, c in ipairs(good and list or {}) do
-      local label, value = ST.rowTexts(c)
-      rows[#rows + 1] = {label, value}
+    local cond, counts = ST.condense(good and list or {})
+    for _, r in ipairs(cond) do
+      rows[#rows + 1] = {r.label, r.to, r.from and (r.from .. arrow) or nil}
+      if r.names then
+        local shown = {}
+        for i = 1, math.min(4, #r.names) do shown[i] = r.names[i] end
+        rows[#rows + 1] = {sub = table.concat(shown, ", ") .. (#r.names > 4 and (" +" .. (#r.names - 4) .. " more") or "")}
+      end
     end
+    local what = ST.countsText(counts)
     local lines = {}
     local function para(t)
       for ln in (t .. "\n"):gmatch("(.-)\n") do
@@ -536,7 +552,8 @@ do
       if #lines > 0 then lines[#lines + 1] = "" end
       para(text)
     end
-    S.card = {key = key, rows = rows, count = n or #rows, lines = lines, ok = good, vsDraft = pending}
+    S.card = {key = key, rows = rows, count = n or #rows, lines = lines, ok = good, vsDraft = pending,
+      head = (pending and "Changes from your rules" or "Rules") .. (what ~= "" and (": " .. what) or (" (" .. (n or #rows) .. ")"))}
     return S.card
   end
 
@@ -665,8 +682,7 @@ do
     local cy0, cy1 = y0 + 40 * s, y1 - 58 * s
     local rowH = 21 * s
     -- changes
-    SKIN.text(px, cy0, (card.vsDraft and "Changes from your rules" or "Rules") .. " (" .. card.count .. ")", 15 * s, C.gold,
-      {kind = "display"})
+    SKIN.text(px, cy0, card.head, 15 * s, C.gold, {kind = "display", maxWidth = w1})
     local ly0 = cy0 + 22 * s
     W.region("ai.card.rows", px, ly0, px + w1, cy1, "arrow")
     local maxS = math.max(0, #card.rows * rowH - (cy1 - ly0))
@@ -675,14 +691,33 @@ do
     if #card.rows == 0 then
       SKIN.text(px, ly0, card.ok and "Nothing differs." or "Could not compare.", size, C.offText)
     end
+    local bar = maxS > 0 and 8 * s or 0
+    local vx1 = px + w1 - bar
     for i, r in ipairs(card.rows) do
       local ry = ly0 + (i - 1) * rowH - S.rowsScroll
       if ry + rowH > ly0 and ry < cy1 then
-        SKIN.text(px, ry, r[1], size, C.cream, {vcenter = rowH, maxWidth = w1 * 0.55})
-        SKIN.text(px + w1, ry, r[2], size, C.gold, {vcenter = rowH, align = "right", maxWidth = w1 * 0.45})
+        if r.sub then
+          -- the weapons of the row above
+          SKIN.text(px + 14 * s, ry - 2 * s, r.sub, 14 * s, C.offText, {vcenter = rowH, maxWidth = vx1 - px - 14 * s})
+        else
+          -- name, then what it was (dim) and what it becomes (gold)
+          SKIN.text(px, ry, r[1], size, C.cream, {vcenter = rowH, maxWidth = w1 * 0.5})
+          local tw = math.min(SKIN.measure(r[2], size, "body"), w1 * 0.26)
+          SKIN.text(vx1, ry, r[2], size, C.seek, {vcenter = rowH, align = "right", maxWidth = w1 * 0.26})
+          if r[3] then
+            SKIN.text(vx1 - tw - 8 * s, ry, r[3], size, C.offText, {vcenter = rowH, align = "right", maxWidth = w1 * 0.22})
+          end
+        end
       end
     end
     SKIN.clipEnd()
+    if maxS > 0 then
+      -- there is more than fits: a thumb says where
+      local vh, total = cy1 - ly0, #card.rows * rowH
+      local th = math.max(18 * s, vh * vh / total)
+      local ty = ly0 + (vh - th) * (S.rowsScroll / maxS)
+      SKIN.rect(px + w1 - 3 * s, ty, px + w1, ty + th, C.light2, 0.9)
+    end
     -- the meaning
     local tx = px + w1 + 20 * s
     SKIN.text(tx, cy0, "What it does", 15 * s, C.gold, {kind = "display"})
@@ -696,19 +731,25 @@ do
       if ry + lineH > ly0 and ry < cy1 then SKIN.text(tx, ry, ln, size, C.cream) end
     end
     SKIN.clipEnd()
+    if maxT > 0 then
+      local vh, total = cy1 - ly0, #card.lines * lineH
+      local th = math.max(18 * s, vh * vh / total)
+      local ty = ly0 + (vh - th) * (S.textScroll / maxT)
+      SKIN.rect(tx + w2 + 3 * s, ty, tx + w2 + 6 * s, ty + th, C.light2, 0.9)
+    end
     -- the buttons
     local by0, by1 = y1 - 50 * s, y1 - 10 * s
     local x = px
     local pending, busy = it.status == "pending", S.job ~= nil
     if pending then
-      if W.button("ai.accept", x, by0, x + 140 * s, by1, "Accept", {size = 18 * s, enabled = not busy, on = not busy}) then
+      if W.button("ai.accept", x, by0, x + 150 * s, by1, "Accept", {size = 18 * s, enabled = not busy, icon = "check"}) then
         UI.accept()
       end
-      x = x + 150 * s
-      if W.button("ai.reject", x, by0, x + 130 * s, by1, "Reject", {size = 18 * s, enabled = not busy}) then
+      x = x + 160 * s
+      if W.button("ai.reject", x, by0, x + 140 * s, by1, "Reject", {size = 18 * s, enabled = not busy, icon = "cross"}) then
         UI.reject()
       end
-      x = x + 140 * s
+      x = x + 150 * s
     end
     if W.button("ai.refine", x, by0, x + 150 * s, by1, "Refine...", {size = 18 * s, enabled = not busy and it.status ~= "superseded"}) then
       UI.refine()
@@ -812,28 +853,42 @@ do
     elseif #S.rows == 0 and not (r and (r.ok or r.reason)) and not busy then
       SKIN.text(x0 + pad, ty0 + 4 * s, "Claude reads the rules, drafts a proposal and shows it here. Nothing changes until you accept.",
         17 * s, C.offText, {maxWidth = (x1 - x0) - 2 * pad})
+      -- ideas to start from: a click writes one into the box; Ask still sends it
+      if not S.refining then
+        SKIN.text(x0 + pad, ty0 + 44 * s, "Or start from an idea:", 17 * s, C.gold, {kind = "display"})
+        local y = ty0 + 74 * s
+        for i, e in ipairs(UI.EXAMPLES) do
+          local w = math.min(SKIN.measure(e, 16 * s, "display") + 48 * s, (x1 - x0) - 2 * pad)
+          if y + 38 * s <= y1 and W.button("ai.example." .. i, x0 + pad, y, x0 + pad + w, y + 38 * s, e, {size = 16 * s}) then
+            UI.useExample(i)
+          end
+          y = y + 46 * s
+        end
+      end
     end
   end
 
-  -- The tab body for a peer: read-only.
+  -- Writes an idea into the prompt box and gives the box the keyboard.
+  function UI.useExample(i)
+    local e = UI.EXAMPLES[i]
+    if not e or S.job then return false end
+    box.text, box.caret, box.anchor, box.scroll = e, #e, nil, 0
+    if W.focusText(box) then box.drawn = true end
+    return true
+  end
+
+  -- The tab body for a peer: read-only, one centred message.
   local function drawPeer(x0, y0, x1, y1)
-    local s = SKIN.s
-    local pad = 24 * s
     local lob = LOBBY.state()
-    local w = (x1 - x0) - 2 * pad
-    local msg, rgb
     local status = type(lob.status) == "string" and lob.status or ""
+    local icon, msg = "people", "Only the host can ask Claude to draft the rules."
     if status == "drafting" then
-      SKIN.icon(SKIN.spinner(), x0 + pad, y0 + 36 * s, 30 * s)
-      msg, rgb = "The host is drafting rules with Claude...", C.title
+      icon, msg = SKIN.spinner(), "The host is drafting rules with Claude..."
     elseif status == "proposed" then
-      msg, rgb = "The host has a proposal from Claude and is deciding on it.", C.title
-    else
-      msg, rgb = "Only the host can ask Claude to draft the rules.", C.cream
+      icon, msg = "people", "The host has a proposal from Claude and is deciding on it."
     end
-    SKIN.text(x0 + pad + (status == "drafting" and 42 * s or 0), y0 + 34 * s, msg, 24 * s, rgb, {kind = "display", maxWidth = w - 50 * s})
-    drawWrapped(x0 + pad, y0 + 86 * s, "This tab is read-only for you. When the host accepts a proposal, the new rules show in the other tabs and in the lobby.",
-      18 * s, C.offText, w, 3, 24 * s)
+    FX.empty(x0, y0, x1, y1, icon, msg,
+      "This tab is read-only for you. When the host accepts a proposal, the new rules show in the other tabs and in the lobby.")
   end
 
   local function drawTab(x0, y0, x1, y1)
