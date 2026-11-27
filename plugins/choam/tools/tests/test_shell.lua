@@ -363,6 +363,7 @@ do
   mock.type("adwsqerfzx[]oiqevb")
   mock.frame()
   check(SHELL.panel().line.text == "nvda", "a burst of the demo's letters is dropped (" .. SHELL.panel().line.text .. ")")
+  mock.frame(0.4)   -- past the short mute that catches a burst's tail
   typeLine(mock, " g")
   check(SHELL.panel().line.text == "nvda g", "a person's typing still lands")
   mock.key("BACKSPACE")
@@ -375,6 +376,18 @@ do
   mock.frame(0.6)
   mock.frame()
   check(SHELL.view() == "open" and mock.focused(), "back in the menu, still open")
+  -- the menu coming back sends the demo's letters once more, now outside any match
+  mock.frame(0.9)
+  typeLine(mock, "x")
+  local before = SHELL.panel().line.text
+  mock.type("adwsqerfzx[]oiqevb")
+  mock.frame()
+  mock.type("	")
+  mock.frame()
+  check(SHELL.panel().line.text == before, "the burst as the demo ends is dropped too (" .. SHELL.panel().line.text .. ")")
+  mock.frame(0.4)
+  typeLine(mock, "y")
+  check(SHELL.panel().line.text == before .. "y", "and typing works right after")
   mock.frame(0.9)
   -- keys that arrive while closed are never replayed on the next open
   mock.key("ESCAPE")

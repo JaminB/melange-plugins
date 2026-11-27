@@ -9453,11 +9453,15 @@ do
 
   -- Applies the queued keyboard events to the active panel. Esc arrives after core already ended focus (and the
   -- pointer): a line with text is cleared and the input taken back; an empty line closes the terminal.
-  -- More typed characters in one frame than a person types: the game's own key messages (the attract demo sends its
-  -- control letters, "adwsqerfzx[]oiqevb" and a Tab, as it starts and plays; gt-ch-1 saw them pile into the line).
+  -- More key events in one frame than a person types: the game's own key messages. The attract demo sends its control
+  -- letters, "adwsqerfzx[]oiqevb" and a Tab, as it starts and again as it ends and the menu comes back (gt-ch-1 and
+  -- fx-ch saw them land in the line right after the demo was left, when no match runs any more). A person, even a fast
+  -- one, sends a few events a frame; keys the debug hook injects are not counted. Checked while a match runs and for
+  -- EDGE_MS after one starts or ends (the terminal may have been closed over the change and opened again since).
   SHELL.BURST = 12
+  SHELL.EDGE_MS = 5000
   local function gameBurst(q)
-    if not LAYOUT.inMatch() then return false end
+    if not (LAYOUT.inMatch() or U.now() - (SHELL._matchEdgeAt or -1e9) < SHELL.EDGE_MS) then return false end
     local n = 0
     for _, e in ipairs(q) do
       if (e.kind == "char" or e.kind == "key") and not e.injected then n = n + 1 end
@@ -9471,6 +9475,7 @@ do
     if view ~= "open" or paused then return end
     if gameBurst(q) then
       U.dlog("dropped a burst of", #q, "key events from the game")
+      W.muteKeys(300)   -- and the tail of it, should it spill into the next frame
       return
     end
     local p = panels[active]
@@ -10062,6 +10067,7 @@ do
     -- the one it had a moment before the change.
     local im = LAYOUT.inMatch()
     if im ~= SHELL._frameInMatch then
+      if SHELL._frameInMatch ~= nil then SHELL._matchEdgeAt = U.now() end
       if SHELL._frameInMatch ~= nil and view == "open" then
         W.muteKeys(800)
         local cut = U.now() - 700
