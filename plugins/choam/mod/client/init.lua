@@ -5073,12 +5073,15 @@ do
   local MIN_W, MIN_H = 560, 380            -- reference pixels (1080p, scale 1)
   LAYOUT.MIN_W, LAYOUT.MIN_H = MIN_W, MIN_H
   -- Reference sizes (1080p, scale 1) of the fixed bands.
-  LAYOUT.REF = {pad = 10, gap = 8, status = 22, fbar = 40, panelTitle = 26, cmd = 32, grip = 22, tape = 30}
+  LAYOUT.REF = {pad = 12, gap = 8, status = 24, fbar = 50, panelTitle = 30, cmd = 34, grip = 22, tape = 36}
 
   -- A millisecond clock for animations, the caret and double-click timing (os.clock is wall time in the game).
   function U.now() return os.clock() * 1000 end
 
-  local function baseScale(h) return U.clamp((h or 1080) / 1080, 0.6, 2.5) end
+  -- Below 1080p the terminal stops shrinking at 0.8 (1280x720 would be 0.67): its smallest text stays above 10
+  -- real pixels, and the panels show a little less instead.
+  LAYOUT.MIN_SCALE = 0.8
+  local function baseScale(h) return U.clamp((h or 1080) / 1080, LAYOUT.MIN_SCALE, 2.5) end
   LAYOUT.baseScale = baseScale
 
   function LAYOUT.windowSize()
@@ -5265,9 +5268,9 @@ do
   -- Inside a panel rect: the title tab, the command well and the content area.
   function LAYOUT.panelParts(x0, y0, x1, y1, s)
     local R = LAYOUT.REF
-    local inset = 8 * s
+    local inset = 10 * s
     local title = {x0, y0, x1, y0 + R.panelTitle * s}
-    local cmd = {x0 + inset, title[4] + 4 * s, x1 - inset, title[4] + 4 * s + R.cmd * s}
+    local cmd = {x0 + inset, title[4] + 5 * s, x1 - inset, title[4] + 5 * s + R.cmd * s}
     local content = {x0 + inset, cmd[4] + 6 * s, x1 - inset, y1 - inset}
     return {title = title, cmd = cmd, content = content}
   end
@@ -5283,7 +5286,7 @@ do
 
   -- The CHOAM chip in menus and lobbies: the top-right corner.
   function LAYOUT.chipRect(W, H, s)
-    local w, h = 112 * s, 34 * s
+    local w, h = 132 * s, 40 * s
     return W - w - 16 * s, 14 * s, W - 16 * s, 14 * s + h
   end
 end
@@ -5303,9 +5306,10 @@ do
     panels = {
       file = "textures/ui/panels.png",
       w = 1024,
-      h = 396,
+      h = 528,
       rects = {
-        frame = {x = 258, y = 0, w = 256, h = 260, l = 56, t = 56, r = 68, b = 72, pad = {l = 12, t = 12, r = 24, b = 28}},
+        frame = {x = 258, y = 0, w = 256, h = 260, l = 50, t = 50, r = 62, b = 66, pad = {l = 12, t = 12, r = 24, b = 28}},
+        frame_on = {x = 516, y = 0, w = 256, h = 260, l = 50, t = 50, r = 62, b = 66, pad = {l = 12, t = 12, r = 24, b = 28}},
         frame_title = {
           x = 0,
           y = 0,
@@ -5318,15 +5322,20 @@ do
           pad = {l = 12, t = 12, r = 24, b = 28},
           bar = 68,
         },
-        tooltip = {x = 516, y = 0, w = 236, h = 180, l = 44, t = 44, r = 56, b = 60, pad = {l = 12, t = 12, r = 24, b = 28}},
-        toast = {x = 754, y = 0, w = 256, h = 160, l = 48, t = 48, r = 60, b = 64, pad = {l = 12, t = 12, r = 24, b = 28}},
-        well = {x = 0, y = 282, w = 192, h = 112, l = 34, t = 34, r = 34, b = 76, pad = {l = 6, t = 6, r = 6, b = 10}},
-        tab = {x = 360, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
-        tab_on = {x = 534, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
-        chip = {x = 194, y = 282, w = 164, h = 88, l = 40, t = 36, r = 52, b = 50, pad = {l = 12, t = 12, r = 24, b = 28}},
-        tape = {x = 708, y = 282, w = 64, h = 64, l = 16, t = 20, r = 16, b = 20, pad = {l = 4, t = 4, r = 4, b = 4}},
-        scrollbar = {x = 774, y = 282, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
-        scrollbar_thumb = {x = 800, y = 282, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
+        tooltip = {x = 774, y = 0, w = 236, h = 180, l = 44, t = 44, r = 56, b = 60, pad = {l = 12, t = 12, r = 24, b = 28}},
+        toast = {x = 214, y = 282, w = 256, h = 160, l = 48, t = 48, r = 60, b = 64, pad = {l = 12, t = 12, r = 24, b = 28}},
+        well = {x = 472, y = 282, w = 192, h = 112, l = 34, t = 34, r = 34, b = 76, pad = {l = 6, t = 6, r = 6, b = 10}},
+        screen = {x = 0, y = 282, w = 212, h = 176, l = 40, t = 40, r = 40, b = 44, pad = {l = 6, t = 6, r = 6, b = 10}},
+        tab = {x = 832, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
+        tab_on = {x = 0, y = 460, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
+        pill = {x = 300, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        pill_hover = {x = 406, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        pill_on = {x = 512, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        band = {x = 618, y = 460, w = 100, h = 44, l = 18, t = 18, r = 18, b = 18, pad = {l = 2, t = 2, r = 2, b = 2}},
+        chip = {x = 666, y = 282, w = 164, h = 88, l = 40, t = 36, r = 52, b = 50, pad = {l = 12, t = 12, r = 24, b = 28}},
+        tape = {x = 174, y = 460, w = 72, h = 64, l = 24, t = 24, r = 24, b = 24, pad = {l = 4, t = 4, r = 4, b = 4}},
+        scrollbar = {x = 248, y = 460, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
+        scrollbar_thumb = {x = 274, y = 460, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
       },
     },
     keys = {
@@ -5397,7 +5406,7 @@ do
   }
   SKIN.fonts = {
     mono = {png = "fonts/mono.png", json = "fonts/mono.json", size = 16, w = 512, h = 500},
-    mono_s = {png = "fonts/mono_s.png", json = "fonts/mono_s.json", size = 12, w = 512, h = 312},
+    body = {png = "fonts/body.png", json = "fonts/body.json", size = 16, w = 512, h = 600},
     tag = {png = "fonts/tag.png", json = "fonts/tag.json", size = 22, w = 512, h = 836},
     display = {png = "fonts/display.png", json = "fonts/display.json", size = 30, w = 1024, h = 1000},
   }
@@ -5406,23 +5415,28 @@ end
 -- ==== src/60_skin.lua ====
 -- skin: the generated atlases and fonts of 55_atlas.lua (SKIN.atlas, SKIN.fonts) loaded once without mips, the palette,
 -- and the drawing helpers every UI fragment uses: nine-slices that put a shape's visible edge on the given rect (the baked
--- shadow margin goes outside it), keycaps in four colours and four states, atlas icons, text in the four baked fonts
--- with a cached measure, and the two interface sounds. Every helper falls back to plain rects and the default font when
+-- shadow margin goes outside it), keycaps in four colours and four states, toggle pills, atlas icons, text in the four
+-- baked fonts with a cached measure, and the two interface sounds. The look is the game frontend's: teal panels in a
+-- wobbly black outline with a hard shadow, and the outlined display face for everything but the typed command line. Every helper falls back to plain rects and the default font when
 -- an atlas or a font is missing, so a broken file shows an ugly terminal, never no terminal.
 -- CHOAM.debugSwatch(true) draws a sheet of every piece (the in-game art check).
 do
-  -- The terminal palette (choam.md section 5), 0xRRGGBB.
+  -- The palette, 0xRRGGBB (tools/_art.py holds the same values for the atlases): the teal of the game's frontend for
+  -- the window (frame), a darker teal for the panels in it (bg) and the wells (well), a blue band for headers and
+  -- hovered rows (grid), and the terminal's amber, green and red on top.
   SKIN.C = {
-    bg = 0x0A0E12, well = 0x111A22, grid = 0x1E2A34, amber = 0xFFA828, white = 0xF4F1E8, cyan = 0x5EC8FF,
-    up = 0x38D94A, down = 0xFF4B3E, yellowKey = 0xFFD21F, cancel = 0xE8221A, go = 0x2DBE3C, hilite = 0xFFA828,
-    title = 0x1D5060, keyInk = 0x1A1004, off = 0x7C8892, black = 0x000000, pure = 0xFFFFFF,
+    frame = 0x1D5060, bg = 0x143846, well = 0x0E2A35, grid = 0x265F73, line = 0x1E4C5C, amber = 0xFFB52E,
+    white = 0xFFF6E0, cyan = 0x8FE4FF, up = 0x5BE24A, down = 0xFF5A47, yellowKey = 0xFFD21F, cancel = 0xE8221A,
+    go = 0x2DBE3C, hilite = 0xFFB52E, title = 0x005372, keyInk = 0x1A1004, off = 0x8FB0BA, black = 0x000000,
+    pure = 0xFFFFFF, cream = 0xFEE195,
   }
   local C = SKIN.C
   local STATE = {normal = 1, hover = 2, press = 3, off = 4}
   local KEY_TEXT = {yellow = C.keyInk, red = C.pure, green = C.pure, grey = C.white}
+  local KEY_KIND = {yellow = "tag", red = "head", green = "head", grey = "head"}
 
   local tex = {}             -- panels, keys, icons, cursor -> texture id (false once a load failed)
-  local fonts = {}           -- mono, mono_s, tag, display -> font id (false once a load failed)
+  local fonts = {}           -- mono, body, tag, display -> font id (false once a load failed)
   local loaded = false
   local uv = {}              -- cached uv rectangles
   local sounds = {}          -- name -> handle (false once a load failed)
@@ -5552,7 +5566,7 @@ do
     if loaded then return end
     loaded = true
     for _, k in ipairs{"panels", "keys", "icons", "cursor"} do tex[k] = loadTex(k) end
-    for _, k in ipairs{"mono", "mono_s", "tag", "display"} do
+    for _, k in ipairs{"mono", "body", "tag", "display"} do
       local f = SKIN.fonts and SKIN.fonts[k]
       local ok, id, why = false, nil, nil
       if f and wum.draw.font then ok, id, why = pcall(wum.draw.font, f.png, f.json) end
@@ -5585,8 +5599,9 @@ do
     return u
   end
 
-  local FALLBACK = {frame = C.bg, frame_title = C.bg, well = C.well, tab = C.title, tab_on = C.amber, chip = C.bg,
-    toast = C.title, tape = C.bg, scrollbar = C.well, scrollbar_thumb = C.amber, tooltip = C.grid}
+  local FALLBACK = {frame = C.bg, frame_on = C.bg, frame_title = C.frame, well = C.well, screen = C.well, tab = C.title,
+    tab_on = C.amber, pill = C.title, pill_hover = C.grid, pill_on = C.yellowKey, band = C.title, chip = C.frame,
+    toast = C.title, tape = C.well, scrollbar = C.well, scrollbar_thumb = C.cream, tooltip = C.grid}
   local KEY_FALLBACK = {yellow = C.yellowKey, red = C.cancel, green = C.go, grey = 0x5A6670}
 
   -- A nine-slice from an atlas rect, its visible shape covering x0..x1, y0..y1. The scale is the 2x atlas at the
@@ -5611,8 +5626,9 @@ do
       r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
   end
 
-  -- Nine-slice a panels piece: frame, frame_title, well, tab, tab_on, chip, toast, tape, scrollbar, scrollbar_thumb,
-  -- tooltip. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
+  -- Nine-slice a panels piece: frame_title (the window), frame and frame_on (a panel and the active one), well,
+  -- screen (a chart's well), tab, tab_on, pill, pill_hover, pill_on, band, chip, toast, tape, scrollbar,
+  -- scrollbar_thumb, tooltip. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
   function SKIN.nine(name, x0, y0, x1, y1, o)
     local atlas = SKIN.atlas and SKIN.atlas.panels
     local r = atlas and atlas.rects[name]
@@ -5626,19 +5642,59 @@ do
     return ((r and r.bar or 68) - (r and r.pad.t or 12)) * 0.5 * (s or SKIN.s)
   end
 
+  -- A toggle pill (a view's range, style and tab chips): yellow with ink text when on, the frontend's button blue
+  -- otherwise. state: "normal" | "hover" | "off". The label is centred; size is its text size at scale 1.
+  function SKIN.pill(x0, y0, x1, y1, label, on, state, size)
+    local off = state == "off"
+    SKIN.nine(on and "pill_on" or (state == "hover" and "pill_hover" or "pill"), x0, y0, x1, y1, {a = off and 0.5 or 1})
+    if label and label ~= "" then
+      if on then
+        SKIN.text((x0 + x1) / 2, y0, label, (size or 13) * SKIN.s, C.keyInk, {kind = "tag", align = "center",
+          vcenter = y1 - y0})
+      else
+        SKIN.text((x0 + x1) / 2, y0 - SKIN.s, label, (size or 13) * SKIN.s, off and C.off or (state == "hover" and C.pure
+          or C.white), {kind = "head", align = "center", vcenter = y1 - y0})
+      end
+    end
+  end
+
+  -- The header strip of a table section (a region's name, a group of rows).
+  function SKIN.band(x0, y0, x1, y1, a)
+    SKIN.nine("band", x0, y0, x1, y1, {a = a})
+  end
+
   -- A keycap: color "yellow" | "red" | "green" | "grey", state "normal" | "hover" | "press" | "off". With a label it is
-  -- drawn centred in the tag font (ink on yellow, white on the others, dim when off).
+  -- drawn centred: ink in the tag face on yellow, white in the outlined face on the others, dim when off.
+  function SKIN.keyKind(color, state) return state == "off" and "head" or KEY_KIND[color] or "head" end
   function SKIN.key(color, state, x0, y0, x1, y1, label, o)
     state = STATE[state or "normal"] and (state or "normal") or "normal"
     local atlas = SKIN.atlas and SKIN.atlas.keys
     local r = atlas and atlas.rects[color] and atlas.rects[color][state]
     sliced(atlas, tex.keys, "k:" .. tostring(color) .. ":" .. state, r, KEY_FALLBACK[color], x0, y0, x1, y1, o)
     if label and label ~= "" then
-      local size = (o and o.size or 15) * SKIN.s
+      local size = (o and o.size or 17) * SKIN.s
       local rgb = state == "off" and C.off or KEY_TEXT[color] or C.white
       local dy = state == "press" and SKIN.s or 0
-      SKIN.text((x0 + x1) / 2, y0 + dy, label, size, rgb, {kind = "tag", align = "center", vcenter = y1 - y0,
-        a = o and o.a})
+      local kind = state == "off" and "head" or KEY_KIND[color] or "head"
+      -- a label wider than its cap shrinks to fit: a key never shows half a word
+      local avail = x1 - x0 - 16 * SKIN.s
+      local function fit(text, sz)
+        local lw = SKIN.measure(text, sz, kind)
+        if lw > avail and avail > 0 then sz = sz * avail / lw end
+        return sz
+      end
+      local sub = o and o.sub
+      if sub and sub ~= "" then
+        -- a stacked legend, like a real terminal keyboard's: the key's name over its sector
+        local h = y1 - y0
+        SKIN.text((x0 + x1) / 2, y0 + dy + h * 0.06, label, fit(label, size * 0.9), rgb, {kind = kind, align = "center",
+          vcenter = h * 0.42, a = o and o.a})
+        SKIN.text((x0 + x1) / 2, y0 + dy + h * 0.42, sub, fit(sub, size), rgb, {kind = kind, align = "center",
+          vcenter = h * 0.42, a = o and o.a})
+      else
+        SKIN.text((x0 + x1) / 2, y0 + dy - 2 * SKIN.s, label, fit(label, size), rgb, {kind = kind, align = "center",
+          vcenter = y1 - y0, a = o and o.a})
+      end
     end
   end
 
@@ -5672,13 +5728,35 @@ do
 
   ---------------------------------------------------------------- text
 
-  -- The baked font for a style at a pixel size: "mono" (the data grid, falling to mono_s below 14 px), "mono_s",
-  -- "tag" or "display" (the outlined one, for the big last price and toasts).
+  -- The styles of text:
+  --   "body"    the default: the outlined game-style face, for every table, label, ticker and axis. It reads smaller
+  --             than a mono face of the same nominal size, so it is drawn a tenth larger and never under MIN_BODY
+  --             pixels at scale 1: nothing in the terminal is smaller than that.
+  --   "head"    the same outlined face at the size asked (headers, titles, key labels).
+  --   "display" the outlined face from the large atlas (the big last price, toasts, the wordmark).
+  --   "tag"     the face with no outline: ink on the yellow keycaps and the amber tabs.
+  --   "mono"    the mono face: the command line a player types into.
+  -- ("mono_s", the small mono face of the first builds, is the body style now.)
+  SKIN.MIN_BODY = 13
+  SKIN.BODY_GROW = 1.1
+  local BIG = 22             -- real pixels from which the outlined face comes from the large atlas
+  local function face(kind, size)
+    if kind == nil or kind == "body" or kind == "mono_s" then
+      size = math.max(size * SKIN.BODY_GROW, SKIN.MIN_BODY * SKIN.s)
+      kind = "head"
+    end
+    if kind == "head" then
+      if size >= BIG then return fonts.display or fonts.body or nil, size, "head" end
+      return fonts.body or fonts.display or nil, size, "head"
+    end
+    if kind == "display" then return fonts.display or fonts.body or nil, size, kind end
+    if kind == "tag" then return fonts.tag or fonts.display or nil, size, kind end
+    return fonts.mono or nil, size, "mono"
+  end
+  SKIN.face = face
+  -- The baked font for a style at a pixel size.
   local function fontFor(kind, size)
-    if kind == "display" then return fonts.display or fonts.tag or nil end
-    if kind == "tag" then return fonts.tag or fonts.display or nil end
-    if kind == "mono_s" or size < 14 then return fonts.mono_s or fonts.mono or nil end
-    return fonts.mono or fonts.mono_s or nil
+    return (face(kind, size))
   end
   SKIN.fontFor = fontFor
 
@@ -5688,8 +5766,9 @@ do
 
   function SKIN.measure(text, size, kind)
     if type(text) ~= "string" then text = tostring(text) end
+    local f
+    f, size, kind = face(kind, size)
     size = math.floor(size * 2 + 0.5) / 2
-    kind = kind or "mono"
     -- nested tables, not a joined key: the grid asks for hundreds of measures a frame and a concatenation each costs
     local byKind = measures[kind]
     if not byKind then
@@ -5703,7 +5782,6 @@ do
     end
     local m = bySize[text]
     if m then return m[1], m[2] end
-    local f = fontFor(kind, size)
     local ok, w, h
     if f then ok, w, h = pcall(wum.draw.textSize, text, size, {font = f})
     else ok, w, h = pcall(wum.draw.textSize, text, size) end
@@ -5720,17 +5798,18 @@ do
     return w, h
   end
 
-  -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "mono"|"mono_s"|"tag"|"display",
-  -- align, maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
+  -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "body"|"head"|"display"|"tag"|
+  -- "mono", align, maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
   function SKIN.text(x, y, text, size, rgb, o)
     text = tostring(text)
     if text == "" then return end
-    local kind = o and o.kind or "mono"
-    local f = fontFor(kind, size)
+    local kind = o and o.kind
     if o and o.vcenter then
       local _, h = SKIN.measure(text, size, kind)
       y = y + (o.vcenter - h) / 2
     end
+    local f
+    f, size = face(kind, size)
     local opts = {align = o and o.align or "left"}
     if f then opts.font = f else opts.shadow = col(C.black, o and o.a or 1) end
     if o and o.maxWidth then
@@ -5793,13 +5872,13 @@ do
     local cx = x0 + 20 * s
     local y = y0 + SKIN.titleBar(s) + 14 * s
     -- fonts
-    SKIN.text(cx, y, "mono 16 " .. SAMPLE, 16 * s, C.amber); y = y + 22 * s
+    SKIN.text(cx, y, "mono 16 " .. SAMPLE, 16 * s, C.amber, {kind = "mono"}); y = y + 22 * s
     SKIN.text(cx, y, "mono 16 0123456789 ABCDEFG abcdefg \u{E9}\u{FC}\u{142} \u{250C}\u{2500}\u{252C}\u{2510}", 16 * s,
-      C.up); y = y + 22 * s
-    SKIN.text(cx, y, "mono 16 down -3.20 (-1.10%) \u{2502} \u{B1} \u{2026} \u{2013}", 16 * s, C.down); y = y + 26 * s
-    SKIN.text(cx, y, "mono_s 12 1.00 1.05 1.10  Jan Feb Mar  12:00 13:00  vol 12.3M", 12 * s, C.cyan, {kind = "mono_s"})
+      C.up, {kind = "mono"}); y = y + 22 * s
+    SKIN.text(cx, y, "body 16 down -3.20 (-1.10%) \u{2502} \u{B1} \u{2026} \u{2013}", 16 * s, C.down); y = y + 26 * s
+    SKIN.text(cx, y, "body 12 1.00 1.05 1.10  Jan Feb Mar  12:00 13:00  vol 12.3M", 12 * s, C.cyan)
     y = y + 18 * s
-    SKIN.text(cx, y, "mono_s 12 dense table row NVDA 187.52 +1.30% 45.2M", 12 * s, C.white, {kind = "mono_s"})
+    SKIN.text(cx, y, "body 14 table row NVDA 187.52 +1.30% 45.2M", 14 * s, C.white)
     y = y + 24 * s
     SKIN.text(cx, y, "tag 22 CHOAM  GO  CANCEL  EQUITY", 22 * s, C.yellowKey, {kind = "tag"}); y = y + 30 * s
     SKIN.text(cx, y, "tag 22 Panel title \u{25B2}\u{25BC}", 22 * s, C.white, {kind = "tag"}); y = y + 38 * s
@@ -5809,7 +5888,7 @@ do
     -- the command well
     local wy = y
     SKIN.nine("well", cx, wy, cx + 460 * s, wy + 40 * s)
-    SKIN.text(cx + 12 * s, wy, "NVDA US Equity GP", 16 * s, C.amber, {vcenter = 40 * s})
+    SKIN.text(cx + 12 * s, wy, "NVDA US Equity GP", 16 * s, C.amber, {kind = "mono", vcenter = 40 * s})
     y = wy + 54 * s
     -- tabs, chip, toast, tape, tooltip, scrollbar
     SKIN.nine("tab", cx, y, cx + 90 * s, y + 30 * s)
@@ -5827,13 +5906,13 @@ do
     SKIN.text(cx + 350 * s, y, "Tooltip text", 14 * s, C.cyan, {align = "center", vcenter = 52 * s})
     SKIN.nine("tape", x0 + 20 * s, y1 - 56 * s, x1 - 20 * s, y1 - 22 * s)
     SKIN.text(x0 + 32 * s, y1 - 56 * s, "NVDA 187.52 \u{25B2}1.30%   SPX 6,102.4 \u{25BC}0.22%   EURUSD 1.0831", 14 * s,
-      C.amber, {kind = "mono_s", vcenter = 34 * s})
+      C.amber, {vcenter = 34 * s})
     -- keycaps: one row per colour, one column per state
     local kx = x0 + 560 * s
     local ky = y0 + SKIN.titleBar(s) + 14 * s
     local states = {"normal", "hover", "press", "off"}
     for si, st in ipairs(states) do
-      SKIN.text(kx + (si - 1) * 118 * s + 5 * s, ky, st, 12 * s, C.cyan, {kind = "mono_s"})
+      SKIN.text(kx + (si - 1) * 118 * s + 5 * s, ky, st, 12 * s, C.cyan)
     end
     ky = ky + 18 * s
     local labels = {yellow = "F8 EQUITY", red = "CANCEL", green = "GO", grey = "MENU"}
@@ -5883,8 +5962,9 @@ end
 --   * a time axis that knows trading sessions: daily bars sit one per slot (weekends and holidays take no room),
 --     intraday US bars sit on 09:30-16:00 New York time (DST from U.nyTime, 13:00 on early-close days) with the night
 --     and the weekend cut out, and 24-hour markets (crypto) use plain time;
---   * a right price axis with an amber last-price tag, a grid, and a plot clip;
---   * Line (an outlined polyline), Mountain (a gradient fill), Candle (hollow up, filled down, with wicks) and OHLC;
+--   * a right price axis with an amber last-price tag, a grid, and a plot clip, on a dark "screen" well;
+--   * Line (a thick outlined polyline), Mountain (a gradient fill), Candle (filled green up and red down bodies in a
+--     black outline when they are wide enough to carry one, with wicks) and OHLC;
 --   * volume bars, moving averages 20/50/200, Bollinger bands (20, 2) and event flags;
 --   * a crosshair with a readout box, wheel zoom and drag pan.
 -- Geometry is built into flat arrays once per (series data, rect, view, style, overlays) and handed to the batched
@@ -5901,15 +5981,18 @@ do
   local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
   local fmt = string.format
 
-  -- The terminal palette (choam.md section 5), the same values as SKIN.C.
+  -- The chart palette: SKIN.C's values (green up, red down, amber for the series) plus the two only charts use.
+  local SC = SKIN.C or {}
   local P = {
-    bg = 0x0A0E12, well = 0x111A22, grid = 0x1E2A34, amber = 0xFFA828, white = 0xF4F1E8, cyan = 0x5EC8FF,
-    up = 0x38D94A, down = 0xFF4B3E, yellow = 0xFFD21F, off = 0x7C8892, black = 0x000000, ink = 0x1A1004,
-    violet = 0xC58CFF,
+    bg = SC.bg or 0x143846, well = SC.well or 0x0E2A35, grid = SC.line or 0x1E4C5C, amber = SC.amber or 0xFFB52E,
+    white = SC.white or 0xFFF6E0, cyan = SC.cyan or 0x8FE4FF, up = SC.up or 0x5BE24A, down = SC.down or 0xFF5A47,
+    yellow = SC.yellowKey or 0xFFD21F, off = SC.off or 0x8FB0BA, black = 0x000000, ink = SC.keyInk or 0x1A1004,
+    violet = 0xD9A6FF,
   }
   CHART.P = P
   local MA_COLOR = {[20] = P.white, [50] = P.cyan, [200] = P.yellow}
   CHART.STYLES = {line = true, mountain = true, candle = true, ohlc = true}
+  CHART.INKED_FROM = 5       -- a candle body at least this many pixels wide is drawn in a black outline
 
   -- Counters the tests and the debug hook read: builds (geometry), prepares (series conversions), batched (the batched
   -- calls of the last CHART.draw) and calls (every wum.draw call of the last CHART.draw).
@@ -5955,10 +6038,23 @@ do
     end
   end
 
+  -- The cartoon stroke: every polyline is drawn STROKE times as wide as its caller asked, and one that ends up
+  -- at least OUTLINE_FROM pixels wide gets a black outline when its caller gave none (sparklines stay bare).
+  CHART.STROKE, CHART.OUTLINE_FROM = 1.5, 2.2
+  local autoOutline = {}
   function D.polyline(pts, color, width, opts)
     if #pts < 4 then return end
     count(true)
-    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width or 1, opts) end
+    width = (width or 1) * CHART.STROKE
+    if not opts and width >= CHART.OUTLINE_FROM then
+      local a = color & 0xFF
+      opts = autoOutline[a]
+      if not opts then
+        opts = {outline = floor(a * 0.85), outlineWidth = 1.5}
+        autoOutline[a] = opts
+      end
+    end
+    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width, opts) end
     local step = max(1, floor((#pts / 2) / FALLBACK_CAP))
     local lastX, lastY = pts[1], pts[2]
     for i = 1 + 2 * step, #pts - 1, 2 * step do
@@ -6004,13 +6100,14 @@ do
     SKIN.D.hudRect(x0, y0, x1, y1, c, true)
   end
 
-  -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
+  -- Text through the skin when the art fragment is present (the outlined body face; ink on the amber price tag is
+  -- the plain tag face), else the default font.
   local TEXT_OPTS = {align = "left", shadow = 0x000000C0}
   local skinOpts = {}
   local function text(x, y, s, rgb, size, align, a, noShadow)
     count(false)
     if SKIN.text then
-      local kind = size < 14 and "mono_s" or "mono"
+      local kind = rgb == P.ink and "tag" or "body"
       local key = kind .. (align or "left")
       local o = skinOpts[key]
       if not o then
@@ -6025,7 +6122,7 @@ do
     SKIN.D.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
   end
   local function measure(s, size)
-    if SKIN.measure then return SKIN.measure(s, size, size < 14 and "mono_s" or "mono") end
+    if SKIN.measure then return SKIN.measure(s, size, "body") end
     local ok, w, h = pcall(wum.draw.textSize, s, size)
     if ok and type(w) == "number" then return w, h or size end
     return #s * size * 0.6, size
@@ -6414,6 +6511,7 @@ do
     local axisH = floor(fs + 8)
     local px0, py0, px1, py1 = floor(x0) + 1, floor(y0) + 1, floor(x1) - axisW, floor(y1) - axisH
     g.px0, g.py0, g.px1, g.py1, g.axisW, g.axisH = px0, py0, px1, py1, axisW, axisH
+    g.edge = max(2, floor(fs * 0.25))           -- the screen well's ink line: the data is clipped inside it
     g.x1, g.y1 = x1, y1
     if px1 - px0 < 20 or py1 - py0 < 20 or p.n == 0 then
       g.empty = true
@@ -6528,7 +6626,7 @@ do
 
     -- bar geometry: the slot in pixels, an odd body width so the wick sits on the body's centre pixel
     local barPx = slot * kx
-    local bodyW = max(1, floor(barPx * 0.7))
+    local bodyW = max(1, floor(barPx * 0.76))
     if bodyW % 2 == 0 then bodyW = bodyW - 1 end
     local half = (bodyW - 1) // 2
     g.barPx, g.bodyW = barPx, bodyW
@@ -6543,7 +6641,7 @@ do
         local vr, vc = {}, {}
         local vy1 = py1
         local kv = (volH - 1) / vmax
-        local vUp, vDown = col(P.up, 0.45, am), col(P.down, 0.45, am)
+        local vUp, vDown = col(P.up, 0.7, am), col(P.down, 0.7, am)
         local vw = max(1, floor(barPx * 0.8))
         local vhalf = vw // 2
         for i = i0, i1 do
@@ -6563,9 +6661,13 @@ do
     local style = ch.style
     g.candles = 0
     if style == "candle" then
-      -- one call for the wicks, the filled down bodies and bodies too thin to be hollow; one for the hollow up bodies
-      local rr, rc, hollow = {}, {}, {}
-      local hollowOK = bodyW >= 3
+      -- the cartoon candle: a filled body, green up and red down, in a black outline once it is wide enough to
+      -- carry one (INKED_FROM pixels), on a wick that thickens with it. One call for the wicks and the thin bodies,
+      -- one for the outlined bodies.
+      local rr, rc, inked, ic = {}, {}, {}, {}
+      local inkedOK = bodyW >= CHART.INKED_FROM
+      local wick = bodyW >= 9 and 3 or 1
+      local wh = (wick - 1) // 2
       for i = i0, i1 do
         local cx = floor(X(p.xs[i]))
         local o, c = p.o[i], p.c[i]
@@ -6575,27 +6677,23 @@ do
         local yt, yb = floor(Y(max(o, c))), floor(Y(min(o, c))) + 1
         if yb - yt < 1 then yb = yt + 1 end
         local bx0, bx1 = cx - half, cx - half + bodyW
-        if up and hollowOK then
-          -- the wick stops at the body so the hollow stays empty
-          if yt > yh then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yt; rc[#rc + 1] = cc
-          end
-          if yl > yb then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yb; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
-          end
-          hollow[#hollow + 1] = bx0; hollow[#hollow + 1] = yt; hollow[#hollow + 1] = bx1
-          hollow[#hollow + 1] = max(yb, yt + 2)
+        if yl > yh then
+          rr[#rr + 1] = cx - wh; rr[#rr + 1] = yh; rr[#rr + 1] = cx - wh + wick; rr[#rr + 1] = yl; rc[#rc + 1] = cc
+        end
+        if inkedOK then
+          inked[#inked + 1] = bx0; inked[#inked + 1] = yt; inked[#inked + 1] = bx1
+          inked[#inked + 1] = max(yb, yt + 3)
+          ic[#ic + 1] = cc
         else
-          if yl > yh then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
-          end
           rr[#rr + 1] = bx0; rr[#rr + 1] = yt; rr[#rr + 1] = bx1; rr[#rr + 1] = yb; rc[#rc + 1] = cc
         end
         g.candles = g.candles + 1
       end
       calls[#calls + 1] = {D.rects, rr, rc}
-      if #hollow > 0 then calls[#calls + 1] = {D.rects, hollow, 0, {outline = upC, outlineWidth = 1}} end
-      g.rects, g.hollow = #rr // 4, #hollow // 4
+      if #inked > 0 then
+        calls[#calls + 1] = {D.rects, inked, ic, {outline = col(P.black, 1, am), outlineWidth = 1}}
+      end
+      g.rects, g.inked = #rr // 4, #inked // 4
     elseif style == "ohlc" then
       local rr, rc = {}, {}
       local tick = max(1, half)
@@ -6621,7 +6719,7 @@ do
       if #pts == 2 then pts[3], pts[4] = pts[1] + 1, pts[2] end
       if style == "mountain" then
         local tri = {}
-        local top, bot = col(P.amber, 0.42, am), col(P.amber, 0.03, am)
+        local top, bot = col(P.amber, 0.5, am), col(P.amber, 0.06, am)
         local base = ppy1
         for k = 1, #pts - 3, 2 do
           local xa, ya, xb, yb = pts[k], pts[k + 1], pts[k + 2], pts[k + 3]
@@ -6694,8 +6792,13 @@ do
       local ty0 = floor(g.lastY - th / 2)
       local tx0, tx1, ty1 = px1 + 5, floor(x1), ty0 + th
       local c = col(P.amber, 1, am)
-      g.tag = {tx0, ty0, c, tx1, ty0, c, tx1, ty1, c, tx0, ty0, c, tx1, ty1, c, tx0, ty1, c,
-        px1, ty0 + th / 2, c, tx0, ty0, c, tx0, ty1, c}
+      -- the same shape 2 px larger in black under it is its outline (one call for both)
+      local k = col(P.black, 1, am)
+      local ox0, oy0, ox1, oy1, my = tx0 - 2, ty0 - 2, tx1, ty1 + 2, ty0 + th / 2
+      g.tag = {ox0, oy0, k, ox1, oy0, k, ox1, oy1, k, ox0, oy0, k, ox1, oy1, k, ox0, oy1, k,
+        px1 - 3, my, k, ox0, oy0, k, ox0, oy1, k,
+        tx0, ty0, c, tx1 - 2, ty0, c, tx1 - 2, ty1, c, tx0, ty0, c, tx1 - 2, ty1, c, tx0, ty1, c,
+        px1, my, c, tx0, ty0, c, tx0, ty1, c}
       g.tagY = ty0
     end
     g.Y, g.X = Y, X
@@ -6898,7 +7001,12 @@ do
     -- the box sits in the top corner away from the cursor
     local bx = (cx - g.px0 < (g.px1 - g.px0) / 2) and (g.px1 - w - 6) or (g.px0 + 6)
     local by = g.py0 + 6
-    hudRect(bx, by, bx + w, by + h, col(P.bg, 0.92, am))
+    if SKIN.nine then
+      count(false)
+      SKIN.nine("tooltip", bx, by, bx + w, by + h, {a = am})
+    else
+      hudRect(bx, by, bx + w, by + h, col(P.bg, 0.92, am))
+    end
     for k, s in ipairs(lines) do
       local c = P.white
       if k == 1 then c = P.amber
@@ -6964,8 +7072,14 @@ do
       count(false)
       SKIN.inputRegion(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
     end
+    -- the screen: a dark well in an ink line, the data clipped inside the line
+    if SKIN.nine then
+      count(false)
+      SKIN.nine("screen", g.px0, g.py0, g.px1, g.py1, {a = ch.alpha})
+    end
     count(false)
-    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0, g.py0, g.px1, g.py1) end
+    local e = g.edge or 0
+    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0 + e, g.py0 + e, g.px1 - e, g.py1 - e) end
     drawCached(g)
     if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     count(false)
@@ -7190,12 +7304,12 @@ do
   local stats = CHART.stats
   stats.sparkBuilds, stats.moreBuilds = 0, 0
 
-  local GREEN, RED, NEUTRAL, DIM = 0x2BB540, 0xD8362B, 0x161C22, 0x0F1418
+  local GREEN, RED, NEUTRAL, DIM = 0x3CC84A, 0xEB4230, 0x1F5262, 0x123440
   local MON = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
   -- distinct dash patterns {dash, gap} (a gap of 0 is solid): a line is told apart by pattern as well as by colour
   local DASH = {{1, 0}, {8, 4}, {2, 3}, {14, 4}, {5, 2}}
   local LINE_RGB = {P.amber, P.cyan, P.violet, P.yellow, P.white}
-  local HIST_RGB = {0xA6B0B8, 0x8A949C, 0x6C7780}
+  local HIST_RGB = {0xC9DDE2, 0x9FBCC4, 0x7A9BA5}
   local HIST_DASH = {{6, 4}, {3, 3}, {10, 3}}
 
   ---------------------------------------------------------------- shared helpers
@@ -7349,6 +7463,11 @@ do
     if opts and opts.region and wum.input and wum.input.region then
       SKIN.inputRegion(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
     end
+    -- a chart with a plot sits on the dark screen well, like the price chart
+    if g.clip and g.px0 and SKIN.nine then
+      local e = max(2, floor(fs * 0.3))
+      SKIN.nine("screen", g.px0 - e, g.py0 - e, g.px1 + e, g.py1 + e, {a = am})
+    end
     if g.clip and SKIN.D.hudClip then SKIN.D.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
     run(g.ops)
     if g.clip and SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
@@ -7375,7 +7494,11 @@ do
         local r = h.rect
         D.segments({r[1], r[2], r[3], r[2], r[3], r[2], r[3], r[4], r[3], r[4], r[1], r[4], r[1], r[4], r[1], r[2]},
           col(P.white, 0.9, am), 1.5)
-        D.rects({bx, by, bx + bw, by + bh}, col(P.bg, 0.94, am), {outline = col(P.grid, 1, am), outlineWidth = 1})
+        if SKIN.nine then
+          SKIN.nine("tooltip", bx, by, bx + bw, by + bh, {a = am})
+        else
+          D.rects({bx, by, bx + bw, by + bh}, col(P.bg, 0.94, am), {outline = col(P.grid, 1, am), outlineWidth = 1})
+        end
         for k, s in ipairs(h.lines) do
           text(bx + 6, by + 4 + (k - 1) * lh, s, k == 1 and P.amber or P.white, fs, "left", am)
         end
@@ -7544,7 +7667,7 @@ do
       if #s > fit then s = s:sub(1, max(1, fit)) end
       top[#top + 1] = {text, gx0 + (c - 0.5) * cw, y0 + 1, s, P.white, fs, "center", am}
     end
-    ops[1] = {D.rects, rects, colors, {outline = col(P.bg, 1, am), outlineWidth = 1}}
+    ops[1] = {D.rects, rects, colors, {outline = col(P.black, 1, am), outlineWidth = 1}}
     if legH > 0 then legend(top, gl, tris, (gx0 + gx1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
     if #tris > 0 then top[#top + 1] = {D.tris, tris} end
     if #gl > 0 then top[#top + 1] = {D.tris, gl} end
@@ -7733,8 +7856,8 @@ do
         end
       end
     end
-    if #grects > 0 then ops[#ops + 1] = {D.rects, grects, gcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
-    if #lrects > 0 then ops[#ops + 1] = {D.rects, lrects, lcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
+    if #grects > 0 then ops[#ops + 1] = {D.rects, grects, gcols, {outline = col(P.black, 1, am), outlineWidth = 2}} end
+    if #lrects > 0 then ops[#ops + 1] = {D.rects, lrects, lcols, {outline = col(P.black, 1, am), outlineWidth = 1}} end
     if legH > 0 then legend(top, gl, tris, (x0 + x1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
     if #tris > 0 then top[#top + 1] = {D.tris, tris} end
     if #gl > 0 then top[#top + 1] = {D.tris, gl} end
@@ -8884,28 +9007,30 @@ do
     if now() - t.since < TIP_DELAY or W.mx == nil then return end
     local s = SKIN.s
     local size = 14 * s
-    local tw = SKIN.measure(t.text, size, "mono")
-    local w, h = tw + 24 * s, 30 * s
     local Wd, Hd = LAYOUT.windowSize()
+    -- a long tip (a story's address) is cut with an ellipsis instead of running off the window
+    local tw = math.min(SKIN.measure(t.text, size), Wd * 0.6)
+    local w, h = tw + 28 * s, 34 * s
     local x0 = U.clamp(W.mx + 14 * s, 4 * s, Wd - w - 4 * s)
     local y0 = W.my + 22 * s
     if y0 + h > Hd - 4 * s then y0 = W.my - h - 8 * s end
     SKIN.nine("tooltip", x0, y0, x0 + w, y0 + h)
-    SKIN.text(x0 + 12 * s, y0, t.text, size, C.cyan, {vcenter = h})
+    SKIN.text(x0 + 14 * s, y0 - s, t.text, size, C.cream, {vcenter = h, maxWidth = tw + 2})
     tipShown = t.text
   end
   function W.tooltipShown() return tipShown end
 
   ---------------------------------------------------------------- buttons
 
-  -- A keycap: colour "yellow" | "red" | "green" | "grey", with a label. o: {enabled, tip, size}. Returns true when
+  -- A keycap: colour "yellow" | "red" | "green" | "grey", with a label. o: {enabled, tip, size, sub = a second line
+  -- under the label}. Returns true when
   -- clicked (and enabled); a disabled key still shows its tooltip.
   function W.key(id, color, x0, y0, x1, y1, label, o)
     local enabled = not (o and o.enabled == false)
     W.region(id, x0, y0, x1, y1, enabled and "hand" or "arrow")
     local st = W.state(id, x0, y0, x1, y1, enabled)
     if o and o.lit and st == "normal" then st = "hover" end
-    SKIN.key(color, st, x0, y0, x1, y1, label, {size = o and o.size})
+    SKIN.key(color, st, x0, y0, x1, y1, label, {size = o and o.size, sub = o and o.sub})
     if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
     local c = W.clicked(id)
     return enabled and c ~= nil
@@ -8928,10 +9053,10 @@ do
     local enabled = not (o and o.enabled == false)
     W.region(id, x0, y0, x1, y1)
     local st = W.state(id, x0, y0, x1, y1, enabled)
-    SKIN.nine(st == "hover" and "tab_on" or "tab", x0, y0, x1, y1, {a = st == "off" and 0.5 or 1})
-    SKIN.text((x0 + x1) / 2, y0, label, (o and o.size) or (y1 - y0) * 0.5,
-      st == "hover" and C.keyInk or (enabled and C.white or C.off),
-      {kind = "tag", align = "center", vcenter = y1 - y0, maxWidth = x1 - x0 - 8})
+    SKIN.nine(st == "hover" and "pill_hover" or "pill", x0, y0, x1, y1, {a = st == "off" and 0.5 or 1})
+    SKIN.text((x0 + x1) / 2, y0 - SKIN.s, label, (o and o.size) or (y1 - y0) * 0.56,
+      st == "hover" and C.pure or (enabled and C.white or C.off),
+      {kind = "head", align = "center", vcenter = y1 - y0, maxWidth = x1 - x0 - 8})
     if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
     local c = W.clicked(id)
     return enabled and c ~= nil
@@ -9056,11 +9181,12 @@ do
     local h = y1 - y0
     local size = (o and o.size) or math.max(12 * s, math.floor(h * 0.5 + 0.5))
     SKIN.nine("well", x0, y0, x1, y1)
-    local px = x0 + 10 * s
-    SKIN.text(px, y0, ">", size, C.cyan, {vcenter = h})
-    local tx0 = px + SKIN.measure("> ", size)
+    local px = x0 + 12 * s
+    -- the typed line stays in the mono face and amber: the terminal's own accent inside the cartoon frame
+    SKIN.text(px, y0, ">", size, C.cyan, {kind = "mono", vcenter = h})
+    local tx0 = px + SKIN.measure("> ", size, "mono")
     local inner = x1 - 10 * s - tx0
-    local cx = SKIN.measure(st.text:sub(1, st.caret), size)
+    local cx = SKIN.measure(st.text:sub(1, st.caret), size, "mono")
     st.scroll = st.scroll or 0
     if cx - st.scroll > inner then st.scroll = cx - inner end
     if cx - st.scroll < 0 then st.scroll = cx end
@@ -9068,16 +9194,16 @@ do
     SKIN.clip(tx0 - 2 * s, y0, x1 - 6 * s, y1)
     local tx = tx0 - st.scroll
     if st.text == "" and o and o.placeholder and not o.focused then
-      SKIN.text(tx0, y0, o.placeholder, size, C.off, {vcenter = h})
+      SKIN.text(tx0, y0, o.placeholder, size, C.off, {kind = "mono", vcenter = h})
     else
-      SKIN.text(tx, y0, st.text, size, C.amber, {vcenter = h})
+      SKIN.text(tx, y0, st.text, size, C.amber, {kind = "mono", vcenter = h})
       if o and o.hint and o.hint ~= "" then
-        SKIN.text(tx + SKIN.measure(st.text, size) + 8 * s, y0, o.hint, size, C.off, {vcenter = h})
+        SKIN.text(tx + SKIN.measure(st.text, size, "mono") + 8 * s, y0, o.hint, size, C.off, {kind = "mono", vcenter = h})
       end
     end
     if o and o.focused then SKIN.redrawIn(530 - U.now() % 530) end
     if o and o.focused and math.floor(U.now() / 530) % 2 == 0 then
-      SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 2 * s), y1 - h * 0.2, C.amber)
+      SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 3 * s), y1 - h * 0.2, C.amber)
     end
     SKIN.clipEnd()
   end
@@ -9622,9 +9748,9 @@ do
           rgb = q.chgPct > 0 and C.up or q.chgPct < 0 and C.down or C.white
         end
       end
-      local wl = SKIN.measure(label .. " ", size, "mono_s")
-      local wp = SKIN.measure(price .. " ", size, "mono_s")
-      local wc = SKIN.measure(chg, size, "mono_s")
+      local wl = SKIN.measure(label .. " ", size, "head")
+      local wp = SKIN.measure(price .. " ", size, "head")
+      local wc = SKIN.measure(chg, size, "head")
       local w = wl + wp + wc + 28 * s
       items[#items + 1] = {sec = sec, label = label, price = price, chg = chg, rgb = rgb, wl = wl, wp = wp, w = w}
       total = total + w
@@ -9638,9 +9764,9 @@ do
         if x + it.w > x0 and x < x1 then
           local fl = flashOf(it.sec)
           if fl ~= 0 then SKIN.rect(x - 4 * s, y0 + 2 * s, x + it.w - 20 * s, y1 - 2 * s, fl > 0 and C.up or C.down, 0.35) end
-          SKIN.text(x, y0, it.label, size, C.amber, {kind = "mono_s", vcenter = h})
-          SKIN.text(x + it.wl, y0, it.price, size, C.white, {kind = "mono_s", vcenter = h})
-          if it.chg ~= "" then SKIN.text(x + it.wl + it.wp, y0, it.chg, size, it.rgb, {kind = "mono_s", vcenter = h}) end
+          SKIN.text(x, y0 - s, it.label, size, C.amber, {kind = "head", vcenter = h})
+          SKIN.text(x + it.wl, y0 - s, it.price, size, C.white, {kind = "head", vcenter = h})
+          if it.chg ~= "" then SKIN.text(x + it.wl + it.wp, y0 - s, it.chg, size, it.rgb, {kind = "head", vcenter = h}) end
         end
         x = x + it.w
         if x >= x1 then break end
@@ -9695,22 +9821,22 @@ do
       end
     end
     local mk = h * 0.9
-    drawMark(x0 + 10 * s, y0 + (h - mk) / 2, mk)
-    local tx = x0 + 14 * s + mk
-    SKIN.text(tx, y0, "CHOAM", 18 * s, C.white, {kind = "tag", vcenter = h})
-    tx = tx + SKIN.measure("CHOAM", 18 * s, "tag") + 14 * s
+    drawMark(x0 + 12 * s, y0 + (h - mk) / 2, mk)
+    local tx = x0 + 16 * s + mk
+    SKIN.text(tx, y0 - 2 * s, "CHOAM", 22 * s, C.cream, {kind = "display", vcenter = h})
+    tx = tx + SKIN.measure("CHOAM", 22 * s, "display") + 14 * s
     -- right side: close, clock and market status, split buttons
     local is = h * 0.78
     local bx = x1 - 10 * s - is
     if W.iconButton("win.close", "close", bx, y0 + (h - is) / 2, is, {tip = "Close (" .. (CFG.hotkeyKey("open") or "")
       .. " or Esc on an empty line)"}) then SHELL.close() end
     local t1, t2, rgb = clockText()
-    local w2 = SKIN.measure(t2, 13 * s, "mono_s")
-    local w1 = SKIN.measure(t1 .. "  ", 13 * s, "mono_s")
+    local w2 = SKIN.measure(t2, 14 * s, "head")
+    local w1 = SKIN.measure(t1 .. "  ", 14 * s, "head")
     bx = bx - 12 * s - w2
-    SKIN.text(bx, y0, t2, 13 * s, rgb, {kind = "mono_s", vcenter = h})
+    SKIN.text(bx, y0 - s, t2, 14 * s, rgb, {kind = "head", vcenter = h})
     bx = bx - w1
-    SKIN.text(bx, y0, t1, 13 * s, C.white, {kind = "mono_s", vcenter = h})
+    SKIN.text(bx, y0 - s, t1, 14 * s, C.white, {kind = "head", vcenter = h})
     local split = LAYOUT.split(scene)
     for _, n in ipairs{4, 2, 1} do
       bx = bx - 8 * s - is
@@ -9748,27 +9874,35 @@ do
     local h = y1 - y0
     local text, rgb = statusText(p)
     local right = active .. "/" .. (LAYOUT.maximised(scene) and 1 or LAYOUT.split(scene))
-    local rw = SKIN.measure(right, 12 * s, "mono_s")
-    SKIN.text(x0 + 4 * s, y0, text, 12 * s, rgb, {kind = "mono_s", vcenter = h, maxWidth = x1 - x0 - rw - 20 * s})
-    SKIN.text(x1 - 4 * s, y0, right, 12 * s, C.off, {kind = "mono_s", vcenter = h, align = "right"})
+    local rw = SKIN.measure(right, 13 * s)
+    SKIN.text(x0 + 6 * s, y0, text, 13 * s, rgb, {vcenter = h, maxWidth = x1 - x0 - rw - 24 * s})
+    SKIN.text(x1 - 6 * s, y0, right, 13 * s, C.cream, {vcenter = h, align = "right"})
   end
 
   local function drawFkeys(x0, y0, x1, y1)
     local s = SKIN.s
-    local keys = {{"F1", "grey", "F1 HELP", true, "HELP <GO>: every function"}}
+    local keys = {{"F1", "grey", "F1 HELP", true, "HELP <GO>: every function", "HELP"}}
     for _, k in ipairs(CMD.KEYBAR) do
       local def = CMD.KEYDEF[k.key]
-      keys[#keys + 1] = {k.fkey, "yellow", k.fkey .. " " .. (def and def.label:upper() or k.key), k.free,
-        k.free and (k.key .. " key") or "no free source"}
+      local sector = def and def.label:upper() or k.key
+      keys[#keys + 1] = {k.fkey, "yellow", k.fkey .. " " .. sector, k.free,
+        k.free and (k.key .. " key") or "no free source", sector}
     end
     local gap = 6 * s
     local extra = 1.25
     local units = #keys + 2 * extra
     local kw = (x1 - x0 - gap * (#keys + 1)) / units
-    local size = math.min(14 * s, kw * 0.16)
+    local size = math.min(17 * s, kw * 0.17)
+    -- a narrow window stacks the legends (F8 over EQUITY) instead of shrinking them under a readable size
+    local stack = false
+    for _, k in ipairs(keys) do
+      if SKIN.measure(k[3], 13 * s, SKIN.keyKind(k[2], k[4] and "normal" or "off")) > kw - 16 * s then stack = true end
+    end
+    if stack then size = math.max(size, 13 * s) end
     local x = x0
     for _, k in ipairs(keys) do
-      if W.key("fkey." .. k[1], k[2], x, y0, x + kw, y1, k[3], {enabled = k[4], tip = k[5], size = size / s}) then
+      if W.key("fkey." .. k[1], k[2], x, y0, x + kw, y1, stack and k[1] or k[3], {enabled = k[4], tip = k[5],
+        size = size / s, sub = stack and k[6] or nil}) then
         if k[1] == "F1" then SHELL.exec("HELP") else SHELL.sectorKey(k[1]) end
       end
       x = x + kw + gap
@@ -9802,9 +9936,10 @@ do
         SKIN.rect(x0 + 4 * s, ry, x0 + w - 4 * s, ry + rowH, C.hilite, 0.9)
       end
       local on = k == complete.sel
-      SKIN.text(x0 + 12 * s, ry, it.text, 14 * s, on and C.keyInk or C.amber, {vcenter = rowH})
-      SKIN.text(x0 + 140 * s, ry, it.label or "", 12 * s, on and C.keyInk or C.white,
-        {kind = "mono_s", vcenter = rowH, maxWidth = w - 150 * s})
+      SKIN.text(x0 + 12 * s, ry, it.text, 14 * s, on and C.keyInk or C.amber, {kind = on and "tag" or "head",
+        vcenter = rowH})
+      SKIN.text(x0 + 140 * s, ry, it.label or "", 13 * s, on and C.keyInk or C.white,
+        {kind = on and "tag" or "head", vcenter = rowH, maxWidth = w - 150 * s})
       if W.clicked(id) then acceptComplete(p, k) end
     end
   end
@@ -9821,18 +9956,18 @@ do
   local function panelChrome(p, parts, x0, y0, x1, y1, isActive)
     local s = SKIN.s
     W.region("panel." .. p.i, x0, y0, x1, y1, "arrow")
-    SKIN.nine("frame", x0, y0, x1, y1, {tint = isActive and 0xFFFFFF or 0xD8DCE0})
+    SKIN.nine(isActive and "frame_on" or "frame", x0, y0, x1, y1)
     -- title tab: amber on the active panel
     local t = parts.title
     local th = t[4] - t[2]
     W.region("ptitle." .. p.i, t[1], t[2], t[3], t[4], "hand")
-    SKIN.nine(isActive and "tab_on" or "tab", t[1] + 4 * s, t[2] + 2 * s, t[3] - 4 * s, t[4])
-    local is = th * 0.7
+    SKIN.nine(isActive and "tab_on" or "tab", t[1] + 6 * s, t[2] + 4 * s, t[3] - 6 * s, t[4])
+    local is = th * 0.66
     local maxed = LAYOUT.maximised(scene) == p.i
-    local title = p.i .. " \u{2500} " .. FN.title(p)
-    SKIN.text(t[1] + 14 * s, t[2] + 2 * s, title, 14 * s, isActive and C.keyInk or C.white,
-      {kind = "tag", vcenter = th - 2 * s, maxWidth = t[3] - t[1] - is - 34 * s})
-    if W.iconButton("pmax." .. p.i, maxed and "split4" or "split1", t[3] - 10 * s - is, t[2] + (th - is) / 2 + s, is,
+    local title = p.i .. "  " .. FN.title(p)
+    SKIN.text(t[1] + 18 * s, t[2] + 3 * s, title, 16 * s, isActive and C.keyInk or C.white,
+      {kind = isActive and "tag" or "head", vcenter = th - 4 * s, maxWidth = t[3] - t[1] - is - 40 * s})
+    if W.iconButton("pmax." .. p.i, maxed and "split4" or "split1", t[3] - 14 * s - is, t[2] + (th - is) / 2 + 2 * s, is,
       {tip = maxed and "Restore" or "Maximise (or double-click the title)"}) then
       LAYOUT.toggleMax(scene, p.i)
       SHELL.setActive(p.i)
@@ -9848,7 +9983,7 @@ do
     local hint = nil
     if isActive and p.err and p.err.fixes and p.err.fixes[1] and p.line.text ~= "" then hint = "? " .. p.err.fixes[1] end
     W.drawLine(p.line, cm[1], cm[2], cm[3], cm[4], {focused = isActive and hasFocus and W.active, hint = hint,
-      size = 15 * s, placeholder = isActive and (hasFocus and "" or "click here to type") or ""})
+      size = 16 * s, placeholder = isActive and (hasFocus and "" or "click here to type") or ""})
     if W.clicked("pcmd." .. p.i) then
       SHELL.setActive(p.i)
       if not hasFocus then SHELL.takeInput() end
@@ -9901,10 +10036,9 @@ do
       local e = p.err
       local msg = e.message or "error"
       if e.suggestions and e.suggestions[1] then msg = msg .. "  Did you mean " .. e.suggestions[1] .. "?" end
-      local ew = math.min(SKIN.measure(msg, 13 * s, "mono_s") + 20 * s, cm[3] - cm[1])
-      SKIN.rect(cm[1], cm[4] + 2 * s, cm[1] + ew, cm[4] + 24 * s, C.bg, 0.95)
-      SKIN.text(cm[1] + 10 * s, cm[4] + 2 * s, msg, 13 * s, C.down, {kind = "mono_s", vcenter = 22 * s,
-        maxWidth = ew - 14 * s})
+      local ew = math.min(SKIN.measure(msg, 14 * s) + 28 * s, cm[3] - cm[1])
+      SKIN.nine("tooltip", cm[1], cm[4] + 2 * s, cm[1] + ew, cm[4] + 30 * s)
+      SKIN.text(cm[1] + 14 * s, cm[4] + 1 * s, msg, 14 * s, C.down, {vcenter = 28 * s, maxWidth = ew - 24 * s})
     end
     W.owner = nil
     return parts
@@ -9971,8 +10105,8 @@ do
         .. tostring(LAYOUT.maximised(scene)), drawTitleBand, bt[1], bt[2], bt[3], bt[4], x0, x1)
     end
     if tape0 and tape1 - tape0 > 80 * s then
-      SKIN.rect(tape0, bt[2] + 4 * s, tape1, bt[4] - 4 * s, C.bg, 0.85)
-      SHELL.drawTape(tape0 + 6 * s, bt[2] + 4 * s, tape1 - 6 * s, bt[4] - 4 * s, 13 * s)
+      SKIN.nine("tape", tape0, bt[2] + 3 * s, tape1, bt[4] - 4 * s)
+      SHELL.drawTape(tape0 + 10 * s, bt[2] + 3 * s, tape1 - 10 * s, bt[4] - 4 * s, 14 * s)
     end
     -- panels
     local split = LAYOUT.split(scene)
@@ -10009,7 +10143,7 @@ do
     local gs = (g[3] - g[1])
     for k = 1, 3 do
       local o = gs * k / 4
-      SKIN.D.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.amber, 0.8), math.max(1, 1.5 * s))
+      SKIN.D.hudLine(g[3] - o, g[4] - 3 * s, g[3] - 3 * s, g[4] - o, SKIN.col(C.black, 0.9), math.max(2, 2.5 * s))
     end
     -- the autocomplete list over everything else of the window
     if activeParts and hasFocus then
@@ -10027,16 +10161,16 @@ do
     local tapeOn = CFG.get("tape") ~= "off"
     if tapeOn then
       SKIN.nine("tape", x0, y0, x1, y1)
-      local pill = collapsed and 150 * s or 0
-      SHELL.drawTape(x0 + 12 * s, y0, x1 - 12 * s - pill, y1, 13 * s)
+      local pill = collapsed and 190 * s or 0
+      SHELL.drawTape(x0 + 14 * s, y0, x1 - 14 * s - pill, y1, 15 * s)
     end
     if collapsed then
-      local px1 = tapeOn and x1 - 8 * s or (Wd + 150 * s) / 2
-      local px0 = px1 - 142 * s
+      local px1 = tapeOn and x1 - 6 * s or (Wd + 190 * s) / 2
+      local px0 = px1 - 184 * s
       SKIN.nine("chip", px0, y0 + 3 * s, px1, y1 - 3 * s)
-      drawMark(px0 + 6 * s, y0 + 5 * s, (y1 - y0) - 10 * s)
-      SKIN.text(px0 + (y1 - y0) + 2 * s, y0, "CHOAM: your turn", 12 * s, C.amber,
-        {kind = "mono_s", vcenter = y1 - y0, maxWidth = px1 - px0 - (y1 - y0) - 6 * s})
+      drawMark(px0 + 8 * s, y0 + 6 * s, (y1 - y0) - 12 * s)
+      SKIN.text(px0 + (y1 - y0) + 2 * s, y0 - s, "CHOAM: your turn", 14 * s, C.cream,
+        {kind = "head", vcenter = y1 - y0, maxWidth = px1 - px0 - (y1 - y0) - 8 * s})
     end
   end
 
@@ -10049,9 +10183,9 @@ do
     local st = W.state("chip", x0, y0, x1, y1, true)
     SKIN.nine("chip", x0, y0, x1, y1, {tint = st == "hover" and 0xFFF2D0 or 0xFFFFFF})
     local h = y1 - y0
-    drawMark(x0 + 8 * s, y0 + 5 * s, h - 10 * s)
-    SKIN.text(x0 + h + 2 * s, y0, "CHOAM", 16 * s, st == "hover" and C.yellowKey or C.amber,
-      {kind = "tag", vcenter = h})
+    drawMark(x0 + 10 * s, y0 + 5 * s, h - 10 * s)
+    SKIN.text(x0 + h + 6 * s, y0 - 2 * s, "CHOAM", 20 * s, st == "hover" and C.yellowKey or C.cream,
+      {kind = "head", vcenter = h})
     W.tooltip("chip", x0, y0, x1, y1, "Open the CHOAM terminal (" .. (CFG.hotkeyKey("open") or "") .. ")")
     if W.clicked("chip") then SHELL.open() end
   end
@@ -10069,11 +10203,11 @@ do
       local left = t.life - (now - t.at)
       local base = SKIN.alpha
       SKIN.alpha = base * U.clamp(left / 300, 0, 1) * U.clamp((now - t.at) / 150, 0, 1)
-      local size = 17 * s
+      local size = 20 * s
       local tw = math.min(SKIN.measure(t.text, size, "display"), Wd * 0.6)
       local icon = (t.kind == "warn" or t.kind == "error") and "warning" or nil
-      local iw = icon and 28 * s or 0
-      local w, h = tw + iw + 40 * s, 44 * s
+      local iw = icon and 30 * s or 0
+      local w, h = tw + iw + 44 * s, 50 * s
       local x0 = (Wd - w) / 2
       SKIN.nine("toast", x0, y, x0 + w, y + h)
       local x = x0 + 20 * s
@@ -10081,7 +10215,7 @@ do
         SKIN.icon(icon, x, y + (h - 24 * s) / 2, 24 * s)
         x = x + iw
       end
-      SKIN.text(x, y, t.text, size, t.kind == "error" and C.down or C.white, {kind = "display", vcenter = h,
+      SKIN.text(x, y - 2 * s, t.text, size, t.kind == "error" and C.down or C.white, {kind = "display", vcenter = h,
         maxWidth = tw + 1})
       SKIN.alpha = base
       y = y + h + 6 * s
@@ -10305,10 +10439,10 @@ do
       drawRow(i, x0, ry, rx1, ry + rowH)
     end
     if bar then
-      SKIN.nine("scrollbar", x1 - 10 * s, y0, x1 - 2 * s, y1)
-      local th = math.max(20 * s, (y1 - y0) * visible / n)
+      SKIN.nine("scrollbar", x1 - 11 * s, y0, x1 - 1 * s, y1)
+      local th = math.max(24 * s, (y1 - y0) * visible / n)
       local ty = y0 + (y1 - y0 - th) * (maxTop > 0 and panel.scroll / maxTop or 0)
-      SKIN.nine("scrollbar_thumb", x1 - 10 * s, ty, x1 - 2 * s, ty + th)
+      SKIN.nine("scrollbar_thumb", x1 - 11 * s, ty, x1 - 1 * s, ty + th)
     end
     return panel.scroll + 1
   end
@@ -10329,11 +10463,18 @@ do
   function FN.message(x0, y0, x1, y1, text, rgb, sub)
     local s = SKIN.s
     local cy = (y0 + y1) / 2
-    SKIN.text((x0 + x1) / 2, cy - 22 * s, text, 16 * s, rgb or C.amber,
-      {align = "center", maxWidth = x1 - x0 - 20 * s})
+    -- the mark over the words, when there is room: an empty panel still looks like CHOAM
+    if y1 - y0 > 150 * s and SHELL.drawMark then
+      local mk = 46 * s
+      local base = SKIN.alpha
+      SKIN.alpha = base * 0.85
+      SHELL.drawMark((x0 + x1) / 2 - mk / 2, cy - 32 * s - mk, mk)
+      SKIN.alpha = base
+    end
+    SKIN.text((x0 + x1) / 2, cy - 28 * s, text, 20 * s, rgb or C.amber,
+      {kind = "head", align = "center", maxWidth = x1 - x0 - 20 * s})
     if sub then
-      SKIN.text((x0 + x1) / 2, cy + 4 * s, sub, 12 * s, C.off, {kind = "mono_s", align = "center",
-        maxWidth = x1 - x0 - 20 * s})
+      SKIN.text((x0 + x1) / 2, cy + 4 * s, sub, 13 * s, C.white, {align = "center", maxWidth = x1 - x0 - 20 * s})
     end
   end
 
@@ -10387,7 +10528,7 @@ do
   local function drawHelpTopic(panel, sp, x0, y0, x1, y1)
     local s = SKIN.s
     local y = y0 + 4 * s
-    SKIN.text(x0, y, sp.name .. "  " .. (sp.title or ""), 22 * s, C.white, {kind = "tag", maxWidth = x1 - x0})
+    SKIN.text(x0, y, sp.name .. "  " .. (sp.title or ""), 22 * s, C.cream, {kind = "head", maxWidth = x1 - x0})
     y = y + 34 * s
     local lines = {
       {"What", sp.desc or ""},
@@ -10673,10 +10814,7 @@ do
     local s = SKIN.s
     W.region(id, x, y, x + w, y + h)
     local st = W.state(id, x, y, x + w, y + h, enabled)
-    if on then SKIN.rect(x, y, x + w, y + h, C.amber, 1)
-    else SKIN.rect(x, y, x + w, y + h, st == "hover" and C.grid or C.well, 1) end
-    SKIN.text(x + w / 2, y, label, 12 * s, on and C.keyInk or (st == "hover" and C.white or C.off),
-      {kind = "mono_s", align = "center", vcenter = h})
+    SKIN.pill(x, y, x + w, y + h, label, on, st, 13)
     if tip then W.tooltip(id, x, y, x + w, y + h, tip) end
     local c = W.clicked(id)
     return enabled ~= false and c ~= nil, c
@@ -10687,14 +10825,14 @@ do
   -- the id clicked (or nil). A gap item {gap = true} adds space.
   local function flow(items, x0, y, x1)
     local s = SKIN.s
-    local h, gap = 18 * s, 4 * s
+    local h, gap = 21 * s, 2 * s
     local x = x0
     local hit
     for _, it in ipairs(items) do
       if it.gap then
         x = x + 8 * s
       else
-        local w = SKIN.measure(it.label, 12 * s, "mono_s") + 14 * s
+        local w = SKIN.measure(it.label, 13 * s, "head") + 15 * s
         if x + w > x1 and x > x0 then
           x = x0
           y = y + h + gap
@@ -10713,8 +10851,8 @@ do
     local s = SKIN.s
     local q = quoteOf(sec)
     local h = 26 * s
-    SKIN.text(x0 + 2 * s, y0, sec.label or sec.ticker or "?", 15 * s, C.amber, {kind = "tag", vcenter = h})
-    local lw = SKIN.measure(sec.label or "", 15 * s, "tag") + 12 * s
+    SKIN.text(x0 + 2 * s, y0, sec.label or sec.ticker or "?", 17 * s, C.amber, {kind = "head", vcenter = h})
+    local lw = SKIN.measure(sec.label or "", 17 * s, "head") + 12 * s
     local name = (q and q.name) or sec.name
     local right = x1
     if q and q.last then
@@ -10722,8 +10860,8 @@ do
       local f = fx(q)
       local cw = SKIN.measure(f.both, 13 * s, "mono_s")
       SKIN.text(x1 - 4 * s, y0, f.both, 13 * s, f.rgbChg, {kind = "mono_s", align = "right", vcenter = h})
-      SKIN.text(x1 - 12 * s - cw, y0, f.price, 18 * s, C.white, {kind = "tag", align = "right", vcenter = h})
-      right = x1 - 24 * s - cw - SKIN.measure(f.price, 18 * s, "tag")
+      SKIN.text(x1 - 12 * s - cw, y0, f.price, 20 * s, C.white, {kind = "head", align = "right", vcenter = h})
+      right = x1 - 24 * s - cw - SKIN.measure(f.price, 20 * s, "head")
     else
       local text = stateText(sec)
       if text then
@@ -10936,6 +11074,7 @@ do
     return y2
   end
 
+  EQ.TOOLBAR_FROM = 215      -- content height (at scale 1) from which a chart view shows its pills
   local function drawChartView(panel, x0, y0, x1, y1)
     if not needSec(panel, x0, y0, x1, y1) then return end
     local vs = panel.vs
@@ -10944,7 +11083,9 @@ do
     local sec = panel.sec
     local ch = vs.chart
     local y = EQ.header(panel, sec, x0, y0, x1)
-    y = toolbar(panel, x0, y + 2 * s, x1)
+    -- a short panel (four panels in a match window) gives its room to the chart: the range and style pills go, the
+    -- command line still sets them (GP 6M CANDLE)
+    if y1 - y0 >= EQ.TOOLBAR_FROM * s then y = toolbar(panel, x0, y + 2 * s, x1) else y = y + 2 * s end
     local range, interval = rangeOf(panel), intervalOf(panel)
     local series = EQ.series(sec, range, interval)
     local q = quoteOf(sec)
@@ -11044,25 +11185,14 @@ do
     FN.sub(panel, "", {kind = "series", sec = sec, range = hpRange(panel), interval = intervalOf(panel)})
   end
 
-  -- key, title, width in characters (the font is monospaced: a row is a few strings, not one text call per cell), the
-  -- group it draws with (d date, c close, x change columns in the change colour, n plain numbers) and the priority (what
-  -- is dropped first in a narrow panel: 3, then 2).
+  -- key, title, width in digit widths (the body face's digits are tabular, so a right-aligned cell per column lines
+  -- up), the class (d date, left-aligned in amber; c close; x change columns in the change colour; n plain numbers)
+  -- and the priority (what is dropped first in a narrow panel: 3, then 2).
   local HP_COLS = {
     {"date", "DATE", 17, "d", 1}, {"close", "CLOSE", 11, "c", 1}, {"pct", "CHG%", 10, "x", 1},
     {"change", "CHG", 9, "x", 2}, {"volume", "VOLUME", 9, "n", 2}, {"open", "OPEN", 11, "n", 3},
     {"high", "HIGH", 11, "n", 3}, {"low", "LOW", 11, "n", 3},
   }
-  local function padLeft(text, n)
-    local len = utf8.len(text) or #text
-    if len >= n then return text end
-    return string.rep(" ", n - len) .. text
-  end
-  local function padRight(text, n)
-    local len = utf8.len(text) or #text
-    if len >= n then return text end
-    return text .. string.rep(" ", n - len)
-  end
-
   local function drawHp(panel, x0, y0, x1, y1)
     if not needSec(panel, x0, y0, x1, y1) then return end
     local vs = panel.vs
@@ -11108,8 +11238,8 @@ do
     end
     local p = vs.p
     setStatus(panel, series.src, series.fetchedAt, sec)
-    -- the columns that fit, by priority; the groups are drawn as one string each
-    local cw = SKIN.measure("0", 13 * s, "mono_s")
+    -- the columns that fit, by priority
+    local cw = SKIN.measure("0", 13 * s)
     local width = x1 - x0 - 14 * s
     local keep, used = {}, 0
     for pri = 1, 3 do
@@ -11120,26 +11250,22 @@ do
         end
       end
     end
-    local order, groups = {}, {}
+    -- order[k] = {col, x = where its text is anchored, right = right-aligned}
+    local order = {}
     local col = 0
     for _, c in ipairs(HP_COLS) do
       if keep[c] then
-        order[#order + 1] = c
-        local g = groups[#groups]
-        if not g or g.cls ~= c[4] then
-          g = {cls = c[4], col = col, cols = {}}
-          groups[#groups + 1] = g
-        end
-        g.cols[#g.cols + 1] = c
+        local left = c[4] == "d"
+        order[#order + 1] = {c = c, x = x0 + 2 * s + (left and col or col + c[3]) * cw, align = left and "left" or "right"}
         col = col + c[3]
       end
     end
     local sig = #order .. ":" .. col
     if vs.sig ~= sig then vs.sig, vs.rows = sig, {} end
     local rowH = 20 * s
-    local head = {}
-    for _, c in ipairs(order) do head[#head + 1] = c[4] == "d" and padRight(c[2], c[3]) or padLeft(c[2], c[3]) end
-    SKIN.text(x0 + 2 * s, y, table.concat(head), 13 * s, C.cyan, {kind = "mono_s"})
+    for _, oc in ipairs(order) do
+      SKIN.text(oc.x, y, oc.c[2], 12 * s, C.cyan, {align = oc.align})
+    end
     y = y + 18 * s
     local n = p.n
     local first = FN.list(panel, "hp." .. panel.i, x0, y, x1, y1 - 40 * s, n, rowH, function(i, rx0, ry0, rx1, ry1)
@@ -11153,24 +11279,13 @@ do
         vs.rows[idx] = row
       end
       if i % 2 == 0 then SKIN.rect(rx0, ry0, rx1, ry1, C.well, 0.5) end
-      local strs = row.strs
-      if not strs then
-        strs = {}
-        local f = row.f
-        for gi, g in ipairs(groups) do
-          local parts = {}
-          for _, c in ipairs(g.cols) do
-            local text = f[c[1]] or "-"
-            if c[1] == "pct" and row.pctText then text = row.pctText end
-            parts[#parts + 1] = c[4] == "d" and padRight(text, c[3]) or padLeft(text, c[3])
-          end
-          strs[gi] = table.concat(parts)
-        end
-        row.strs = strs
-      end
-      for gi, g in ipairs(groups) do
-        local rgb = g.cls == "d" and C.amber or g.cls == "x" and row.rgb or C.white
-        SKIN.text(rx0 + 2 * s + g.col * cw, ry0, strs[gi], 13 * s, rgb, {kind = "mono_s", vcenter = rowH})
+      local f = row.f
+      for _, oc in ipairs(order) do
+        local c = oc.c
+        local text = f[c[1]] or "-"
+        if c[1] == "pct" and row.pctText then text = row.pctText end
+        local rgb = c[4] == "d" and C.amber or c[4] == "x" and row.rgb or C.white
+        SKIN.text(oc.x, ry0, text, 13 * s, rgb, {align = oc.align, vcenter = rowH})
       end
     end)
     local last = min(n, first + (panel.page or 10) - 1)
@@ -11341,14 +11456,17 @@ do
     local s = SKIN.s
     SKIN.text(x0, y, label, 11 * s, C.off, {kind = "mono_s"})
     local by = y + 16 * s
-    SKIN.rect(x0, by + 4 * s, x1, by + 7 * s, C.grid, 1)
+    -- a chunky track in an ink line, filled amber up to the marker
+    SKIN.nine("scrollbar", x0, by + 1 * s, x1, by + 11 * s)
     if lo and hi and v and hi > lo then
       local mx = x0 + (x1 - x0) * U.clamp((v - lo) / (hi - lo), 0, 1)
-      SKIN.rect(mx - 2 * s, by, mx + 2 * s, by + 11 * s, C.amber, 1)
+      if mx - x0 > 8 * s then SKIN.nine("scrollbar_thumb", x0, by + 1 * s, mx, by + 11 * s) end
+      SKIN.rect(mx - 3 * s, by - 2 * s, mx + 3 * s, by + 14 * s, C.black, 1)
+      SKIN.rect(mx - 1.5 * s, by - 0.5 * s, mx + 1.5 * s, by + 12.5 * s, C.white, 1)
     end
-    SKIN.text(x0, by + 12 * s, lo and EQ.fmtPx(sym, lo) or "-", 12 * s, C.white, {kind = "mono_s"})
-    SKIN.text(x1, by + 12 * s, hi and EQ.fmtPx(sym, hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
-    return by + 30 * s
+    SKIN.text(x0, by + 15 * s, lo and EQ.fmtPx(sym, lo) or "-", 12 * s, C.white, {kind = "mono_s"})
+    SKIN.text(x1, by + 15 * s, hi and EQ.fmtPx(sym, hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
+    return by + 34 * s
   end
 
   -- Name, the big price with its change, the day's numbers and the ranges. Returns the y under it.
@@ -11357,7 +11475,7 @@ do
     local sec = panel.sec
     local q = quoteOf(sec)
     local y = y0
-    SKIN.text(x0 + 2 * s, y, sec.label or "?", 18 * s, C.amber, {kind = "tag"})
+    SKIN.text(x0 + 2 * s, y, sec.label or "?", 20 * s, C.amber, {kind = "head"})
     local name = (q and q.name) or sec.name
     if name then
       SKIN.text(x0 + 2 * s, y + 24 * s, name, 14 * s, C.white, {kind = "mono_s", maxWidth = x1 - x0 - 8 * s})
@@ -11380,7 +11498,7 @@ do
     local f = fx(q)
     SKIN.text(x0 + 4 * s, y, f.price, 32 * s, C.white, {kind = "display", vcenter = bigH})
     local bw = SKIN.measure(f.price, 32 * s, "display")
-    SKIN.text(x0 + 16 * s + bw, y, f.both, 18 * s, f.rgbChg, {kind = "tag", vcenter = bigH,
+    SKIN.text(x0 + 16 * s + bw, y, f.both, 18 * s, f.rgbChg, {kind = "head", vcenter = bigH,
       maxWidth = x1 - x0 - bw - 20 * s})
     y = y + bigH + 8 * s
     local cols = max(2, min(4, floor((x1 - x0) / (130 * s))))
@@ -13558,10 +13676,10 @@ do
     FN.list(panel, id .. "." .. panel.i, x0, top, x1, y1 - 2 * s, #rows, rowH, function(i, rx0, ry0, rx1, ry1)
       local it = rows[i]
       if it.hdr then
-        SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-        SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = ry1 - ry0})
+        SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+        SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = ry1 - ry0})
         if it.right then
-          SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, it.rightRgb or C.off, {kind = "mono_s", align = "right",
+          SKIN.text(rx1 - 10 * s, ry0, it.right, 12 * s, it.rightRgb or C.white, {kind = "mono_s", align = "right",
             vcenter = ry1 - ry0})
         end
         return
@@ -14148,8 +14266,8 @@ do
         local it = rows[i]
         local h = ry1 - ry0
         if it.hdr then
-          SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-          SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = h, maxWidth = rx1 - rx0 - 120 * s})
+          SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+          SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = h, maxWidth = rx1 - rx0 - 120 * s})
           if it.right then SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, C.off, {kind = "mono_s", align = "right", vcenter = h}) end
         elseif it.kind == "rate" then
           local x = it.x
@@ -14261,7 +14379,7 @@ do
       if us and us.y[11] then
         local w1 = us.snapshots and us.snapshots[1]
         SKIN.text(x0 + 4 * s, y, "US 10Y", 13 * s, C.cyan, {kind = "mono_s", vcenter = 20 * s})
-        SKIN.text(x0 + 70 * s, y, fmt("%.2f%%", us.y[11]), 17 * s, C.white, {kind = "tag", vcenter = 20 * s})
+        SKIN.text(x0 + 70 * s, y, fmt("%.2f%%", us.y[11]), 17 * s, C.white, {kind = "head", vcenter = 20 * s})
         local x = x0 + 150 * s
         for _, sn in ipairs(us.snapshots or {}) do
           if sn.y[11] then
@@ -14722,8 +14840,8 @@ do
         local it = rows[i]
         local h = ry1 - ry0
         if it.hdr then
-          SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-          SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = h})
+          SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+          SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = h})
           if it.right then SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, C.cyan, {kind = "mono_s", align = "right", vcenter = h}) end
           return
         end
@@ -15053,7 +15171,7 @@ do
       end
       local id = "house." .. panel.i .. "." .. slot
       SKIN.rect(x0, y + rowH - 2 * s, x1, y + rowH - 1 * s, C.grid, 1)
-      SKIN.text(x0 + cols.sym * s, y, h.sym, 22 * s, C.amber, {kind = "tag", vcenter = rowH})
+      SKIN.text(x0 + cols.sym * s, y, h.sym, 22 * s, C.amber, {kind = "head", vcenter = rowH})
       SKIN.text(x0 + (cols.price + 70) * s, y, U.fmtNum(h.last, 0), 22 * s, C.white,
         {kind = "display", vcenter = rowH, align = "right"})
       SKIN.text(x0 + (cols.chg + 60) * s, y, chg == 0 and "0" or string.format("%+d", chg), 16 * s, rgb,
@@ -15248,7 +15366,7 @@ do
       FN.footer(x0, y1, x1)
       return
     end
-    local when0, src0, title0 = x0 + 4 * s, x0 + 58 * s, x0 + 168 * s
+    local when0, src0, title0 = x0 + 4 * s, x0 + 70 * s, x0 + 190 * s
     SKIN.text(when0, y0, "NY TIME", 12 * s, C.cyan, {kind = "mono_s"})
     SKIN.text(src0, y0, "SOURCE", 12 * s, C.cyan, {kind = "mono_s"})
     SKIN.text(title0, y0, "HEADLINE", 12 * s, C.cyan, {kind = "mono_s"})
@@ -15272,7 +15390,7 @@ do
         hovered = it
       end
       SKIN.text(when0, ry0, FN.newsWhen(it.published, now), 14 * s, C.amber, {kind = "mono_s", vcenter = h})
-      SKIN.text(src0, ry0, it.source or "", 13 * s, C.cyan, {kind = "mono_s", vcenter = h, maxWidth = 104 * s})
+      SKIN.text(src0, ry0, it.source or "", 13 * s, C.cyan, {kind = "mono_s", vcenter = h, maxWidth = 112 * s})
       SKIN.text(title0, ry0, it.title or "", 15 * s, C.white, {vcenter = h, maxWidth = rx1 - title0 - arrowW - 8 * s})
       SKIN.text(rx1 - arrowW + 4 * s, ry0, "\u{2192}", 16 * s, it.linkId and C.amber or C.off, {vcenter = h})
       W.tooltip(id, rx0, ry0, rx1, ry1, it.linkId and ("Open in your browser: " .. tostring(it.link or "")) or

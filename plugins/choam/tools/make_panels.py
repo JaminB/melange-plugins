@@ -5,11 +5,14 @@
 
 Everything is authored at 2x (draw nine-slices with scale 0.5) in the cartoon style CHOAM shares with the game's
 frontend: a black 4 px outline with a low-frequency wobble, a white 2 px rim on interactive pieces, a hard shadow
-(+3,+5 px at 45% with a 4 px blur) baked into the margins and an 18 px panel radius. The fills use the terminal
-palette (tools/_art.py). Deterministic: seeded noise, fixed PNG settings. `--emit-lua` rewrites src/55_atlas.lua.
+(+4,+6 px at 55% with a 1 px blur) baked into the margins and an 18 px panel radius. The fills are the teal family
+of the game's frontend (tools/_art.py). Deterministic: seeded noise, fixed PNG settings. `--emit-lua` rewrites
+src/55_atlas.lua.
 
-panels.png: frame, frame_title (a frame with the teal title band built in), well, tab, tab_on, chip, toast, tape,
-scrollbar, scrollbar_thumb, tooltip.
+panels.png: frame_title (the window: teal, with the blue title band built in), frame and frame_on (a panel inside
+the window and the active one, with a cream rim), well, screen (the dark well charts sit in), tab, tab_on, pill,
+pill_hover, pill_on (toggle chips), band (a table's section header), chip, toast, tape, scrollbar, scrollbar_thumb,
+tooltip.
 keys.png: a keycap in yellow, red, green and grey, each in the states normal, hover, press and off.
 """
 from __future__ import annotations
@@ -25,7 +28,7 @@ import _art as A  # noqa: E402
 
 # Transparent margin round every shape (2x px): left/top hold the wobble and blur, right/bottom also the shadow offset.
 PL, PT, PR, PB = 12, 12, 24, 28
-SHADOW = (6, 10, 4.0, 0.45)  # dx, dy, blur sigma, alpha  (+3,+5 px at 45%, 4 px blur, at 2x)
+SHADOW = (8, 12, 1.2, 0.55)  # dx, dy, blur sigma, alpha  (+4,+6 px at 55%, a hard edge, at 2x)
 TITLE_BAND = 57              # the title band's height inside the frame's ink, 2x px
 TITLE_LINE = 6               # the ink line under the band
 
@@ -81,16 +84,16 @@ def tab_shape(W, H, seed, fill, rim_alpha):
 
 
 def tape_strip(W, H):
-    """The ticker tape: a dark strip with an ink line along both long edges and no rounding."""
+    """The ticker tape: a dark rounded strip with an ink outline and an amber hairline under its top edge."""
     X, Y = A.grid(W, H)
     c = A.new_canvas(W, H)
-    d = A.rbox(X, Y, 4, 4, W - 4, H - 4, 0.0)
+    d = A.rbox(X, Y, 4, 4, W - 4, H - 4, 14.0)
     A.over(c, A.INK, A.cov(d))
-    grad = A.vgradient(H, W, A.BG_TOP, A.BG, 4 + 5, H - 4 - 5)
+    grad = A.vgradient(H, W, A.WELL_LOW, A.WELL, 4 + 5, H - 4 - 5)
     A.over(c, grad, A.cov(d + 5.0))
     # a thin amber hairline under the top ink: the terminal's rule
-    line = A.cov(np.abs(Y - 14.5) - 1.0) * A.cov(d)
-    A.over(c, A.AMBER, line * 0.55)
+    line = A.cov(np.abs(Y - 12.5) - 1.0) * A.cov(d + 7.0)
+    A.over(c, A.AMBER, line * 0.5)
     return c
 
 
@@ -114,17 +117,22 @@ def elements():
         add(name, c, (PL + k, PT + k + top_extra, PR + k, PB + k))
         return W, H
 
-    panel("frame", 220, 220, 36, 1, rim=0, ink=8, wob=((1.8, 70.0),))
+    # a panel inside the window: darker teal, no drop shadow (it sits in the window), a soft inner shadow
+    panel("frame", 220, 220, 30, 1, rim=0, ink=7, wob=((1.6, 64.0),), fill=(A.PANEL_TOP, A.PANEL), shadow=None,
+          inset=0.35)
+    # the active panel: the same with a cream rim (the white rim of interactive pieces, warmed)
+    panel("frame_on", 220, 220, 30, 1, rim=4, ink=7, wob=((1.6, 64.0),), fill=(A.PANEL_TOP, A.PANEL), shadow=None,
+          inset=0.35, rim_color=(0xFE, 0xE1, 0x95))
     bar = 8 + TITLE_BAND + TITLE_LINE // 2
-    panel("frame_title", 220, 240, 36, 2, top_extra=0, rim=0, ink=8, wob=((1.8, 70.0),),
+    panel("frame_title", 220, 240, 36, 2, top_extra=0, rim=0, ink=8, wob=((2.6, 74.0),),
           band=(TITLE_BAND, A.TITLE_TOP, A.TITLE, TITLE_LINE))
     out["frame_title"][3]["bar"] = bar
     # the title band sits inside the top inset: widen the top inset past the band
     cv, nine, pad, extra = out["frame_title"]
     out["frame_title"] = (cv, (nine[0], PT + bar + 6, nine[2], nine[3]), pad, extra)
 
-    panel("tooltip", 200, 140, 24, 3, fill=((0x18, 0x24, 0x2E), (0x11, 0x1B, 0x24)), rim=0, ink=6,
-          shadow=(4, 8, 3.5, 0.45))
+    panel("tooltip", 200, 140, 24, 3, fill=((0x1B, 0x4A, 0x5E), (0x15, 0x3C, 0x4E)), rim=0, ink=6,
+          shadow=(5, 8, 1.2, 0.5))
     panel("toast", 220, 120, 28, 4, fill=(A.TITLE_TOP, A.TITLE), rim=4, ink=8, bevel=14, hi=(0x4A, 0x86, 0x9A),
           lo=A.TITLE_DARK)
 
@@ -135,27 +143,54 @@ def elements():
               fill=(A.WELL_LOW, A.WELL), shadow=None, inset=0.7)
     add("well", c, (pw[0] + 28, pw[1] + 28, pw[2] + 28, H - pw[1] - 30), pad=pw)
 
-    # tabs: normal is a quiet teal, on is amber with a white rim.
-    for name, seed, fill, rim_a in (("tab", 31, (A.TITLE, A.TITLE_DARK), 0.0), ("tab_on", 32, (A.AMBER, (0xC9, 0x7A, 0x12)), 1.0)):
+    # screen: the dark well a chart sits in, like the well with a wider radius and a deeper inner shadow.
+    W, H = 200 + pw[0] + pw[2], 160 + pw[1] + pw[3]
+    c = inked(W, H, (pw[0], pw[1], W - pw[2], H - pw[3]), 26, seed=34, wob=((1.4, 66.0),), rim=0, ink=6,
+              fill=(A.WELL_LOW, A.WELL), shadow=None, inset=0.8)
+    add("screen", c, (pw[0] + 34, pw[1] + 34, pw[2] + 34, pw[3] + 34), pad=pw)
+
+    # tabs: normal is the frontend's button blue, on is amber with a white rim.
+    for name, seed, fill, rim_a in (("tab", 31, (A.TITLE_TOP, A.TITLE), 0.0), ("tab_on", 32, (A.AMBER, A.AMBER_LOW), 1.0)):
         W, H = 160 + 12, 60 + 6
         add(name, tab_shape(W, H, seed, fill, rim_a), (40, 30, 40, H - 32), pad=(6, 6, 6, 0))
+
+    # pills: the toggle chips of a view (range, style, tabs). A capsule with a 2 px ink line; on is the key yellow.
+    pp = (4, 4, 4, 8)
+    for name, seed, fill in (("pill", 35, (A.TITLE_TOP, A.TITLE)),
+                             ("pill_hover", 35, ((0x2A, 0x8C, 0xB0), (0x0E, 0x6C, 0x8E))),
+                             ("pill_on", 36, (A.mix(A.YELLOW, A.WHITE, 0.25), A.AMBER))):
+        bw, bh = 96, 44
+        W, H = pp[0] + bw + pp[2], pp[1] + bh + pp[3]
+        c = inked(W, H, (pp[0], pp[1], pp[0] + bw, pp[1] + bh), bh / 2, seed=seed, wob=((0.6, 44.0),), ink=4, rim=0,
+                  fill=fill, shadow=(0, 4, 0.6, 0.5), bevel=5, hi=A.mix(fill[0], A.WHITE, 0.45),
+                  lo=A.mix(fill[1], A.INK, 0.35))
+        mid = pp[1] + bh // 2
+        add(name, c, (pp[0] + bh // 2 + 2, mid, pp[2] + bh // 2 + 2, H - mid - 2), pad=pp)
+
+    # band: the header strip of a table section, a blue bar with rounded ends and a thin ink line.
+    bp = (2, 2, 2, 2)
+    bw, bh = 96, 40
+    W, H = bp[0] + bw + bp[2], bp[1] + bh + bp[3]
+    c = inked(W, H, (bp[0], bp[1], bp[0] + bw, bp[1] + bh), 12, seed=37, wob=((0.4, 40.0),), ink=3, rim=0,
+              fill=(A.TITLE_TOP, A.TITLE), shadow=None)
+    add("band", c, (bp[0] + 16, bp[1] + 16, bp[2] + 16, bp[3] + 16), pad=bp)
 
     # chip: the little "CHOAM" pill shown while the terminal is closed. Interactive, so it has the white rim.
     bw, bh = 128, 48
     W, H = PL + bw + PR, PT + bh + PB
     c = inked(W, H, (PL, PT, PL + bw, PT + bh), bh / 2, seed=33, wob=((1.0, 50.0),), ink=6, rim=4,
-              fill=(A.BG_TOP, A.BG), bevel=6, hi=(0x30, 0x40, 0x4C), lo=A.INK)
+              fill=(A.BG_TOP, A.BG), bevel=6, hi=(0x4A, 0x92, 0xA6), lo=(0x0E, 0x30, 0x3C))
     mid = PT + bh // 2
     add("chip", c, (PL + bh // 2 + 4, mid, PR + bh // 2 + 4, H - mid - 2))
 
     # tape: the ticker strip.
-    W, H = 64, 8 + 56
-    add("tape", tape_strip(W, H), (16, 20, 16, 20), pad=(4, 4, 4, 4))
+    W, H = 72, 8 + 56
+    add("tape", tape_strip(W, H), (24, 24, 24, 24), pad=(4, 4, 4, 4))
 
     # scrollbar: a thin vertical track and its thumb.
     W, H = 12 + 12, 64
     add("scrollbar", vpill(W, H, 40, (A.WELL_LOW, A.WELL), ink=4, shadow=None), (12, 14, 12, 14), pad=(6, 6, 6, 6))
-    add("scrollbar_thumb", vpill(W, H, 41, (A.AMBER, (0xC9, 0x7A, 0x12)), ink=4, rim=0, shadow=(2, 3, 1.5, 0.4)),
+    add("scrollbar_thumb", vpill(W, H, 41, ((0xFE, 0xE1, 0x95), A.AMBER), ink=4, rim=0, shadow=(2, 3, 1.0, 0.4)),
         (12, 14, 12, 14), pad=(6, 6, 6, 6))
     return out
 
@@ -174,11 +209,11 @@ def keycap(base, state, seed):
     W, H = KPAD[0] + KEY_W + KPAD[2], KPAD[1] + KEY_H + KPAD[3]
     box = (KPAD[0], KPAD[1], KPAD[0] + KEY_W, KPAD[1] + KEY_H)
     sh = SHADOW
-    kw = dict(wob=((1.0, 50.0),), ink=6, rim=0)
+    kw = dict(wob=((1.3, 50.0),), ink=7, rim=0)
     if state == "normal":
         col = base
         fill = (A.mix(col, A.WHITE, 0.2), A.mix(col, A.INK, 0.08))
-        kw.update(bevel=8, hi=A.mix(col, A.WHITE, 0.55), lo=A.mix(col, A.INK, 0.5))
+        kw.update(bevel=9, hi=A.mix(col, A.WHITE, 0.6), lo=A.mix(col, A.INK, 0.5))
     elif state == "hover":
         col = A.mix(base, A.WHITE, 0.14)
         fill = (A.mix(col, A.WHITE, 0.2), A.mix(col, A.INK, 0.05))
@@ -186,14 +221,14 @@ def keycap(base, state, seed):
     elif state == "press":
         col = A.mix(base, A.INK, 0.18)
         fill = (A.mix(col, A.INK, 0.12), A.mix(col, A.WHITE, 0.05))
-        sh = (2, 4, 2.0, 0.40)
+        sh = (3, 5, 1.0, 0.50)
         kw.update(bevel=8, bevel_up=False, hi=A.mix(col, A.WHITE, 0.35), lo=A.mix(col, A.INK, 0.55))
     else:
         col = A.mix(A.mix(base, A.GREY, 0.8), A.INK, 0.3)
         fill = (A.mix(col, A.WHITE, 0.08), A.mix(col, A.INK, 0.08))
         sh = (2, 4, 2.0, 0.30)
         kw.update(bevel=6, hi=A.mix(col, A.WHITE, 0.3), lo=A.mix(col, A.INK, 0.4))
-    return inked(W, H, box, 16, seed=seed, fill=fill, shadow=sh, **kw)
+    return inked(W, H, box, 18, seed=seed, fill=fill, shadow=sh, **kw)
 
 
 def key_nine():

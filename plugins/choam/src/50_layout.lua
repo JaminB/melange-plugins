@@ -15,12 +15,15 @@ do
   local MIN_W, MIN_H = 560, 380            -- reference pixels (1080p, scale 1)
   LAYOUT.MIN_W, LAYOUT.MIN_H = MIN_W, MIN_H
   -- Reference sizes (1080p, scale 1) of the fixed bands.
-  LAYOUT.REF = {pad = 10, gap = 8, status = 22, fbar = 40, panelTitle = 26, cmd = 32, grip = 22, tape = 30}
+  LAYOUT.REF = {pad = 12, gap = 8, status = 24, fbar = 50, panelTitle = 30, cmd = 34, grip = 22, tape = 36}
 
   -- A millisecond clock for animations, the caret and double-click timing (os.clock is wall time in the game).
   function U.now() return os.clock() * 1000 end
 
-  local function baseScale(h) return U.clamp((h or 1080) / 1080, 0.6, 2.5) end
+  -- Below 1080p the terminal stops shrinking at 0.8 (1280x720 would be 0.67): its smallest text stays above 10
+  -- real pixels, and the panels show a little less instead.
+  LAYOUT.MIN_SCALE = 0.8
+  local function baseScale(h) return U.clamp((h or 1080) / 1080, LAYOUT.MIN_SCALE, 2.5) end
   LAYOUT.baseScale = baseScale
 
   function LAYOUT.windowSize()
@@ -207,9 +210,9 @@ do
   -- Inside a panel rect: the title tab, the command well and the content area.
   function LAYOUT.panelParts(x0, y0, x1, y1, s)
     local R = LAYOUT.REF
-    local inset = 8 * s
+    local inset = 10 * s
     local title = {x0, y0, x1, y0 + R.panelTitle * s}
-    local cmd = {x0 + inset, title[4] + 4 * s, x1 - inset, title[4] + 4 * s + R.cmd * s}
+    local cmd = {x0 + inset, title[4] + 5 * s, x1 - inset, title[4] + 5 * s + R.cmd * s}
     local content = {x0 + inset, cmd[4] + 6 * s, x1 - inset, y1 - inset}
     return {title = title, cmd = cmd, content = content}
   end
@@ -225,7 +228,7 @@ do
 
   -- The CHOAM chip in menus and lobbies: the top-right corner.
   function LAYOUT.chipRect(W, H, s)
-    local w, h = 112 * s, 34 * s
+    local w, h = 132 * s, 40 * s
     return W - w - 16 * s, 14 * s, W - 16 * s, 14 * s + h
   end
 end

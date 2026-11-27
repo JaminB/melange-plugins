@@ -4,13 +4,14 @@
   python tools/make_font.py [--check] [--emit-lua]
 
 Faces (the 4-fonts-per-mod cap), all rendered at scale 2:
-  mono     Recursive (MONO=1, CASL=1, weight 700) at 16, no outline: the data grid and the command line
-  mono_s   the same at 12, no outline: axis labels and dense tables
-  tag      Lilita One at 22, no outline: panel titles, keycaps, the wordmark
-  display  Lilita One at 30 with a baked black outline (2 px at 1x): the big last price, toasts
+  mono     Recursive (MONO=1, CASL=1, weight 700) at 16, no outline: the command line a player types into
+  body     Lilita One at 16 with a baked black outline (1 px at 1x): every table, label, ticker and axis
+  tag      Lilita One at 22, no outline: ink on the yellow keycaps and the amber title tabs
+  display  Lilita One at 30 with a baked black outline (2 px at 1x): headers, the big last price, toasts
 
-Mono and tag have no outline, so wum.draw.hudText can tint them amber, green or red on a dark panel without a black
-halo smearing the colour. Both fonts are SIL OFL 1.1, downloaded from the commit and sha256 pinned in
+Body and display are the game-style face: a white fill inside a black outline, so a tint colours the fill and the
+outline stays black on the teal panels. Their digits all advance alike (tabular), so right-aligned columns of
+prices line up. Mono and tag have no outline: a tint colours the whole glyph. Both fonts are SIL OFL 1.1, downloaded from the commit and sha256 pinned in
 tools/fonts.lock.json (cached in tools/.cache, or CHOAM_FONT_CACHE). Glyphs a font lacks and the design needs (the
 filled circle, box-drawing light lines, arrows on Lilita) are drawn from geometry here. Kerning is not extracted:
 Pillow's basic layout reads only the legacy kern table, so the metrics carry an empty "kern".
@@ -48,10 +49,12 @@ SANS_AXES = [0, 1, 800, 0, 0]   # the proportional fallback behind Lilita One
 # (key, name in metrics, primary font key, axes, size at scale 1, outline at scale 1, monospaced)
 FACES = [
     ("mono", "CHOAM Mono", "recursive", MONO_AXES, 16, 0, True),
-    ("mono_s", "CHOAM Mono", "recursive", MONO_AXES, 12, 0, True),
+    ("body", "CHOAM Body", "lilita", None, 16, 1, False),
     ("tag", "CHOAM Tag", "lilita", None, 22, 0, False),
     ("display", "CHOAM Display", "lilita", None, 30, 2, False),
 ]
+# Extra advance per glyph of an outlined face, in outline widths: neighbours' outlines touch instead of merging.
+TRACK = 0.5
 
 PUNCT = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC, 0x2122, 0x00D7, 0x2212]
 ARROWS = [0x2190, 0x2191, 0x2192, 0x2193]
@@ -196,7 +199,7 @@ def render_geom(cp: int, adv: float, top: int, desc: int, ow: int, px: int):
 
 def bake(key: str, name: str, primary: str, axes, size: int, outline: int, mono: bool):
     px = size * SCALE
-    ow = outline * SCALE
+    ow = int(round(outline * SCALE))
     main = load(primary, px, axes)
     fall = None
     if not mono:
@@ -230,9 +233,16 @@ def bake(key: str, name: str, primary: str, axes, size: int, outline: int, mono:
         canvas, xo, yo, adv = render_glyph(f, chr(cp), ow)
         if mono:
             adv = mono_adv
+        elif ow:
+            adv = adv + ow * TRACK
         items.append((cp, canvas, xo, yo, adv))
         if 0x41 <= cp <= 0x5A or 0x30 <= cp <= 0x39:
             top = max(top, -yo)   # the tallest capital or digit, outline included
+    if not mono:
+        # tabular digits: every digit advances like the widest and sits centred in that advance
+        wide = max(adv for cp, _, _, _, adv in items if 0x30 <= cp <= 0x39)
+        items = [(cp, c, xo + (wide - adv) / 2.0, yo, wide) if 0x30 <= cp <= 0x39 else (cp, c, xo, yo, adv)
+                 for cp, c, xo, yo, adv in items]
     _, d = main.getmetrics()
     ascent = int(top)
     descent = int(max(d, ow))
@@ -260,7 +270,7 @@ def bake(key: str, name: str, primary: str, axes, size: int, outline: int, mono:
     for (cp, canvas, xo, yo, adv), (x, y), (w, h) in zip(items, pos, sizes):
         if canvas is not None:
             atlas[y:y + h, x:x + w] = canvas
-        glyphs[str(cp)] = [x, y, w, h, int(xo), int(yo), int(round(adv))]
+        glyphs[str(cp)] = [x, y, w, h, int(round(xo)), int(yo), int(round(adv))]
     metrics = {
         "format": "holo-font-1", "name": name, "size": size, "scale": SCALE, "lineHeight": ascent + descent,
         "ascent": ascent, "outline": ow, "glyphs": glyphs, "kern": {},
@@ -287,8 +297,8 @@ def font_notice() -> str:
     infos = font_files()
     parts = [
         "CHOAM ships bitmap atlases baked from these fonts and their glyph metrics. The atlases are named \"CHOAM Mono\"\n"
-        "(from Recursive, Mono Casual at weight 700), \"CHOAM Tag\" and \"CHOAM Display\" (from Lilita One, whose Reserved\n"
-        "Font Name is \"Lilita\"). Recursive's proportional face supplies the few glyphs Lilita One lacks; the filled\n"
+        "(from Recursive, Mono Casual at weight 700), \"CHOAM Body\", \"CHOAM Tag\" and \"CHOAM Display\" (from Lilita\n"
+        "One, whose Reserved Font Name is \"Lilita\"). Recursive's proportional face supplies the few glyphs Lilita One lacks; the filled\n"
         "circle, box-drawing lines and arrows are drawn by the generator. Each font is licensed under the SIL Open Font\n"
         "License, Version 1.1; its notice and the licence text follow. The fonts are not sold on their own.\n"
     ]

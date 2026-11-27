@@ -1,6 +1,6 @@
 CHOAM ships bitmap atlases baked from these fonts and their glyph metrics. The atlases are named "CHOAM Mono"
-(from Recursive, Mono Casual at weight 700), "CHOAM Tag" and "CHOAM Display" (from Lilita One, whose Reserved
-Font Name is "Lilita"). Recursive's proportional face supplies the few glyphs Lilita One lacks; the filled
+(from Recursive, Mono Casual at weight 700), "CHOAM Body", "CHOAM Tag" and "CHOAM Display" (from Lilita
+One, whose Reserved Font Name is "Lilita"). Recursive's proportional face supplies the few glyphs Lilita One lacks; the filled
 circle, box-drawing lines and arrows are drawn by the generator. Each font is licensed under the SIL Open Font
 License, Version 1.1; its notice and the licence text follow. The fonts are not sold on their own.
 

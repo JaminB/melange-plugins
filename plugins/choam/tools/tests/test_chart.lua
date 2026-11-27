@@ -240,42 +240,40 @@ do
   local calls = frame{{ch, s, 0, 0, 1000, 500}}
   local g = ch.geo
   local rects = callsOf(calls, "hudRects")
-  -- calls: volume, then wicks + down bodies, then the hollow up bodies
-  eq(#rects, 3, "hudRects calls (volume, bars, hollow bodies)")
-  local vol, bars, hollow = rects[1], rects[2], rects[3]
+  -- calls: volume, then the wicks, then the bodies in their black outline
+  eq(#rects, 3, "hudRects calls (volume, wicks, inked bodies)")
+  local vol, bars, inked = rects[1], rects[2], rects[3]
   eq(#vol.args[1] // 4, 40, "one volume bar per bar")
   eq(#vol.args[2], 40, "one volume colour per bar")
   eq(g.candles, 40, "40 candles")
-  check(g.bodyW >= 3, "wide enough to be hollow: " .. g.bodyW)
-  eq(#hollow.args[1] // 4, 20, "20 hollow up bodies")
-  eq(hollow.args[3] and hollow.args[3].outlineWidth, 1, "hollow bodies have a 1 px outline")
-  eq(hollow.args[2], 0, "hollow bodies have no fill")
-  -- up: two wick pieces; down: one wick and one body
-  eq(#bars.args[1] // 4, 20 * 2 + 20 * 2, "wick and body rects")
-  eq(#bars.args[2], 80, "one colour per rect")
+  check(g.bodyW >= CHART.INKED_FROM, "wide enough for an outline: " .. g.bodyW)
+  eq(#inked.args[1] // 4, 40, "every body is in the outlined call")
+  eq(#inked.args[2], 40, "one fill colour per body: up and down bodies are both filled")
+  eq(inked.args[3] and inked.args[3].outlineWidth, 1, "bodies have a 1 px outline")
+  eq(inked.args[3] and inked.args[3].outline, 0x000000FF, "the outline is black")
+  local upC, downC = (CHART.P.up << 8) | 255, (CHART.P.down << 8) | 255
+  eq(inked.args[2][1], upC, "an up body is green")
+  eq(inked.args[2][2], downC, "a down body is red")
+  check((CHART.P.up >> 8) & 255 > (CHART.P.up >> 16) + 60, "up is a green")
+  check((CHART.P.down >> 16) > ((CHART.P.down >> 8) & 255) + 60, "down is a red")
+  eq(#bars.args[1] // 4, 40, "one wick per candle")
+  eq(#bars.args[2], 40, "one colour per wick")
   eq(g.bodyW % 2, 1, "odd body width")
-  -- wicks are 1 px wide and centred on their body: for each down candle the wick rect then the body rect
+  -- wicks are an odd number of pixels wide and centred on their body
   local half = (g.bodyW - 1) // 2
   local arr = bars.args[1]
-  local aligned, k = 0, 1
-  local hb = hollow.args[1]
-  local hi = 1
+  local hb = inked.args[1]
+  local aligned = 0
   for i = 1, 40 do
-    if i % 2 == 1 then
-      -- up candle: top wick, bottom wick, then its hollow body in the other call
-      local wx = arr[k]
-      eq(arr[k + 2] - wx, 1, "up wick width")
-      eq(arr[k + 4], wx, "bottom wick in the same column")
-      if hb[hi] + half == wx and hb[hi + 2] - hb[hi] == g.bodyW then aligned = aligned + 1 end
-      check(arr[k + 3] <= hb[hi + 1], "top wick ends at the body top")
-      check(arr[k + 5] >= hb[hi + 3] - 2, "bottom wick starts at the body bottom")
-      k, hi = k + 8, hi + 4
-    else
-      local wx = arr[k]
-      eq(arr[k + 2] - wx, 1, "down wick width")
-      if arr[k + 4] + half == wx and arr[k + 6] - arr[k + 4] == g.bodyW then aligned = aligned + 1 end
-      k = k + 8
-    end
+    local k = (i - 1) * 4 + 1
+    local ww = arr[k + 2] - arr[k]
+    eq(ww % 2, 1, "odd wick width")
+    check(ww < g.bodyW, "the wick is thinner than the body")
+    local cx = arr[k] + (ww - 1) // 2
+    if hb[k] + half == cx and hb[k + 2] - hb[k] == g.bodyW then aligned = aligned + 1 end
+    check(arr[k + 1] <= hb[k + 1], "the wick starts at or above the body top")
+    check(arr[k + 3] >= hb[k + 3] - 2, "the wick ends at or below the body bottom")
+    eq(bars.args[2][i], inked.args[2][i], "a wick has its body's colour")
   end
   eq(aligned, 40, "wicks centred on their bodies")
   -- bodies stay inside the price pane, wicks reach the high and the low
@@ -299,6 +297,7 @@ do
   eq(#pl, 1, "line: one polyline")
   eq(#pl[1].args[1] // 2, 40, "line: a point per bar")
   check(pl[1].args[4] and pl[1].args[4].outline, "line has the cartoon outline")
+  check(pl[1].args[3] >= 3, "the line is a thick stroke: " .. tostring(pl[1].args[3]))
   -- Mountain: a gradient fill (two triangles per segment, top and bottom colours) under the line
   CHART.set(ch, "style", "mountain")
   calls = frame{{ch, s, 0, 0, 1000, 500}}
@@ -310,13 +309,14 @@ do
   eq(#callsOf(calls, "hudPolyline"), 1, "mountain: the line on top")
 end
 
--- Narrow bars: candles too thin to be hollow are filled; nothing errors with hundreds of bars in a small rect.
+-- Narrow bars: candles too thin for an outline are plain filled rects; nothing errors with hundreds of bars in a
+-- small rect.
 do
   local s = zigzag(260)
   local ch = CHART.new{style = "candle"}
   local calls = frame{{ch, s, 0, 0, 500, 300}}
-  check(ch.geo.bodyW < 3, "thin bodies: " .. ch.geo.bodyW)
-  eq(#callsOf(calls, "hudRects"), 2, "no hollow call when bodies are thin")
+  check(ch.geo.bodyW < CHART.INKED_FROM, "thin bodies: " .. ch.geo.bodyW)
+  eq(#callsOf(calls, "hudRects"), 2, "no outlined call when bodies are thin")
 end
 
 ---------------------------------------------------------------- the cache: no rebuild on an unchanged frame

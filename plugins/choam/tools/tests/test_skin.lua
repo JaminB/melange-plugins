@@ -18,9 +18,21 @@ do
   check(SKIN.fontCalls == 4, "fontCalls counts the successes")
   check(count(mock.textures) == 4, "four textures load once")
   for _, t in pairs(mock.textures) do check(t.opts and t.opts.mips == false, "textures load without mips: " .. t.rel) end
-  for _, k in ipairs{"mono", "mono_s", "tag", "display"} do check(SKIN.font(k), "font " .. k) end
+  for _, k in ipairs{"mono", "body", "tag", "display"} do check(SKIN.font(k), "font " .. k) end
   for _, k in ipairs{"panels", "keys", "icons", "cursor"} do check(SKIN.texture(k), "texture " .. k) end
-  check(SKIN.fontFor("mono", 16) == SKIN.font("mono") and SKIN.fontFor("mono", 12) == SKIN.font("mono_s"), "mono picks by size")
+  check(SKIN.fontFor("mono", 16) == SKIN.font("mono") and SKIN.fontFor("mono", 12) == SKIN.font("mono"), "the mono face")
+  -- the default style is the outlined game face: from the body atlas when small, the display atlas when large
+  check(SKIN.fontFor(nil, 12) == SKIN.font("body") and SKIN.fontFor("body", 14) == SKIN.font("body"), "body is the default")
+  check(SKIN.fontFor("mono_s", 12) == SKIN.font("body"), "the old small mono style is the body face")
+  check(SKIN.fontFor("head", 16) == SKIN.font("body") and SKIN.fontFor("head", 26) == SKIN.font("display"), "head picks by size")
+  -- no body text under the floor: a 9 px request is drawn at MIN_BODY, a larger one a tenth larger
+  SKIN.s = 1
+  local _, sz = SKIN.face("body", 9)
+  check(sz == SKIN.MIN_BODY and SKIN.MIN_BODY >= 13, "body text has a floor of " .. tostring(SKIN.MIN_BODY))
+  _, sz = SKIN.face(nil, 20)
+  check(math.abs(sz - 22) < 1e-6, "body text is drawn a tenth larger")
+  _, sz = SKIN.face("head", 9)
+  check(sz == 9, "head text is drawn at the size asked")
   check(SKIN.fontFor("display", 30) == SKIN.font("display") and SKIN.fontFor("tag", 22) == SKIN.font("tag"), "tag and display")
 end
 

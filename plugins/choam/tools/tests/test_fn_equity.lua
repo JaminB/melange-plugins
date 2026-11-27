@@ -112,7 +112,7 @@ do
   local tinted = false
   for _, c in ipairs(mock.drawOf("hudRect")) do
     local color = c.args[5]
-    if type(color) == "number" and (color >> 8) == 0x38D94A and (color & 255) > 60 and (color & 255) < 110 then tinted = true end
+    if type(color) == "number" and (color >> 8) == ns.CHART.P.up and (color & 255) > 60 and (color & 255) < 110 then tinted = true end
   end
   check(tinted, "a rising price tints its cell green")
   -- ADD and DEL by command

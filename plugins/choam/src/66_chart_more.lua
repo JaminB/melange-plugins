@@ -19,12 +19,12 @@ do
   local stats = CHART.stats
   stats.sparkBuilds, stats.moreBuilds = 0, 0
 
-  local GREEN, RED, NEUTRAL, DIM = 0x2BB540, 0xD8362B, 0x161C22, 0x0F1418
+  local GREEN, RED, NEUTRAL, DIM = 0x3CC84A, 0xEB4230, 0x1F5262, 0x123440
   local MON = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
   -- distinct dash patterns {dash, gap} (a gap of 0 is solid): a line is told apart by pattern as well as by colour
   local DASH = {{1, 0}, {8, 4}, {2, 3}, {14, 4}, {5, 2}}
   local LINE_RGB = {P.amber, P.cyan, P.violet, P.yellow, P.white}
-  local HIST_RGB = {0xA6B0B8, 0x8A949C, 0x6C7780}
+  local HIST_RGB = {0xC9DDE2, 0x9FBCC4, 0x7A9BA5}
   local HIST_DASH = {{6, 4}, {3, 3}, {10, 3}}
 
   ---------------------------------------------------------------- shared helpers
@@ -178,6 +178,11 @@ do
     if opts and opts.region and wum.input and wum.input.region then
       SKIN.inputRegion(opts.region, x0, y0, x1, y1, {cursor = "arrow"})
     end
+    -- a chart with a plot sits on the dark screen well, like the price chart
+    if g.clip and g.px0 and SKIN.nine then
+      local e = max(2, floor(fs * 0.3))
+      SKIN.nine("screen", g.px0 - e, g.py0 - e, g.px1 + e, g.py1 + e, {a = am})
+    end
     if g.clip and SKIN.D.hudClip then SKIN.D.hudClip(g.clip[1], g.clip[2], g.clip[3], g.clip[4]) end
     run(g.ops)
     if g.clip and SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
@@ -204,7 +209,11 @@ do
         local r = h.rect
         D.segments({r[1], r[2], r[3], r[2], r[3], r[2], r[3], r[4], r[3], r[4], r[1], r[4], r[1], r[4], r[1], r[2]},
           col(P.white, 0.9, am), 1.5)
-        D.rects({bx, by, bx + bw, by + bh}, col(P.bg, 0.94, am), {outline = col(P.grid, 1, am), outlineWidth = 1})
+        if SKIN.nine then
+          SKIN.nine("tooltip", bx, by, bx + bw, by + bh, {a = am})
+        else
+          D.rects({bx, by, bx + bw, by + bh}, col(P.bg, 0.94, am), {outline = col(P.grid, 1, am), outlineWidth = 1})
+        end
         for k, s in ipairs(h.lines) do
           text(bx + 6, by + 4 + (k - 1) * lh, s, k == 1 and P.amber or P.white, fs, "left", am)
         end
@@ -373,7 +382,7 @@ do
       if #s > fit then s = s:sub(1, max(1, fit)) end
       top[#top + 1] = {text, gx0 + (c - 0.5) * cw, y0 + 1, s, P.white, fs, "center", am}
     end
-    ops[1] = {D.rects, rects, colors, {outline = col(P.bg, 1, am), outlineWidth = 1}}
+    ops[1] = {D.rects, rects, colors, {outline = col(P.black, 1, am), outlineWidth = 1}}
     if legH > 0 then legend(top, gl, tris, (gx0 + gx1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
     if #tris > 0 then top[#top + 1] = {D.tris, tris} end
     if #gl > 0 then top[#top + 1] = {D.tris, gl} end
@@ -562,8 +571,8 @@ do
         end
       end
     end
-    if #grects > 0 then ops[#ops + 1] = {D.rects, grects, gcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
-    if #lrects > 0 then ops[#ops + 1] = {D.rects, lrects, lcols, {outline = col(P.bg, 1, am), outlineWidth = 1}} end
+    if #grects > 0 then ops[#ops + 1] = {D.rects, grects, gcols, {outline = col(P.black, 1, am), outlineWidth = 2}} end
+    if #lrects > 0 then ops[#ops + 1] = {D.rects, lrects, lcols, {outline = col(P.black, 1, am), outlineWidth = 1}} end
     if legH > 0 then legend(top, gl, tris, (x0 + x1) / 2, y1 - legH + 6, m, fs, am, unit, dec) end
     if #tris > 0 then top[#top + 1] = {D.tris, tris} end
     if #gl > 0 then top[#top + 1] = {D.tris, gl} end

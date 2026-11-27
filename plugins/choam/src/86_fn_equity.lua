@@ -99,10 +99,7 @@ do
     local s = SKIN.s
     W.region(id, x, y, x + w, y + h)
     local st = W.state(id, x, y, x + w, y + h, enabled)
-    if on then SKIN.rect(x, y, x + w, y + h, C.amber, 1)
-    else SKIN.rect(x, y, x + w, y + h, st == "hover" and C.grid or C.well, 1) end
-    SKIN.text(x + w / 2, y, label, 12 * s, on and C.keyInk or (st == "hover" and C.white or C.off),
-      {kind = "mono_s", align = "center", vcenter = h})
+    SKIN.pill(x, y, x + w, y + h, label, on, st, 13)
     if tip then W.tooltip(id, x, y, x + w, y + h, tip) end
     local c = W.clicked(id)
     return enabled ~= false and c ~= nil, c
@@ -113,14 +110,14 @@ do
   -- the id clicked (or nil). A gap item {gap = true} adds space.
   local function flow(items, x0, y, x1)
     local s = SKIN.s
-    local h, gap = 18 * s, 4 * s
+    local h, gap = 21 * s, 2 * s
     local x = x0
     local hit
     for _, it in ipairs(items) do
       if it.gap then
         x = x + 8 * s
       else
-        local w = SKIN.measure(it.label, 12 * s, "mono_s") + 14 * s
+        local w = SKIN.measure(it.label, 13 * s, "head") + 15 * s
         if x + w > x1 and x > x0 then
           x = x0
           y = y + h + gap
@@ -139,8 +136,8 @@ do
     local s = SKIN.s
     local q = quoteOf(sec)
     local h = 26 * s
-    SKIN.text(x0 + 2 * s, y0, sec.label or sec.ticker or "?", 15 * s, C.amber, {kind = "tag", vcenter = h})
-    local lw = SKIN.measure(sec.label or "", 15 * s, "tag") + 12 * s
+    SKIN.text(x0 + 2 * s, y0, sec.label or sec.ticker or "?", 17 * s, C.amber, {kind = "head", vcenter = h})
+    local lw = SKIN.measure(sec.label or "", 17 * s, "head") + 12 * s
     local name = (q and q.name) or sec.name
     local right = x1
     if q and q.last then
@@ -148,8 +145,8 @@ do
       local f = fx(q)
       local cw = SKIN.measure(f.both, 13 * s, "mono_s")
       SKIN.text(x1 - 4 * s, y0, f.both, 13 * s, f.rgbChg, {kind = "mono_s", align = "right", vcenter = h})
-      SKIN.text(x1 - 12 * s - cw, y0, f.price, 18 * s, C.white, {kind = "tag", align = "right", vcenter = h})
-      right = x1 - 24 * s - cw - SKIN.measure(f.price, 18 * s, "tag")
+      SKIN.text(x1 - 12 * s - cw, y0, f.price, 20 * s, C.white, {kind = "head", align = "right", vcenter = h})
+      right = x1 - 24 * s - cw - SKIN.measure(f.price, 20 * s, "head")
     else
       local text = stateText(sec)
       if text then
@@ -362,6 +359,7 @@ do
     return y2
   end
 
+  EQ.TOOLBAR_FROM = 215      -- content height (at scale 1) from which a chart view shows its pills
   local function drawChartView(panel, x0, y0, x1, y1)
     if not needSec(panel, x0, y0, x1, y1) then return end
     local vs = panel.vs
@@ -370,7 +368,9 @@ do
     local sec = panel.sec
     local ch = vs.chart
     local y = EQ.header(panel, sec, x0, y0, x1)
-    y = toolbar(panel, x0, y + 2 * s, x1)
+    -- a short panel (four panels in a match window) gives its room to the chart: the range and style pills go, the
+    -- command line still sets them (GP 6M CANDLE)
+    if y1 - y0 >= EQ.TOOLBAR_FROM * s then y = toolbar(panel, x0, y + 2 * s, x1) else y = y + 2 * s end
     local range, interval = rangeOf(panel), intervalOf(panel)
     local series = EQ.series(sec, range, interval)
     local q = quoteOf(sec)
@@ -470,25 +470,14 @@ do
     FN.sub(panel, "", {kind = "series", sec = sec, range = hpRange(panel), interval = intervalOf(panel)})
   end
 
-  -- key, title, width in characters (the font is monospaced: a row is a few strings, not one text call per cell), the
-  -- group it draws with (d date, c close, x change columns in the change colour, n plain numbers) and the priority (what
-  -- is dropped first in a narrow panel: 3, then 2).
+  -- key, title, width in digit widths (the body face's digits are tabular, so a right-aligned cell per column lines
+  -- up), the class (d date, left-aligned in amber; c close; x change columns in the change colour; n plain numbers)
+  -- and the priority (what is dropped first in a narrow panel: 3, then 2).
   local HP_COLS = {
     {"date", "DATE", 17, "d", 1}, {"close", "CLOSE", 11, "c", 1}, {"pct", "CHG%", 10, "x", 1},
     {"change", "CHG", 9, "x", 2}, {"volume", "VOLUME", 9, "n", 2}, {"open", "OPEN", 11, "n", 3},
     {"high", "HIGH", 11, "n", 3}, {"low", "LOW", 11, "n", 3},
   }
-  local function padLeft(text, n)
-    local len = utf8.len(text) or #text
-    if len >= n then return text end
-    return string.rep(" ", n - len) .. text
-  end
-  local function padRight(text, n)
-    local len = utf8.len(text) or #text
-    if len >= n then return text end
-    return text .. string.rep(" ", n - len)
-  end
-
   local function drawHp(panel, x0, y0, x1, y1)
     if not needSec(panel, x0, y0, x1, y1) then return end
     local vs = panel.vs
@@ -534,8 +523,8 @@ do
     end
     local p = vs.p
     setStatus(panel, series.src, series.fetchedAt, sec)
-    -- the columns that fit, by priority; the groups are drawn as one string each
-    local cw = SKIN.measure("0", 13 * s, "mono_s")
+    -- the columns that fit, by priority
+    local cw = SKIN.measure("0", 13 * s)
     local width = x1 - x0 - 14 * s
     local keep, used = {}, 0
     for pri = 1, 3 do
@@ -546,26 +535,22 @@ do
         end
       end
     end
-    local order, groups = {}, {}
+    -- order[k] = {col, x = where its text is anchored, right = right-aligned}
+    local order = {}
     local col = 0
     for _, c in ipairs(HP_COLS) do
       if keep[c] then
-        order[#order + 1] = c
-        local g = groups[#groups]
-        if not g or g.cls ~= c[4] then
-          g = {cls = c[4], col = col, cols = {}}
-          groups[#groups + 1] = g
-        end
-        g.cols[#g.cols + 1] = c
+        local left = c[4] == "d"
+        order[#order + 1] = {c = c, x = x0 + 2 * s + (left and col or col + c[3]) * cw, align = left and "left" or "right"}
         col = col + c[3]
       end
     end
     local sig = #order .. ":" .. col
     if vs.sig ~= sig then vs.sig, vs.rows = sig, {} end
     local rowH = 20 * s
-    local head = {}
-    for _, c in ipairs(order) do head[#head + 1] = c[4] == "d" and padRight(c[2], c[3]) or padLeft(c[2], c[3]) end
-    SKIN.text(x0 + 2 * s, y, table.concat(head), 13 * s, C.cyan, {kind = "mono_s"})
+    for _, oc in ipairs(order) do
+      SKIN.text(oc.x, y, oc.c[2], 12 * s, C.cyan, {align = oc.align})
+    end
     y = y + 18 * s
     local n = p.n
     local first = FN.list(panel, "hp." .. panel.i, x0, y, x1, y1 - 40 * s, n, rowH, function(i, rx0, ry0, rx1, ry1)
@@ -579,24 +564,13 @@ do
         vs.rows[idx] = row
       end
       if i % 2 == 0 then SKIN.rect(rx0, ry0, rx1, ry1, C.well, 0.5) end
-      local strs = row.strs
-      if not strs then
-        strs = {}
-        local f = row.f
-        for gi, g in ipairs(groups) do
-          local parts = {}
-          for _, c in ipairs(g.cols) do
-            local text = f[c[1]] or "-"
-            if c[1] == "pct" and row.pctText then text = row.pctText end
-            parts[#parts + 1] = c[4] == "d" and padRight(text, c[3]) or padLeft(text, c[3])
-          end
-          strs[gi] = table.concat(parts)
-        end
-        row.strs = strs
-      end
-      for gi, g in ipairs(groups) do
-        local rgb = g.cls == "d" and C.amber or g.cls == "x" and row.rgb or C.white
-        SKIN.text(rx0 + 2 * s + g.col * cw, ry0, strs[gi], 13 * s, rgb, {kind = "mono_s", vcenter = rowH})
+      local f = row.f
+      for _, oc in ipairs(order) do
+        local c = oc.c
+        local text = f[c[1]] or "-"
+        if c[1] == "pct" and row.pctText then text = row.pctText end
+        local rgb = c[4] == "d" and C.amber or c[4] == "x" and row.rgb or C.white
+        SKIN.text(oc.x, ry0, text, 13 * s, rgb, {align = oc.align, vcenter = rowH})
       end
     end)
     local last = min(n, first + (panel.page or 10) - 1)
@@ -767,14 +741,17 @@ do
     local s = SKIN.s
     SKIN.text(x0, y, label, 11 * s, C.off, {kind = "mono_s"})
     local by = y + 16 * s
-    SKIN.rect(x0, by + 4 * s, x1, by + 7 * s, C.grid, 1)
+    -- a chunky track in an ink line, filled amber up to the marker
+    SKIN.nine("scrollbar", x0, by + 1 * s, x1, by + 11 * s)
     if lo and hi and v and hi > lo then
       local mx = x0 + (x1 - x0) * U.clamp((v - lo) / (hi - lo), 0, 1)
-      SKIN.rect(mx - 2 * s, by, mx + 2 * s, by + 11 * s, C.amber, 1)
+      if mx - x0 > 8 * s then SKIN.nine("scrollbar_thumb", x0, by + 1 * s, mx, by + 11 * s) end
+      SKIN.rect(mx - 3 * s, by - 2 * s, mx + 3 * s, by + 14 * s, C.black, 1)
+      SKIN.rect(mx - 1.5 * s, by - 0.5 * s, mx + 1.5 * s, by + 12.5 * s, C.white, 1)
     end
-    SKIN.text(x0, by + 12 * s, lo and EQ.fmtPx(sym, lo) or "-", 12 * s, C.white, {kind = "mono_s"})
-    SKIN.text(x1, by + 12 * s, hi and EQ.fmtPx(sym, hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
-    return by + 30 * s
+    SKIN.text(x0, by + 15 * s, lo and EQ.fmtPx(sym, lo) or "-", 12 * s, C.white, {kind = "mono_s"})
+    SKIN.text(x1, by + 15 * s, hi and EQ.fmtPx(sym, hi) or "-", 12 * s, C.white, {kind = "mono_s", align = "right"})
+    return by + 34 * s
   end
 
   -- Name, the big price with its change, the day's numbers and the ranges. Returns the y under it.
@@ -783,7 +760,7 @@ do
     local sec = panel.sec
     local q = quoteOf(sec)
     local y = y0
-    SKIN.text(x0 + 2 * s, y, sec.label or "?", 18 * s, C.amber, {kind = "tag"})
+    SKIN.text(x0 + 2 * s, y, sec.label or "?", 20 * s, C.amber, {kind = "head"})
     local name = (q and q.name) or sec.name
     if name then
       SKIN.text(x0 + 2 * s, y + 24 * s, name, 14 * s, C.white, {kind = "mono_s", maxWidth = x1 - x0 - 8 * s})
@@ -806,7 +783,7 @@ do
     local f = fx(q)
     SKIN.text(x0 + 4 * s, y, f.price, 32 * s, C.white, {kind = "display", vcenter = bigH})
     local bw = SKIN.measure(f.price, 32 * s, "display")
-    SKIN.text(x0 + 16 * s + bw, y, f.both, 18 * s, f.rgbChg, {kind = "tag", vcenter = bigH,
+    SKIN.text(x0 + 16 * s + bw, y, f.both, 18 * s, f.rgbChg, {kind = "head", vcenter = bigH,
       maxWidth = x1 - x0 - bw - 20 * s})
     y = y + bigH + 8 * s
     local cols = max(2, min(4, floor((x1 - x0) / (130 * s))))

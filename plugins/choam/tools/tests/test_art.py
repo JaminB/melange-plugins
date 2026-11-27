@@ -29,13 +29,13 @@ import make_sounds  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-CONTRACT_PANELS = ["frame", "frame_title", "well", "tab", "tab_on", "chip", "toast", "tape", "scrollbar",
-                   "scrollbar_thumb", "tooltip"]
+CONTRACT_PANELS = ["frame", "frame_on", "frame_title", "well", "screen", "tab", "tab_on", "pill", "pill_hover",
+                   "pill_on", "band", "chip", "toast", "tape", "scrollbar", "scrollbar_thumb", "tooltip"]
 CONTRACT_ICONS = ["up", "down", "flash", "search", "star", "close", "split1", "split2", "split4", "pin", "link", "news",
                   "warning", "crown"] + [f"spinner{i}" for i in range(1, 9)]
 KEY_COLORS = ["yellow", "red", "green", "grey"]
 KEY_STATES = ["normal", "hover", "press", "off"]
-FONT_NAMES = {"mono": "CHOAM Mono", "mono_s": "CHOAM Mono", "tag": "CHOAM Tag", "display": "CHOAM Display"}
+FONT_NAMES = {"mono": "CHOAM Mono", "body": "CHOAM Body", "tag": "CHOAM Tag", "display": "CHOAM Display"}
 SIZE_BUDGET = int(1.5 * 1024 * 1024)
 
 
@@ -69,10 +69,21 @@ class Art(unittest.TestCase):
         # the title band sits inside the fixed top inset of frame_title, and a frame's shadow margin holds its shadow
         ft = layout["rects"]["frame_title"]
         self.assertGreater(ft["t"], ft["bar"])
+        # the window casts the hard shadow; a panel inside it has none (it sits in the window)
+        sub = img.crop((ft["x"], ft["y"], ft["x"] + ft["w"], ft["y"] + ft["h"])).getchannel("A")
+        self.assertGreater(sub.getpixel((ft["w"] - make_panels.PR + 5, ft["h"] // 2)), 100)   # shadow in the right margin
         f = layout["rects"]["frame"]
         sub = img.crop((f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"])).getchannel("A")
-        self.assertGreater(sub.getpixel((f["w"] - make_panels.PR + 3, f["h"] // 2)), 20)   # shadow in the right margin
+        self.assertEqual(sub.getpixel((f["w"] - make_panels.PR + 5, f["h"] // 2)), 0)
         self.assertEqual(sub.getpixel((f["w"] // 2, f["h"] // 2)), 255)
+        # the look: the window is the frontend's teal (more blue and green than red), every piece has a black outline
+        rgb = img.convert("RGB")
+        r_, g_, b_ = rgb.getpixel((ft["x"] + ft["w"] // 2, ft["y"] + ft["h"] - 80))
+        self.assertTrue(b_ > r_ * 2 and g_ > r_ * 2 and g_ > 60, f"window fill is teal: {(r_, g_, b_)}")
+        for name in ("frame_title", "frame", "frame_on", "well", "screen", "pill", "pill_on", "band", "tape", "chip"):
+            r = layout["rects"][name]
+            row = [img.getpixel((r["x"] + x, r["y"] + r["h"] // 2)) for x in range(r["w"] // 2)]
+            self.assertTrue(any(p[3] == 255 and max(p[:3]) < 12 for p in row), f"{name} has an ink outline")
 
     def test_key_atlas(self):
         files, _, keys = make_panels.build()
@@ -144,22 +155,28 @@ class Art(unittest.TestCase):
                 self.assertTrue(x >= 0 and y >= 0 and x + w <= img.width and y + h <= img.height, f"{key} {k}")
                 self.assertTrue(abs(xo) <= 8192 and abs(yo) <= 8192 and 0 <= adv <= 8192)
         # mono is monospaced: every glyph advances by the same amount
-        for key in ("mono", "mono_s"):
-            m = json.loads(files[f"mod/fonts/{key}.json"])
-            self.assertEqual(len({v[6] for v in m["glyphs"].values()}), 1, key)
-            self.assertEqual(m["outline"], 0)
+        m = json.loads(files["mod/fonts/mono.json"])
+        self.assertEqual(len({v[6] for v in m["glyphs"].values()}), 1, "mono")
+        self.assertEqual(m["outline"], 0)
         self.assertEqual(json.loads(files["mod/fonts/tag.json"])["outline"], 0)
-        self.assertGreater(json.loads(files["mod/fonts/display.json"])["outline"], 0)
+        # the game-style faces carry a baked outline, and their digits are tabular (columns of prices line up)
+        for key in ("body", "display"):
+            m = json.loads(files[f"mod/fonts/{key}.json"])
+            self.assertGreater(m["outline"], 0, key)
+            self.assertEqual(len({m["glyphs"][str(cp)][6] for cp in range(0x30, 0x3A)}), 1, f"{key}: tabular digits")
+        # nothing drawn is smaller than the body face's floor, and the body atlas is baked for that size
+        self.assertGreaterEqual(json.loads(files["mod/fonts/body.json"])["size"], 13)
 
     def test_tintable_fonts_have_no_dark_fringe(self):
         """The outline-free faces are pure white at the glyph's own alpha, so a tint never meets a black edge."""
         files, _ = make_font.build()
-        for key in ("mono", "mono_s", "tag"):
+        for key in ("mono", "tag"):
             a = np.asarray(decode(files[f"mod/fonts/{key}.png"]))
             worst = int(a[a[..., 3] > 0][:, 0].min())
             self.assertGreaterEqual(worst, 250, f"{key}: darkest visible pixel {worst}")
-        a = np.asarray(decode(files["mod/fonts/display.png"]))
-        self.assertTrue(((a[..., 3] == 255) & (a[..., 0] < 8)).any(), "display has its black outline")
+        for key in ("body", "display"):
+            a = np.asarray(decode(files[f"mod/fonts/{key}.png"]))
+            self.assertTrue(((a[..., 3] == 255) & (a[..., 0] < 8)).any(), f"{key} has its black outline")
 
     def test_sounds(self):
         files = make_sounds.build()

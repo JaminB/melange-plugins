@@ -1,22 +1,27 @@
 -- skin: the generated atlases and fonts of 55_atlas.lua (SKIN.atlas, SKIN.fonts) loaded once without mips, the palette,
 -- and the drawing helpers every UI fragment uses: nine-slices that put a shape's visible edge on the given rect (the baked
--- shadow margin goes outside it), keycaps in four colours and four states, atlas icons, text in the four baked fonts
--- with a cached measure, and the two interface sounds. Every helper falls back to plain rects and the default font when
+-- shadow margin goes outside it), keycaps in four colours and four states, toggle pills, atlas icons, text in the four
+-- baked fonts with a cached measure, and the two interface sounds. The look is the game frontend's: teal panels in a
+-- wobbly black outline with a hard shadow, and the outlined display face for everything but the typed command line. Every helper falls back to plain rects and the default font when
 -- an atlas or a font is missing, so a broken file shows an ugly terminal, never no terminal.
 -- CHOAM.debugSwatch(true) draws a sheet of every piece (the in-game art check).
 do
-  -- The terminal palette (choam.md section 5), 0xRRGGBB.
+  -- The palette, 0xRRGGBB (tools/_art.py holds the same values for the atlases): the teal of the game's frontend for
+  -- the window (frame), a darker teal for the panels in it (bg) and the wells (well), a blue band for headers and
+  -- hovered rows (grid), and the terminal's amber, green and red on top.
   SKIN.C = {
-    bg = 0x0A0E12, well = 0x111A22, grid = 0x1E2A34, amber = 0xFFA828, white = 0xF4F1E8, cyan = 0x5EC8FF,
-    up = 0x38D94A, down = 0xFF4B3E, yellowKey = 0xFFD21F, cancel = 0xE8221A, go = 0x2DBE3C, hilite = 0xFFA828,
-    title = 0x1D5060, keyInk = 0x1A1004, off = 0x7C8892, black = 0x000000, pure = 0xFFFFFF,
+    frame = 0x1D5060, bg = 0x143846, well = 0x0E2A35, grid = 0x265F73, line = 0x1E4C5C, amber = 0xFFB52E,
+    white = 0xFFF6E0, cyan = 0x8FE4FF, up = 0x5BE24A, down = 0xFF5A47, yellowKey = 0xFFD21F, cancel = 0xE8221A,
+    go = 0x2DBE3C, hilite = 0xFFB52E, title = 0x005372, keyInk = 0x1A1004, off = 0x8FB0BA, black = 0x000000,
+    pure = 0xFFFFFF, cream = 0xFEE195,
   }
   local C = SKIN.C
   local STATE = {normal = 1, hover = 2, press = 3, off = 4}
   local KEY_TEXT = {yellow = C.keyInk, red = C.pure, green = C.pure, grey = C.white}
+  local KEY_KIND = {yellow = "tag", red = "head", green = "head", grey = "head"}
 
   local tex = {}             -- panels, keys, icons, cursor -> texture id (false once a load failed)
-  local fonts = {}           -- mono, mono_s, tag, display -> font id (false once a load failed)
+  local fonts = {}           -- mono, body, tag, display -> font id (false once a load failed)
   local loaded = false
   local uv = {}              -- cached uv rectangles
   local sounds = {}          -- name -> handle (false once a load failed)
@@ -146,7 +151,7 @@ do
     if loaded then return end
     loaded = true
     for _, k in ipairs{"panels", "keys", "icons", "cursor"} do tex[k] = loadTex(k) end
-    for _, k in ipairs{"mono", "mono_s", "tag", "display"} do
+    for _, k in ipairs{"mono", "body", "tag", "display"} do
       local f = SKIN.fonts and SKIN.fonts[k]
       local ok, id, why = false, nil, nil
       if f and wum.draw.font then ok, id, why = pcall(wum.draw.font, f.png, f.json) end
@@ -179,8 +184,9 @@ do
     return u
   end
 
-  local FALLBACK = {frame = C.bg, frame_title = C.bg, well = C.well, tab = C.title, tab_on = C.amber, chip = C.bg,
-    toast = C.title, tape = C.bg, scrollbar = C.well, scrollbar_thumb = C.amber, tooltip = C.grid}
+  local FALLBACK = {frame = C.bg, frame_on = C.bg, frame_title = C.frame, well = C.well, screen = C.well, tab = C.title,
+    tab_on = C.amber, pill = C.title, pill_hover = C.grid, pill_on = C.yellowKey, band = C.title, chip = C.frame,
+    toast = C.title, tape = C.well, scrollbar = C.well, scrollbar_thumb = C.cream, tooltip = C.grid}
   local KEY_FALLBACK = {yellow = C.yellowKey, red = C.cancel, green = C.go, grey = 0x5A6670}
 
   -- A nine-slice from an atlas rect, its visible shape covering x0..x1, y0..y1. The scale is the 2x atlas at the
@@ -205,8 +211,9 @@ do
       r.l, r.t, r.r, r.b, {scale = ns, uv = u, tint = col(tint, a)})
   end
 
-  -- Nine-slice a panels piece: frame, frame_title, well, tab, tab_on, chip, toast, tape, scrollbar, scrollbar_thumb,
-  -- tooltip. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
+  -- Nine-slice a panels piece: frame_title (the window), frame and frame_on (a panel and the active one), well,
+  -- screen (a chart's well), tab, tab_on, pill, pill_hover, pill_on, band, chip, toast, tape, scrollbar,
+  -- scrollbar_thumb, tooltip. o: {tint = 0xRRGGBB, a = alpha, s = scale}.
   function SKIN.nine(name, x0, y0, x1, y1, o)
     local atlas = SKIN.atlas and SKIN.atlas.panels
     local r = atlas and atlas.rects[name]
@@ -220,19 +227,59 @@ do
     return ((r and r.bar or 68) - (r and r.pad.t or 12)) * 0.5 * (s or SKIN.s)
   end
 
+  -- A toggle pill (a view's range, style and tab chips): yellow with ink text when on, the frontend's button blue
+  -- otherwise. state: "normal" | "hover" | "off". The label is centred; size is its text size at scale 1.
+  function SKIN.pill(x0, y0, x1, y1, label, on, state, size)
+    local off = state == "off"
+    SKIN.nine(on and "pill_on" or (state == "hover" and "pill_hover" or "pill"), x0, y0, x1, y1, {a = off and 0.5 or 1})
+    if label and label ~= "" then
+      if on then
+        SKIN.text((x0 + x1) / 2, y0, label, (size or 13) * SKIN.s, C.keyInk, {kind = "tag", align = "center",
+          vcenter = y1 - y0})
+      else
+        SKIN.text((x0 + x1) / 2, y0 - SKIN.s, label, (size or 13) * SKIN.s, off and C.off or (state == "hover" and C.pure
+          or C.white), {kind = "head", align = "center", vcenter = y1 - y0})
+      end
+    end
+  end
+
+  -- The header strip of a table section (a region's name, a group of rows).
+  function SKIN.band(x0, y0, x1, y1, a)
+    SKIN.nine("band", x0, y0, x1, y1, {a = a})
+  end
+
   -- A keycap: color "yellow" | "red" | "green" | "grey", state "normal" | "hover" | "press" | "off". With a label it is
-  -- drawn centred in the tag font (ink on yellow, white on the others, dim when off).
+  -- drawn centred: ink in the tag face on yellow, white in the outlined face on the others, dim when off.
+  function SKIN.keyKind(color, state) return state == "off" and "head" or KEY_KIND[color] or "head" end
   function SKIN.key(color, state, x0, y0, x1, y1, label, o)
     state = STATE[state or "normal"] and (state or "normal") or "normal"
     local atlas = SKIN.atlas and SKIN.atlas.keys
     local r = atlas and atlas.rects[color] and atlas.rects[color][state]
     sliced(atlas, tex.keys, "k:" .. tostring(color) .. ":" .. state, r, KEY_FALLBACK[color], x0, y0, x1, y1, o)
     if label and label ~= "" then
-      local size = (o and o.size or 15) * SKIN.s
+      local size = (o and o.size or 17) * SKIN.s
       local rgb = state == "off" and C.off or KEY_TEXT[color] or C.white
       local dy = state == "press" and SKIN.s or 0
-      SKIN.text((x0 + x1) / 2, y0 + dy, label, size, rgb, {kind = "tag", align = "center", vcenter = y1 - y0,
-        a = o and o.a})
+      local kind = state == "off" and "head" or KEY_KIND[color] or "head"
+      -- a label wider than its cap shrinks to fit: a key never shows half a word
+      local avail = x1 - x0 - 16 * SKIN.s
+      local function fit(text, sz)
+        local lw = SKIN.measure(text, sz, kind)
+        if lw > avail and avail > 0 then sz = sz * avail / lw end
+        return sz
+      end
+      local sub = o and o.sub
+      if sub and sub ~= "" then
+        -- a stacked legend, like a real terminal keyboard's: the key's name over its sector
+        local h = y1 - y0
+        SKIN.text((x0 + x1) / 2, y0 + dy + h * 0.06, label, fit(label, size * 0.9), rgb, {kind = kind, align = "center",
+          vcenter = h * 0.42, a = o and o.a})
+        SKIN.text((x0 + x1) / 2, y0 + dy + h * 0.42, sub, fit(sub, size), rgb, {kind = kind, align = "center",
+          vcenter = h * 0.42, a = o and o.a})
+      else
+        SKIN.text((x0 + x1) / 2, y0 + dy - 2 * SKIN.s, label, fit(label, size), rgb, {kind = kind, align = "center",
+          vcenter = y1 - y0, a = o and o.a})
+      end
     end
   end
 
@@ -266,13 +313,35 @@ do
 
   ---------------------------------------------------------------- text
 
-  -- The baked font for a style at a pixel size: "mono" (the data grid, falling to mono_s below 14 px), "mono_s",
-  -- "tag" or "display" (the outlined one, for the big last price and toasts).
+  -- The styles of text:
+  --   "body"    the default: the outlined game-style face, for every table, label, ticker and axis. It reads smaller
+  --             than a mono face of the same nominal size, so it is drawn a tenth larger and never under MIN_BODY
+  --             pixels at scale 1: nothing in the terminal is smaller than that.
+  --   "head"    the same outlined face at the size asked (headers, titles, key labels).
+  --   "display" the outlined face from the large atlas (the big last price, toasts, the wordmark).
+  --   "tag"     the face with no outline: ink on the yellow keycaps and the amber tabs.
+  --   "mono"    the mono face: the command line a player types into.
+  -- ("mono_s", the small mono face of the first builds, is the body style now.)
+  SKIN.MIN_BODY = 13
+  SKIN.BODY_GROW = 1.1
+  local BIG = 22             -- real pixels from which the outlined face comes from the large atlas
+  local function face(kind, size)
+    if kind == nil or kind == "body" or kind == "mono_s" then
+      size = math.max(size * SKIN.BODY_GROW, SKIN.MIN_BODY * SKIN.s)
+      kind = "head"
+    end
+    if kind == "head" then
+      if size >= BIG then return fonts.display or fonts.body or nil, size, "head" end
+      return fonts.body or fonts.display or nil, size, "head"
+    end
+    if kind == "display" then return fonts.display or fonts.body or nil, size, kind end
+    if kind == "tag" then return fonts.tag or fonts.display or nil, size, kind end
+    return fonts.mono or nil, size, "mono"
+  end
+  SKIN.face = face
+  -- The baked font for a style at a pixel size.
   local function fontFor(kind, size)
-    if kind == "display" then return fonts.display or fonts.tag or nil end
-    if kind == "tag" then return fonts.tag or fonts.display or nil end
-    if kind == "mono_s" or size < 14 then return fonts.mono_s or fonts.mono or nil end
-    return fonts.mono or fonts.mono_s or nil
+    return (face(kind, size))
   end
   SKIN.fontFor = fontFor
 
@@ -282,8 +351,9 @@ do
 
   function SKIN.measure(text, size, kind)
     if type(text) ~= "string" then text = tostring(text) end
+    local f
+    f, size, kind = face(kind, size)
     size = math.floor(size * 2 + 0.5) / 2
-    kind = kind or "mono"
     -- nested tables, not a joined key: the grid asks for hundreds of measures a frame and a concatenation each costs
     local byKind = measures[kind]
     if not byKind then
@@ -297,7 +367,6 @@ do
     end
     local m = bySize[text]
     if m then return m[1], m[2] end
-    local f = fontFor(kind, size)
     local ok, w, h
     if f then ok, w, h = pcall(wum.draw.textSize, text, size, {font = f})
     else ok, w, h = pcall(wum.draw.textSize, text, size) end
@@ -314,17 +383,18 @@ do
     return w, h
   end
 
-  -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "mono"|"mono_s"|"tag"|"display",
-  -- align, maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
+  -- Text whose top-left (or top-centre / top-right with o.align) is x, y. o: {kind = "body"|"head"|"display"|"tag"|
+  -- "mono", align, maxWidth (cut with an ellipsis), a, vcenter = a box height to centre the line in}.
   function SKIN.text(x, y, text, size, rgb, o)
     text = tostring(text)
     if text == "" then return end
-    local kind = o and o.kind or "mono"
-    local f = fontFor(kind, size)
+    local kind = o and o.kind
     if o and o.vcenter then
       local _, h = SKIN.measure(text, size, kind)
       y = y + (o.vcenter - h) / 2
     end
+    local f
+    f, size = face(kind, size)
     local opts = {align = o and o.align or "left"}
     if f then opts.font = f else opts.shadow = col(C.black, o and o.a or 1) end
     if o and o.maxWidth then
@@ -387,13 +457,13 @@ do
     local cx = x0 + 20 * s
     local y = y0 + SKIN.titleBar(s) + 14 * s
     -- fonts
-    SKIN.text(cx, y, "mono 16 " .. SAMPLE, 16 * s, C.amber); y = y + 22 * s
+    SKIN.text(cx, y, "mono 16 " .. SAMPLE, 16 * s, C.amber, {kind = "mono"}); y = y + 22 * s
     SKIN.text(cx, y, "mono 16 0123456789 ABCDEFG abcdefg \u{E9}\u{FC}\u{142} \u{250C}\u{2500}\u{252C}\u{2510}", 16 * s,
-      C.up); y = y + 22 * s
-    SKIN.text(cx, y, "mono 16 down -3.20 (-1.10%) \u{2502} \u{B1} \u{2026} \u{2013}", 16 * s, C.down); y = y + 26 * s
-    SKIN.text(cx, y, "mono_s 12 1.00 1.05 1.10  Jan Feb Mar  12:00 13:00  vol 12.3M", 12 * s, C.cyan, {kind = "mono_s"})
+      C.up, {kind = "mono"}); y = y + 22 * s
+    SKIN.text(cx, y, "body 16 down -3.20 (-1.10%) \u{2502} \u{B1} \u{2026} \u{2013}", 16 * s, C.down); y = y + 26 * s
+    SKIN.text(cx, y, "body 12 1.00 1.05 1.10  Jan Feb Mar  12:00 13:00  vol 12.3M", 12 * s, C.cyan)
     y = y + 18 * s
-    SKIN.text(cx, y, "mono_s 12 dense table row NVDA 187.52 +1.30% 45.2M", 12 * s, C.white, {kind = "mono_s"})
+    SKIN.text(cx, y, "body 14 table row NVDA 187.52 +1.30% 45.2M", 14 * s, C.white)
     y = y + 24 * s
     SKIN.text(cx, y, "tag 22 CHOAM  GO  CANCEL  EQUITY", 22 * s, C.yellowKey, {kind = "tag"}); y = y + 30 * s
     SKIN.text(cx, y, "tag 22 Panel title \u{25B2}\u{25BC}", 22 * s, C.white, {kind = "tag"}); y = y + 38 * s
@@ -403,7 +473,7 @@ do
     -- the command well
     local wy = y
     SKIN.nine("well", cx, wy, cx + 460 * s, wy + 40 * s)
-    SKIN.text(cx + 12 * s, wy, "NVDA US Equity GP", 16 * s, C.amber, {vcenter = 40 * s})
+    SKIN.text(cx + 12 * s, wy, "NVDA US Equity GP", 16 * s, C.amber, {kind = "mono", vcenter = 40 * s})
     y = wy + 54 * s
     -- tabs, chip, toast, tape, tooltip, scrollbar
     SKIN.nine("tab", cx, y, cx + 90 * s, y + 30 * s)
@@ -421,13 +491,13 @@ do
     SKIN.text(cx + 350 * s, y, "Tooltip text", 14 * s, C.cyan, {align = "center", vcenter = 52 * s})
     SKIN.nine("tape", x0 + 20 * s, y1 - 56 * s, x1 - 20 * s, y1 - 22 * s)
     SKIN.text(x0 + 32 * s, y1 - 56 * s, "NVDA 187.52 \u{25B2}1.30%   SPX 6,102.4 \u{25BC}0.22%   EURUSD 1.0831", 14 * s,
-      C.amber, {kind = "mono_s", vcenter = 34 * s})
+      C.amber, {vcenter = 34 * s})
     -- keycaps: one row per colour, one column per state
     local kx = x0 + 560 * s
     local ky = y0 + SKIN.titleBar(s) + 14 * s
     local states = {"normal", "hover", "press", "off"}
     for si, st in ipairs(states) do
-      SKIN.text(kx + (si - 1) * 118 * s + 5 * s, ky, st, 12 * s, C.cyan, {kind = "mono_s"})
+      SKIN.text(kx + (si - 1) * 118 * s + 5 * s, ky, st, 12 * s, C.cyan)
     end
     ky = ky + 18 * s
     local labels = {yellow = "F8 EQUITY", red = "CANCEL", green = "GO", grey = "MENU"}

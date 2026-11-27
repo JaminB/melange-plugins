@@ -299,10 +299,10 @@ do
     FN.list(panel, id .. "." .. panel.i, x0, top, x1, y1 - 2 * s, #rows, rowH, function(i, rx0, ry0, rx1, ry1)
       local it = rows[i]
       if it.hdr then
-        SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-        SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = ry1 - ry0})
+        SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+        SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = ry1 - ry0})
         if it.right then
-          SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, it.rightRgb or C.off, {kind = "mono_s", align = "right",
+          SKIN.text(rx1 - 10 * s, ry0, it.right, 12 * s, it.rightRgb or C.white, {kind = "mono_s", align = "right",
             vcenter = ry1 - ry0})
         end
         return
@@ -889,8 +889,8 @@ do
         local it = rows[i]
         local h = ry1 - ry0
         if it.hdr then
-          SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-          SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = h, maxWidth = rx1 - rx0 - 120 * s})
+          SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+          SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = h, maxWidth = rx1 - rx0 - 120 * s})
           if it.right then SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, C.off, {kind = "mono_s", align = "right", vcenter = h}) end
         elseif it.kind == "rate" then
           local x = it.x
@@ -1002,7 +1002,7 @@ do
       if us and us.y[11] then
         local w1 = us.snapshots and us.snapshots[1]
         SKIN.text(x0 + 4 * s, y, "US 10Y", 13 * s, C.cyan, {kind = "mono_s", vcenter = 20 * s})
-        SKIN.text(x0 + 70 * s, y, fmt("%.2f%%", us.y[11]), 17 * s, C.white, {kind = "tag", vcenter = 20 * s})
+        SKIN.text(x0 + 70 * s, y, fmt("%.2f%%", us.y[11]), 17 * s, C.white, {kind = "head", vcenter = 20 * s})
         local x = x0 + 150 * s
         for _, sn in ipairs(us.snapshots or {}) do
           if sn.y[11] then
@@ -1463,8 +1463,8 @@ do
         local it = rows[i]
         local h = ry1 - ry0
         if it.hdr then
-          SKIN.rect(rx0, ry0 + 1, rx1, ry1 - 1, C.grid, 0.9)
-          SKIN.text(rx0 + 4 * s, ry0, it.hdr, 13 * s, C.amber, {kind = "tag", vcenter = h})
+          SKIN.band(rx0, ry0 + 1, rx1, ry1 - 1)
+          SKIN.text(rx0 + 8 * s, ry0 - s, it.hdr, 14 * s, C.cream, {kind = "head", vcenter = h})
           if it.right then SKIN.text(rx1 - 6 * s, ry0, it.right, 12 * s, C.cyan, {kind = "mono_s", align = "right", vcenter = h}) end
           return
         end

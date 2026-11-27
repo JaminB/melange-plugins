@@ -3,8 +3,9 @@
 --   * a time axis that knows trading sessions: daily bars sit one per slot (weekends and holidays take no room),
 --     intraday US bars sit on 09:30-16:00 New York time (DST from U.nyTime, 13:00 on early-close days) with the night
 --     and the weekend cut out, and 24-hour markets (crypto) use plain time;
---   * a right price axis with an amber last-price tag, a grid, and a plot clip;
---   * Line (an outlined polyline), Mountain (a gradient fill), Candle (hollow up, filled down, with wicks) and OHLC;
+--   * a right price axis with an amber last-price tag, a grid, and a plot clip, on a dark "screen" well;
+--   * Line (a thick outlined polyline), Mountain (a gradient fill), Candle (filled green up and red down bodies in a
+--     black outline when they are wide enough to carry one, with wicks) and OHLC;
 --   * volume bars, moving averages 20/50/200, Bollinger bands (20, 2) and event flags;
 --   * a crosshair with a readout box, wheel zoom and drag pan.
 -- Geometry is built into flat arrays once per (series data, rect, view, style, overlays) and handed to the batched
@@ -21,15 +22,18 @@ do
   local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
   local fmt = string.format
 
-  -- The terminal palette (choam.md section 5), the same values as SKIN.C.
+  -- The chart palette: SKIN.C's values (green up, red down, amber for the series) plus the two only charts use.
+  local SC = SKIN.C or {}
   local P = {
-    bg = 0x0A0E12, well = 0x111A22, grid = 0x1E2A34, amber = 0xFFA828, white = 0xF4F1E8, cyan = 0x5EC8FF,
-    up = 0x38D94A, down = 0xFF4B3E, yellow = 0xFFD21F, off = 0x7C8892, black = 0x000000, ink = 0x1A1004,
-    violet = 0xC58CFF,
+    bg = SC.bg or 0x143846, well = SC.well or 0x0E2A35, grid = SC.line or 0x1E4C5C, amber = SC.amber or 0xFFB52E,
+    white = SC.white or 0xFFF6E0, cyan = SC.cyan or 0x8FE4FF, up = SC.up or 0x5BE24A, down = SC.down or 0xFF5A47,
+    yellow = SC.yellowKey or 0xFFD21F, off = SC.off or 0x8FB0BA, black = 0x000000, ink = SC.keyInk or 0x1A1004,
+    violet = 0xD9A6FF,
   }
   CHART.P = P
   local MA_COLOR = {[20] = P.white, [50] = P.cyan, [200] = P.yellow}
   CHART.STYLES = {line = true, mountain = true, candle = true, ohlc = true}
+  CHART.INKED_FROM = 5       -- a candle body at least this many pixels wide is drawn in a black outline
 
   -- Counters the tests and the debug hook read: builds (geometry), prepares (series conversions), batched (the batched
   -- calls of the last CHART.draw) and calls (every wum.draw call of the last CHART.draw).
@@ -75,10 +79,23 @@ do
     end
   end
 
+  -- The cartoon stroke: every polyline is drawn STROKE times as wide as its caller asked, and one that ends up
+  -- at least OUTLINE_FROM pixels wide gets a black outline when its caller gave none (sparklines stay bare).
+  CHART.STROKE, CHART.OUTLINE_FROM = 1.5, 2.2
+  local autoOutline = {}
   function D.polyline(pts, color, width, opts)
     if #pts < 4 then return end
     count(true)
-    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width or 1, opts) end
+    width = (width or 1) * CHART.STROKE
+    if not opts and width >= CHART.OUTLINE_FROM then
+      local a = color & 0xFF
+      opts = autoOutline[a]
+      if not opts then
+        opts = {outline = floor(a * 0.85), outlineWidth = 1.5}
+        autoOutline[a] = opts
+      end
+    end
+    if SKIN.D.hudPolyline then return SKIN.D.hudPolyline(pts, color, width, opts) end
     local step = max(1, floor((#pts / 2) / FALLBACK_CAP))
     local lastX, lastY = pts[1], pts[2]
     for i = 1 + 2 * step, #pts - 1, 2 * step do
@@ -124,13 +141,14 @@ do
     SKIN.D.hudRect(x0, y0, x1, y1, c, true)
   end
 
-  -- Text through the skin when the art fragment is present (its baked mono fonts), else the default font.
+  -- Text through the skin when the art fragment is present (the outlined body face; ink on the amber price tag is
+  -- the plain tag face), else the default font.
   local TEXT_OPTS = {align = "left", shadow = 0x000000C0}
   local skinOpts = {}
   local function text(x, y, s, rgb, size, align, a, noShadow)
     count(false)
     if SKIN.text then
-      local kind = size < 14 and "mono_s" or "mono"
+      local kind = rgb == P.ink and "tag" or "body"
       local key = kind .. (align or "left")
       local o = skinOpts[key]
       if not o then
@@ -145,7 +163,7 @@ do
     SKIN.D.hudText(x, y, s, col(rgb, a), size, TEXT_OPTS)
   end
   local function measure(s, size)
-    if SKIN.measure then return SKIN.measure(s, size, size < 14 and "mono_s" or "mono") end
+    if SKIN.measure then return SKIN.measure(s, size, "body") end
     local ok, w, h = pcall(wum.draw.textSize, s, size)
     if ok and type(w) == "number" then return w, h or size end
     return #s * size * 0.6, size
@@ -534,6 +552,7 @@ do
     local axisH = floor(fs + 8)
     local px0, py0, px1, py1 = floor(x0) + 1, floor(y0) + 1, floor(x1) - axisW, floor(y1) - axisH
     g.px0, g.py0, g.px1, g.py1, g.axisW, g.axisH = px0, py0, px1, py1, axisW, axisH
+    g.edge = max(2, floor(fs * 0.25))           -- the screen well's ink line: the data is clipped inside it
     g.x1, g.y1 = x1, y1
     if px1 - px0 < 20 or py1 - py0 < 20 or p.n == 0 then
       g.empty = true
@@ -648,7 +667,7 @@ do
 
     -- bar geometry: the slot in pixels, an odd body width so the wick sits on the body's centre pixel
     local barPx = slot * kx
-    local bodyW = max(1, floor(barPx * 0.7))
+    local bodyW = max(1, floor(barPx * 0.76))
     if bodyW % 2 == 0 then bodyW = bodyW - 1 end
     local half = (bodyW - 1) // 2
     g.barPx, g.bodyW = barPx, bodyW
@@ -663,7 +682,7 @@ do
         local vr, vc = {}, {}
         local vy1 = py1
         local kv = (volH - 1) / vmax
-        local vUp, vDown = col(P.up, 0.45, am), col(P.down, 0.45, am)
+        local vUp, vDown = col(P.up, 0.7, am), col(P.down, 0.7, am)
         local vw = max(1, floor(barPx * 0.8))
         local vhalf = vw // 2
         for i = i0, i1 do
@@ -683,9 +702,13 @@ do
     local style = ch.style
     g.candles = 0
     if style == "candle" then
-      -- one call for the wicks, the filled down bodies and bodies too thin to be hollow; one for the hollow up bodies
-      local rr, rc, hollow = {}, {}, {}
-      local hollowOK = bodyW >= 3
+      -- the cartoon candle: a filled body, green up and red down, in a black outline once it is wide enough to
+      -- carry one (INKED_FROM pixels), on a wick that thickens with it. One call for the wicks and the thin bodies,
+      -- one for the outlined bodies.
+      local rr, rc, inked, ic = {}, {}, {}, {}
+      local inkedOK = bodyW >= CHART.INKED_FROM
+      local wick = bodyW >= 9 and 3 or 1
+      local wh = (wick - 1) // 2
       for i = i0, i1 do
         local cx = floor(X(p.xs[i]))
         local o, c = p.o[i], p.c[i]
@@ -695,27 +718,23 @@ do
         local yt, yb = floor(Y(max(o, c))), floor(Y(min(o, c))) + 1
         if yb - yt < 1 then yb = yt + 1 end
         local bx0, bx1 = cx - half, cx - half + bodyW
-        if up and hollowOK then
-          -- the wick stops at the body so the hollow stays empty
-          if yt > yh then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yt; rc[#rc + 1] = cc
-          end
-          if yl > yb then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yb; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
-          end
-          hollow[#hollow + 1] = bx0; hollow[#hollow + 1] = yt; hollow[#hollow + 1] = bx1
-          hollow[#hollow + 1] = max(yb, yt + 2)
+        if yl > yh then
+          rr[#rr + 1] = cx - wh; rr[#rr + 1] = yh; rr[#rr + 1] = cx - wh + wick; rr[#rr + 1] = yl; rc[#rc + 1] = cc
+        end
+        if inkedOK then
+          inked[#inked + 1] = bx0; inked[#inked + 1] = yt; inked[#inked + 1] = bx1
+          inked[#inked + 1] = max(yb, yt + 3)
+          ic[#ic + 1] = cc
         else
-          if yl > yh then
-            rr[#rr + 1] = cx; rr[#rr + 1] = yh; rr[#rr + 1] = cx + 1; rr[#rr + 1] = yl; rc[#rc + 1] = cc
-          end
           rr[#rr + 1] = bx0; rr[#rr + 1] = yt; rr[#rr + 1] = bx1; rr[#rr + 1] = yb; rc[#rc + 1] = cc
         end
         g.candles = g.candles + 1
       end
       calls[#calls + 1] = {D.rects, rr, rc}
-      if #hollow > 0 then calls[#calls + 1] = {D.rects, hollow, 0, {outline = upC, outlineWidth = 1}} end
-      g.rects, g.hollow = #rr // 4, #hollow // 4
+      if #inked > 0 then
+        calls[#calls + 1] = {D.rects, inked, ic, {outline = col(P.black, 1, am), outlineWidth = 1}}
+      end
+      g.rects, g.inked = #rr // 4, #inked // 4
     elseif style == "ohlc" then
       local rr, rc = {}, {}
       local tick = max(1, half)
@@ -741,7 +760,7 @@ do
       if #pts == 2 then pts[3], pts[4] = pts[1] + 1, pts[2] end
       if style == "mountain" then
         local tri = {}
-        local top, bot = col(P.amber, 0.42, am), col(P.amber, 0.03, am)
+        local top, bot = col(P.amber, 0.5, am), col(P.amber, 0.06, am)
         local base = ppy1
         for k = 1, #pts - 3, 2 do
           local xa, ya, xb, yb = pts[k], pts[k + 1], pts[k + 2], pts[k + 3]
@@ -814,8 +833,13 @@ do
       local ty0 = floor(g.lastY - th / 2)
       local tx0, tx1, ty1 = px1 + 5, floor(x1), ty0 + th
       local c = col(P.amber, 1, am)
-      g.tag = {tx0, ty0, c, tx1, ty0, c, tx1, ty1, c, tx0, ty0, c, tx1, ty1, c, tx0, ty1, c,
-        px1, ty0 + th / 2, c, tx0, ty0, c, tx0, ty1, c}
+      -- the same shape 2 px larger in black under it is its outline (one call for both)
+      local k = col(P.black, 1, am)
+      local ox0, oy0, ox1, oy1, my = tx0 - 2, ty0 - 2, tx1, ty1 + 2, ty0 + th / 2
+      g.tag = {ox0, oy0, k, ox1, oy0, k, ox1, oy1, k, ox0, oy0, k, ox1, oy1, k, ox0, oy1, k,
+        px1 - 3, my, k, ox0, oy0, k, ox0, oy1, k,
+        tx0, ty0, c, tx1 - 2, ty0, c, tx1 - 2, ty1, c, tx0, ty0, c, tx1 - 2, ty1, c, tx0, ty1, c,
+        px1, my, c, tx0, ty0, c, tx0, ty1, c}
       g.tagY = ty0
     end
     g.Y, g.X = Y, X
@@ -1018,7 +1042,12 @@ do
     -- the box sits in the top corner away from the cursor
     local bx = (cx - g.px0 < (g.px1 - g.px0) / 2) and (g.px1 - w - 6) or (g.px0 + 6)
     local by = g.py0 + 6
-    hudRect(bx, by, bx + w, by + h, col(P.bg, 0.92, am))
+    if SKIN.nine then
+      count(false)
+      SKIN.nine("tooltip", bx, by, bx + w, by + h, {a = am})
+    else
+      hudRect(bx, by, bx + w, by + h, col(P.bg, 0.92, am))
+    end
     for k, s in ipairs(lines) do
       local c = P.white
       if k == 1 then c = P.amber
@@ -1084,8 +1113,14 @@ do
       count(false)
       SKIN.inputRegion(opts.region, g.px0, g.py0, g.px1, g.py1, {cursor = "arrow"})
     end
+    -- the screen: a dark well in an ink line, the data clipped inside the line
+    if SKIN.nine then
+      count(false)
+      SKIN.nine("screen", g.px0, g.py0, g.px1, g.py1, {a = ch.alpha})
+    end
     count(false)
-    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0, g.py0, g.px1, g.py1) end
+    local e = g.edge or 0
+    if SKIN.D.hudClip then SKIN.D.hudClip(g.px0 + e, g.py0 + e, g.px1 - e, g.py1 - e) end
     drawCached(g)
     if SKIN.D.hudClipEnd then SKIN.D.hudClipEnd() end
     count(false)

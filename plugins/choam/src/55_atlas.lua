@@ -12,9 +12,10 @@ do
     panels = {
       file = "textures/ui/panels.png",
       w = 1024,
-      h = 396,
+      h = 528,
       rects = {
-        frame = {x = 258, y = 0, w = 256, h = 260, l = 56, t = 56, r = 68, b = 72, pad = {l = 12, t = 12, r = 24, b = 28}},
+        frame = {x = 258, y = 0, w = 256, h = 260, l = 50, t = 50, r = 62, b = 66, pad = {l = 12, t = 12, r = 24, b = 28}},
+        frame_on = {x = 516, y = 0, w = 256, h = 260, l = 50, t = 50, r = 62, b = 66, pad = {l = 12, t = 12, r = 24, b = 28}},
         frame_title = {
           x = 0,
           y = 0,
@@ -27,15 +28,20 @@ do
           pad = {l = 12, t = 12, r = 24, b = 28},
           bar = 68,
         },
-        tooltip = {x = 516, y = 0, w = 236, h = 180, l = 44, t = 44, r = 56, b = 60, pad = {l = 12, t = 12, r = 24, b = 28}},
-        toast = {x = 754, y = 0, w = 256, h = 160, l = 48, t = 48, r = 60, b = 64, pad = {l = 12, t = 12, r = 24, b = 28}},
-        well = {x = 0, y = 282, w = 192, h = 112, l = 34, t = 34, r = 34, b = 76, pad = {l = 6, t = 6, r = 6, b = 10}},
-        tab = {x = 360, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
-        tab_on = {x = 534, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
-        chip = {x = 194, y = 282, w = 164, h = 88, l = 40, t = 36, r = 52, b = 50, pad = {l = 12, t = 12, r = 24, b = 28}},
-        tape = {x = 708, y = 282, w = 64, h = 64, l = 16, t = 20, r = 16, b = 20, pad = {l = 4, t = 4, r = 4, b = 4}},
-        scrollbar = {x = 774, y = 282, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
-        scrollbar_thumb = {x = 800, y = 282, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
+        tooltip = {x = 774, y = 0, w = 236, h = 180, l = 44, t = 44, r = 56, b = 60, pad = {l = 12, t = 12, r = 24, b = 28}},
+        toast = {x = 214, y = 282, w = 256, h = 160, l = 48, t = 48, r = 60, b = 64, pad = {l = 12, t = 12, r = 24, b = 28}},
+        well = {x = 472, y = 282, w = 192, h = 112, l = 34, t = 34, r = 34, b = 76, pad = {l = 6, t = 6, r = 6, b = 10}},
+        screen = {x = 0, y = 282, w = 212, h = 176, l = 40, t = 40, r = 40, b = 44, pad = {l = 6, t = 6, r = 6, b = 10}},
+        tab = {x = 832, y = 282, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
+        tab_on = {x = 0, y = 460, w = 172, h = 66, l = 40, t = 30, r = 40, b = 34, pad = {l = 6, t = 6, r = 6, b = 0}},
+        pill = {x = 300, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        pill_hover = {x = 406, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        pill_on = {x = 512, y = 460, w = 104, h = 56, l = 28, t = 26, r = 28, b = 28, pad = {l = 4, t = 4, r = 4, b = 8}},
+        band = {x = 618, y = 460, w = 100, h = 44, l = 18, t = 18, r = 18, b = 18, pad = {l = 2, t = 2, r = 2, b = 2}},
+        chip = {x = 666, y = 282, w = 164, h = 88, l = 40, t = 36, r = 52, b = 50, pad = {l = 12, t = 12, r = 24, b = 28}},
+        tape = {x = 174, y = 460, w = 72, h = 64, l = 24, t = 24, r = 24, b = 24, pad = {l = 4, t = 4, r = 4, b = 4}},
+        scrollbar = {x = 248, y = 460, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
+        scrollbar_thumb = {x = 274, y = 460, w = 24, h = 64, l = 12, t = 14, r = 12, b = 14, pad = {l = 6, t = 6, r = 6, b = 6}},
       },
     },
     keys = {
@@ -106,7 +112,7 @@ do
   }
   SKIN.fonts = {
     mono = {png = "fonts/mono.png", json = "fonts/mono.json", size = 16, w = 512, h = 500},
-    mono_s = {png = "fonts/mono_s.png", json = "fonts/mono_s.json", size = 12, w = 512, h = 312},
+    body = {png = "fonts/body.png", json = "fonts/body.json", size = 16, w = 512, h = 600},
     tag = {png = "fonts/tag.png", json = "fonts/tag.json", size = 22, w = 512, h = 836},
     display = {png = "fonts/display.png", json = "fonts/display.json", size = 30, w = 1024, h = 1000},
   }

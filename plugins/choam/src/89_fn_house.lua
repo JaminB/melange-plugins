@@ -229,7 +229,7 @@ do
       end
       local id = "house." .. panel.i .. "." .. slot
       SKIN.rect(x0, y + rowH - 2 * s, x1, y + rowH - 1 * s, C.grid, 1)
-      SKIN.text(x0 + cols.sym * s, y, h.sym, 22 * s, C.amber, {kind = "tag", vcenter = rowH})
+      SKIN.text(x0 + cols.sym * s, y, h.sym, 22 * s, C.amber, {kind = "head", vcenter = rowH})
       SKIN.text(x0 + (cols.price + 70) * s, y, U.fmtNum(h.last, 0), 22 * s, C.white,
         {kind = "display", vcenter = rowH, align = "right"})
       SKIN.text(x0 + (cols.chg + 60) * s, y, chg == 0 and "0" or string.format("%+d", chg), 16 * s, rgb,

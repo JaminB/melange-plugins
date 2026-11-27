@@ -165,11 +165,11 @@ do
   local r = callsOf(calls, "hudRects")[1]
   eq(#r.args[1] // 4, 64, "all cells in one hudRects call")
   eq(#r.args[2], 64, "a colour for each")
-  -- colour scale: green above 0, red below, black at 0, saturating at max
+  -- colour scale: green above 0, red below, the panel's dark teal at 0, saturating at max
   local gr, rd, z = CHART.divRgb(1, 1), CHART.divRgb(-1, 1), CHART.divRgb(0, 1)
   check((gr >> 8) & 255 > (gr >> 16) and (gr >> 8) & 255 > (gr & 255), "positive is green")
   check((rd >> 16) > ((rd >> 8) & 255), "negative is red")
-  check((z >> 16) < 40 and ((z >> 8) & 255) < 40, "zero is near black")
+  check((z >> 16) < 60 and ((z >> 8) & 255) < 110 and (z & 255) > (z >> 16), "zero is the neutral dark teal")
   eq(CHART.divRgb(5, 1), CHART.divRgb(1, 1), "the scale saturates at max")
   eq(CHART.divRgb(nil, 1), CHART.divRgb(0, 1), "a missing value is neutral")
   -- the legend: a gradient (triangles) and its three labels
@@ -236,7 +236,7 @@ do
   local dashedCalls = 0
   for _, c in ipairs(callsOf(calls, "hudSegments")) do
     local cc = c.args[2]
-    if cc == 0xA6B0B8FF or cc == 0x8A949CFF or cc == 0x6C7780FF then
+    if cc == 0xC9DDE2FF or cc == 0x9FBCC4FF or cc == 0x7A9BA5FF then
       dashedCalls = dashedCalls + 1
     end
   end

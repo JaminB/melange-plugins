@@ -119,10 +119,10 @@ do
       drawRow(i, x0, ry, rx1, ry + rowH)
     end
     if bar then
-      SKIN.nine("scrollbar", x1 - 10 * s, y0, x1 - 2 * s, y1)
-      local th = math.max(20 * s, (y1 - y0) * visible / n)
+      SKIN.nine("scrollbar", x1 - 11 * s, y0, x1 - 1 * s, y1)
+      local th = math.max(24 * s, (y1 - y0) * visible / n)
       local ty = y0 + (y1 - y0 - th) * (maxTop > 0 and panel.scroll / maxTop or 0)
-      SKIN.nine("scrollbar_thumb", x1 - 10 * s, ty, x1 - 2 * s, ty + th)
+      SKIN.nine("scrollbar_thumb", x1 - 11 * s, ty, x1 - 1 * s, ty + th)
     end
     return panel.scroll + 1
   end
@@ -143,11 +143,18 @@ do
   function FN.message(x0, y0, x1, y1, text, rgb, sub)
     local s = SKIN.s
     local cy = (y0 + y1) / 2
-    SKIN.text((x0 + x1) / 2, cy - 22 * s, text, 16 * s, rgb or C.amber,
-      {align = "center", maxWidth = x1 - x0 - 20 * s})
+    -- the mark over the words, when there is room: an empty panel still looks like CHOAM
+    if y1 - y0 > 150 * s and SHELL.drawMark then
+      local mk = 46 * s
+      local base = SKIN.alpha
+      SKIN.alpha = base * 0.85
+      SHELL.drawMark((x0 + x1) / 2 - mk / 2, cy - 32 * s - mk, mk)
+      SKIN.alpha = base
+    end
+    SKIN.text((x0 + x1) / 2, cy - 28 * s, text, 20 * s, rgb or C.amber,
+      {kind = "head", align = "center", maxWidth = x1 - x0 - 20 * s})
     if sub then
-      SKIN.text((x0 + x1) / 2, cy + 4 * s, sub, 12 * s, C.off, {kind = "mono_s", align = "center",
-        maxWidth = x1 - x0 - 20 * s})
+      SKIN.text((x0 + x1) / 2, cy + 4 * s, sub, 13 * s, C.white, {align = "center", maxWidth = x1 - x0 - 20 * s})
     end
   end
 
@@ -201,7 +208,7 @@ do
   local function drawHelpTopic(panel, sp, x0, y0, x1, y1)
     local s = SKIN.s
     local y = y0 + 4 * s
-    SKIN.text(x0, y, sp.name .. "  " .. (sp.title or ""), 22 * s, C.white, {kind = "tag", maxWidth = x1 - x0})
+    SKIN.text(x0, y, sp.name .. "  " .. (sp.title or ""), 22 * s, C.cream, {kind = "head", maxWidth = x1 - x0})
     y = y + 34 * s
     local lines = {
       {"What", sp.desc or ""},

@@ -200,28 +200,30 @@ do
     if now() - t.since < TIP_DELAY or W.mx == nil then return end
     local s = SKIN.s
     local size = 14 * s
-    local tw = SKIN.measure(t.text, size, "mono")
-    local w, h = tw + 24 * s, 30 * s
     local Wd, Hd = LAYOUT.windowSize()
+    -- a long tip (a story's address) is cut with an ellipsis instead of running off the window
+    local tw = math.min(SKIN.measure(t.text, size), Wd * 0.6)
+    local w, h = tw + 28 * s, 34 * s
     local x0 = U.clamp(W.mx + 14 * s, 4 * s, Wd - w - 4 * s)
     local y0 = W.my + 22 * s
     if y0 + h > Hd - 4 * s then y0 = W.my - h - 8 * s end
     SKIN.nine("tooltip", x0, y0, x0 + w, y0 + h)
-    SKIN.text(x0 + 12 * s, y0, t.text, size, C.cyan, {vcenter = h})
+    SKIN.text(x0 + 14 * s, y0 - s, t.text, size, C.cream, {vcenter = h, maxWidth = tw + 2})
     tipShown = t.text
   end
   function W.tooltipShown() return tipShown end
 
   ---------------------------------------------------------------- buttons
 
-  -- A keycap: colour "yellow" | "red" | "green" | "grey", with a label. o: {enabled, tip, size}. Returns true when
+  -- A keycap: colour "yellow" | "red" | "green" | "grey", with a label. o: {enabled, tip, size, sub = a second line
+  -- under the label}. Returns true when
   -- clicked (and enabled); a disabled key still shows its tooltip.
   function W.key(id, color, x0, y0, x1, y1, label, o)
     local enabled = not (o and o.enabled == false)
     W.region(id, x0, y0, x1, y1, enabled and "hand" or "arrow")
     local st = W.state(id, x0, y0, x1, y1, enabled)
     if o and o.lit and st == "normal" then st = "hover" end
-    SKIN.key(color, st, x0, y0, x1, y1, label, {size = o and o.size})
+    SKIN.key(color, st, x0, y0, x1, y1, label, {size = o and o.size, sub = o and o.sub})
     if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
     local c = W.clicked(id)
     return enabled and c ~= nil
@@ -244,10 +246,10 @@ do
     local enabled = not (o and o.enabled == false)
     W.region(id, x0, y0, x1, y1)
     local st = W.state(id, x0, y0, x1, y1, enabled)
-    SKIN.nine(st == "hover" and "tab_on" or "tab", x0, y0, x1, y1, {a = st == "off" and 0.5 or 1})
-    SKIN.text((x0 + x1) / 2, y0, label, (o and o.size) or (y1 - y0) * 0.5,
-      st == "hover" and C.keyInk or (enabled and C.white or C.off),
-      {kind = "tag", align = "center", vcenter = y1 - y0, maxWidth = x1 - x0 - 8})
+    SKIN.nine(st == "hover" and "pill_hover" or "pill", x0, y0, x1, y1, {a = st == "off" and 0.5 or 1})
+    SKIN.text((x0 + x1) / 2, y0 - SKIN.s, label, (o and o.size) or (y1 - y0) * 0.56,
+      st == "hover" and C.pure or (enabled and C.white or C.off),
+      {kind = "head", align = "center", vcenter = y1 - y0, maxWidth = x1 - x0 - 8})
     if o and o.tip then W.tooltip(id, x0, y0, x1, y1, o.tip) end
     local c = W.clicked(id)
     return enabled and c ~= nil
@@ -372,11 +374,12 @@ do
     local h = y1 - y0
     local size = (o and o.size) or math.max(12 * s, math.floor(h * 0.5 + 0.5))
     SKIN.nine("well", x0, y0, x1, y1)
-    local px = x0 + 10 * s
-    SKIN.text(px, y0, ">", size, C.cyan, {vcenter = h})
-    local tx0 = px + SKIN.measure("> ", size)
+    local px = x0 + 12 * s
+    -- the typed line stays in the mono face and amber: the terminal's own accent inside the cartoon frame
+    SKIN.text(px, y0, ">", size, C.cyan, {kind = "mono", vcenter = h})
+    local tx0 = px + SKIN.measure("> ", size, "mono")
     local inner = x1 - 10 * s - tx0
-    local cx = SKIN.measure(st.text:sub(1, st.caret), size)
+    local cx = SKIN.measure(st.text:sub(1, st.caret), size, "mono")
     st.scroll = st.scroll or 0
     if cx - st.scroll > inner then st.scroll = cx - inner end
     if cx - st.scroll < 0 then st.scroll = cx end
@@ -384,16 +387,16 @@ do
     SKIN.clip(tx0 - 2 * s, y0, x1 - 6 * s, y1)
     local tx = tx0 - st.scroll
     if st.text == "" and o and o.placeholder and not o.focused then
-      SKIN.text(tx0, y0, o.placeholder, size, C.off, {vcenter = h})
+      SKIN.text(tx0, y0, o.placeholder, size, C.off, {kind = "mono", vcenter = h})
     else
-      SKIN.text(tx, y0, st.text, size, C.amber, {vcenter = h})
+      SKIN.text(tx, y0, st.text, size, C.amber, {kind = "mono", vcenter = h})
       if o and o.hint and o.hint ~= "" then
-        SKIN.text(tx + SKIN.measure(st.text, size) + 8 * s, y0, o.hint, size, C.off, {vcenter = h})
+        SKIN.text(tx + SKIN.measure(st.text, size, "mono") + 8 * s, y0, o.hint, size, C.off, {kind = "mono", vcenter = h})
       end
     end
     if o and o.focused then SKIN.redrawIn(530 - U.now() % 530) end
     if o and o.focused and math.floor(U.now() / 530) % 2 == 0 then
-      SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 2 * s), y1 - h * 0.2, C.amber)
+      SKIN.rect(tx + cx, y0 + h * 0.2, tx + cx + math.max(2, 3 * s), y1 - h * 0.2, C.amber)
     end
     SKIN.clipEnd()
   end
