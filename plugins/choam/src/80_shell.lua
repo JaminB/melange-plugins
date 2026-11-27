@@ -375,18 +375,25 @@ do
   -- pointer): a line with text is cleared and the input taken back; an empty line closes the terminal.
   -- More key events in one frame than a person types: the game's own key messages. The attract demo sends its control
   -- letters, "adwsqerfzx[]oiqevb" and a Tab, as it starts and again as it ends and the menu comes back (gt-ch-1 and
-  -- fx-ch saw them land in the line right after the demo was left, when no match runs any more). A person, even a fast
-  -- one, sends a few events a frame; keys the debug hook injects are not counted. Checked while a match runs and for
-  -- EDGE_MS after one starts or ends (the terminal may have been closed over the change and opened again since).
-  SHELL.BURST = 12
-  SHELL.EDGE_MS = 5000
+  -- fx-ch saw them land in the line while the scene loaded and long after the demo was left, so this is checked at
+  -- every moment, not only around a match edge). A person sends a few events a frame; more than BURST in one frame, or
+  -- in WINDOW_MS across frames, is the game. Keys the debug hook injects are not counted.
+  SHELL.BURST = 14
+  SHELL.WINDOW_MS = 100
+  local recent = {}   -- {at, n} of the last frames' real key events
   local function gameBurst(q)
-    if not (LAYOUT.inMatch() or U.now() - (SHELL._matchEdgeAt or -1e9) < SHELL.EDGE_MS) then return false end
     local n = 0
     for _, e in ipairs(q) do
-      if (e.kind == "char" or e.kind == "key") and not e.injected then n = n + 1 end
+      if (e.kind == "char" or (e.kind == "key" and e.down ~= false)) and not e.injected then n = n + 1 end
     end
-    return n > SHELL.BURST
+    local now = U.now()
+    local total, keep = n, {}
+    for _, r in ipairs(recent) do
+      if now - r.at < SHELL.WINDOW_MS then keep[#keep + 1] = r; total = total + r.n end
+    end
+    if n > 0 then keep[#keep + 1] = {at = now, n = n} end
+    recent = keep
+    return total > SHELL.BURST
   end
   SHELL.gameBurst = gameBurst
 
@@ -395,7 +402,8 @@ do
     if view ~= "open" or paused then return end
     if gameBurst(q) then
       U.dlog("dropped a burst of", #q, "key events from the game")
-      W.muteKeys(300)   -- and the tail of it, should it spill into the next frame
+      recent = {}
+      W.muteKeys(400)   -- and the tail of it, should it spill into the next frame
       return
     end
     local p = panels[active]

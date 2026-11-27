@@ -41,9 +41,15 @@ local function boot(o)
   return wum, mock, ns, env
 end
 
+-- A person's typing: a couple of keys a frame at about 40 a second (more than a dozen in a quarter second is read as
+-- the game's own burst).
 local function typeLine(mock, text)
-  mock.type(text)
-  mock.frame()
+  local i = 1
+  while i <= #text do
+    mock.type(text:sub(i, i + 1))
+    mock.frame(0.05)
+    i = i + 2
+  end
 end
 
 ---------------------------------------------------------------- the menu: chip, hotkey, typing HELP, Esc
@@ -385,9 +391,18 @@ do
   mock.type("	")
   mock.frame()
   check(SHELL.panel().line.text == before, "the burst as the demo ends is dropped too (" .. SHELL.panel().line.text .. ")")
+  -- long after any scene edge, spread over two frames a few ms apart (the loading scene of a demo restart)
+  mock.frame(30)
+  local before2 = SHELL.panel().line.text
+  mock.type("adwsqerfzx")
+  mock.frame(0.008)
+  mock.type("[]oiqevb")
+  mock.frame(0.008)
+  check(not SHELL.panel().line.text:find("oiqevb", 1, true), "the tail of a burst spread over two frames is dropped at any time (" .. SHELL.panel().line.text .. ")")
+  before2 = SHELL.panel().line.text
   mock.frame(0.4)
   typeLine(mock, "y")
-  check(SHELL.panel().line.text == before .. "y", "and typing works right after")
+  check(SHELL.panel().line.text == before2 .. "y", "and typing works right after")
   mock.frame(0.9)
   -- keys that arrive while closed are never replayed on the next open
   mock.key("ESCAPE")
