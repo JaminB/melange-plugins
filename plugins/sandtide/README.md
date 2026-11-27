@@ -41,7 +41,9 @@ below). It is Standard with:
 - **The curse.** At the end of the turn in which a team's glass empties, every alive worm of that team that is at rest
   and below the line has its tail turned to sand and is anchored where it stands. Only that team is touched; the others
   are cursed when their own glasses empty. The camera tours each newly cursed worm (about 3.5 s each) before the next
-  turn starts. When no worm is below the line, the sands spare the team and play goes straight on. Only a worm at rest
+  turn starts, with the game's own HUD out of the picture. If another mod's cut-scene holds the camera at that moment
+  (Kindjal's Grave Spade execution), the tour's effects and captions play on and the tour takes the camera as soon as it
+  is free. When no worm is below the line, the sands spare the team and play goes straight on. Only a worm at rest
   is cursed: one still jumping, vaulting, flying, sliding or on a rope or jetpack at that moment is spared (it would
   otherwise be pinned in mid-air).
 - **Hungry sand** (on by default). After a team's glass is empty, the check runs again at each of its later turn ends,
@@ -187,12 +189,18 @@ Sandtide from everyone else, and the host refuses the match.
 
 ## Credits
 
-External assets (CC0, no attribution required; credited anyway):
+External assets:
 
 | Used in | Source | Author | Licence |
 | --- | --- | --- | --- |
 | `mod/textures/sand_albedo.png`, `mod/textures/sand_normal.png` | [Ground 097](https://ambientcg.com/a/Ground097) (colour and OpenGL normal maps, 1K-JPG), reduced to 512 px, local contrast and grain added | ambientCG (Lennart Demes) | [CC0 1.0](https://docs.ambientcg.com/license/) |
 | `mod/textures/cracks.png` | [Ground 031](https://ambientcg.com/a/Ground031) (displacement map, 1K-JPG), turned into a crack mask and reduced to 512 px | ambientCG (Lennart Demes) | [CC0 1.0](https://docs.ambientcg.com/license/) |
+
+| `mod/fonts/display.png`, `mod/fonts/display.json` | [Lilita One](https://github.com/google/fonts/tree/main/ofl/lilitaone), baked into an outlined bitmap atlas by `tools/make_font.py` and named "Sandtide Display" (Lilita One reserves its font name) | Juan Montoreano | [SIL OFL 1.1](mod/fonts/OFL.txt) |
+
+The ambientCG maps are CC0 (no attribution required; credited anyway). The HUD's text face is a **derived asset**: the
+atlas holds printable ASCII only, and the font's licence ships in `mod/fonts/OFL.txt`. Without the two font files
+Sandtide falls back to Melange's built-in face.
 
 Everything else is original work made by the scripts in `tools/`, under this plugin's MIT licence:
 

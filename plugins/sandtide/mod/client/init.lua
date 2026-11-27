@@ -393,6 +393,28 @@ function TX.get(name, opts)
     return nil
 end
 
+-- The HUD's display face (mod/fonts/display.*: "Sandtide Display", baked by tools/make_font.py; white glyphs with a black
+-- outline, the hudText colour tints the fill). Loaded once; without it (the files missing) the built-in face is used.
+function TX.font()
+    if TX.fontId ~= nil then return TX.fontId or nil end
+    TX.fontId = false
+    if wum.draw.font then
+        local ok, id, why = pcall(wum.draw.font, "fonts/display.png", "fonts/display.json")
+        if ok and id then TX.fontId = id
+        else U.warn("sandtide: the display font did not load: " .. tostring(ok and why or id)) end
+    end
+    return TX.fontId or nil
+end
+-- The width of `str` drawn by HG.text at `size`.
+function TX.textW(str, size)
+    local f = TX.font()
+    if f and wum.draw.textSize then
+        local ok, w = pcall(wum.draw.textSize, str, size, { font = f })
+        if ok and type(w) == "number" then return w end
+    end
+    return #str * size * 0.52
+end
+
 -- Audio. wum.audio has no volume control on a playing voice, so a loop is started and stopped whole. The rules:
 --   * Loops play only under the curse: the tour's drone and wind (the director), and a faint pour in the last 10 s
 --     of the hourglass. Each has one key, so it never plays twice; each carries a deadline and an owner check, and
@@ -773,7 +795,20 @@ function HG.img(name, rect, x0, y0, s, a, rgb)
         U.col(rgb or 0xFFFFFF, a))
 end
 
+-- Text centred on (cx, cy). With the display face: one draw, the outline baked in, a soft drop shadow (the engine's own
+-- HUD text is outlined and shadowed the same way). `glow` only applies to the built-in face.
 function HG.text(cx, cy, str, size, rgb, a, glow)
+    if a <= 0.003 then return end
+    local f = TX.font()
+    if f then
+        HG.topt = HG.topt or { font = f, align = "center", shadowOffset = { 0, 0 } }
+        local o = HG.topt
+        o.font, o.shadow = f, U.col(0x000000, 0.5 * a)
+        o.shadowOffset[1], o.shadowOffset[2] = size * 0.045, size * 0.07
+        -- the line's top is the capitals' top (outline included): 48 of the 56 atlas px a size unit stands for
+        pcall(wum.draw.hudText, cx, cy - size * 0.43, str, U.col(rgb, a), size, o)
+        return
+    end
     local w = #str * size * 0.52
     local x, y = cx - w / 2, cy - size * 0.55
     local o = max(1, size * 0.06)
@@ -891,6 +926,7 @@ function HG.update()
     HG.flash = HG.flash * exp(-G.dt * 5)
 end
 
+HG.PLATE = 27      -- the plate's text size (HUD px at 1080p and size 1)
 function HG.draw()
     if HG.state == "hidden" or not G.m then return end
     -- The pills, the water gauge and the hints hang off the glass's own place, so the beat's pop does not move them.
@@ -964,7 +1000,7 @@ function HG.draw()
                 rgb = COLS.bone
             end
         end
-        HG.text(x0 + 64 * s, y0 + 210 * s, txt, 22 * s, rgb, a, glow)
+        HG.text(x0 + 64 * s, y0 + 210 * s, txt, HG.PLATE * s, rgb, a, glow)
     else
         -- A spent glass: the broken frame on its spilled sand, the plate saying SPENT.
         HG.img("hud/hg_frame", R.full, x0, y0, s, a)
@@ -982,9 +1018,9 @@ function HG.draw()
         local pulse = 0.5 + 0.5 * sin(G.now * 1.6)
         HG.img("hud/hg_plate_glow", R.plate, x0, y0, s, a * (0.2 + 0.1 * pulse), tc)
         if st == "shatter" then
-            HG.text(x0 + 64 * s, y0 + 210 * s, "0:00", 22 * s, COLS.red, a, COLS.red)
+            HG.text(x0 + 64 * s, y0 + 210 * s, "0:00", HG.PLATE * s, COLS.red, a, COLS.red)
         else
-            HG.text(x0 + 64 * s, y0 + 210 * s, "SPENT", 20 * s, COLS.sand, a, COLS.ember)
+            HG.text(x0 + 64 * s, y0 + 210 * s, "SPENT", (HG.PLATE - 4) * s, COLS.sand, a, COLS.ember)
         end
         if HN.setting("hungry", true) then
             HG.img("hud/pill_glyph_hungry", { 0, 0, 32, 32 }, x0 + 104 * s, y0 + 200 * s, s * 0.75, a * 0.8, COLS.ember)
@@ -1107,6 +1143,9 @@ end
 -- The team pills: one per team in the match, in the team's colour, the shown team's larger and glowing. Empty: a
 -- cracked glass and a red 0:00. Cursed: a sand skull.
 local PLR, GLR = { 0, 0, 128, 44 }, { 0, 0, 32, 32 }
+PL.K = 1.6
+-- The height of the row of pills over the glass (the shown team's pill is the tallest), in the glass's scale units.
+function PL.rowH() return 22 * PL.K * 1.25 end
 function U.mix(a, b, t)
     local function ch(sh) return floor(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t + 0.5) end
     return (ch(16) << 16) | (ch(8) << 8) | ch(0)
@@ -1114,7 +1153,7 @@ end
 
 function PL.draw(x0, y0, s0, a)
     if a <= 0.01 then return end
-    local s = s0 * 1.2     -- the pills are a little larger than the art's nominal size, so their text reads at 720p
+    local s = s0 * PL.K    -- well over the art's nominal size: the pills are the chess clock, read at a glance at 720p
     local ks = {}
     for k = 0, 3 do if TM.c[k] then ks[#ks + 1] = k end end
     if #ks == 0 then return end
@@ -1143,7 +1182,7 @@ function PL.draw(x0, y0, s0, a)
         if spent then glyph, grgb, trgb = "hud/pill_glyph_skull", COLS.sand, COLS.sand
         elseif empty then glyph, grgb, trgb = "hud/pill_glyph_crack", COLS.red, COLS.red end
         HG.img(glyph, GLR, x + 6 * s * ps, y + 3 * s * ps, s * ps, pa, grgb)
-        HG.text(x + 43 * s * ps, y + 11.5 * s * ps, U.mmss(ms), 15 * s * ps, trgb, pa)
+        HG.text(x + 42.5 * s * ps, y + 11.2 * s * ps, U.mmss(ms), 15.5 * s * ps, trgb, pa)
         x = x + w + gap
     end
 end
@@ -1178,7 +1217,7 @@ function WG.draw(x0, y0, s, a)
     local da = a * (flood and (0.85 + 0.15 * sin(G.now * 3)) or 1)
     HG.img(HGN.drop[i0], R.drop, ox, oy + bob, sg, da)
     if f > 0.01 and i0 < 8 then HG.img(HGN.drop[i0 + 1], R.drop, ox, oy + bob, sg, da * f) end
-    HG.text(px + 24 * sg, py + 64 * sg + 10 * s, flood and "RISING" or U.mmss(wl), (flood and 13 or 15) * s, COLS.water, a,
+    HG.text(px + 24 * sg, py + 64 * sg + 13 * s, flood and "RISING" or U.mmss(wl), (flood and 17 or 20) * s, COLS.water, a,
         COLS.deep)
 end
 
@@ -1221,24 +1260,25 @@ function HN.draw(x0, y0, s, a)
     local k = HN.k * a
     if k <= 0.01 then return end
     local txt = arm and "Aim to choose  |  JUMP to tear  |  BACKFLIP to stop" or "JUMP to tear free"
-    local tw = #txt * 19 * s * 0.52
+    local ts = 25 * s
+    local tw = TX.textW(txt, ts)
     local cx = x0 + 64 * s
-    local bot = y0 - 4 * s - 33 * s - 8 * s
-    local top = bot - 26 * s
+    local bot = y0 - 4 * s - PL.rowH() * s - 9 * s
+    local top = bot - 36 * s
     local pulse = 0.5 + 0.5 * sin(G.now * 4)
     pcall(wum.draw.hudRect, cx - tw / 2 - 16 * s, top, cx + tw / 2 + 16 * s, bot, U.col(0x120904, 0.72 * k), true)
     pcall(wum.draw.hudLine, cx - tw / 2 - 16 * s, bot, cx + tw / 2 + 16 * s, bot, U.col(COLS.amber, (0.5 + 0.3 * pulse) * k), 2 * s)
-    HG.text(cx, (top + bot) / 2, txt, 19 * s, arm and COLS.amber or COLS.bone, k, arm and COLS.ember or nil)
+    HG.text(cx, (top + bot) / 2, txt, ts, arm and COLS.amber or COLS.bone, k, arm and COLS.ember or nil)
     if not arm then return end
     -- The window's time: a ring at the banner's left end, emptying over the window (4 s).
     local frac = U.sat((arm.tick + arm.win - G.tick) / max(1, arm.win))
-    local rx, ry, rr = cx - tw / 2 - 30 * s, (top + bot) / 2, 9 * s
+    local rx, ry, rr = cx - tw / 2 - 36 * s, (top + bot) / 2, 12 * s
     local n, segs = 24, 24
     for i = 0, n - 1 do
         local a0, a1 = -pi / 2 + i / n * 2 * pi, -pi / 2 + (i + 1) / n * 2 * pi
         local on = (i + 0.5) / segs <= frac
         pcall(wum.draw.hudLine, rx + cos(a0) * rr, ry + sin(a0) * rr, rx + cos(a1) * rr, ry + sin(a1) * rr,
-            U.col(on and COLS.amber or COLS.shadow, (on and 0.95 or 0.5) * k), 2.2 * s)
+            U.col(on and COLS.amber or COLS.shadow, (on and 0.95 or 0.5) * k), 3.2 * s)
     end
     -- The fan beside the worm.
     local w = G.byslot[slot]
@@ -1249,10 +1289,11 @@ function HN.draw(x0, y0, s, a)
             local lit = HN.band(w.aim)
             for i, name in ipairs(HN.TECH) do
                 local on = i == lit
-                local yy = sy - 60 * s + (i - 1) * 26 * s
-                local ox = sx + 40 * s + (on and 6 * s or 0)
-                pcall(wum.draw.hudRect, ox - 4 * s, yy - 11 * s, ox + 76 * s, yy + 11 * s, U.col(on and 0x3A2208 or 0x120904, (on and 0.85 or 0.55) * k), true)
-                HG.text(ox + 36 * s, yy, name, 17 * s, on and COLS.amber or COLS.bone, (on and 1 or 0.75) * k, on and COLS.ember or nil)
+                local yy = sy - 84 * s + (i - 1) * 38 * s
+                local ox = sx + 52 * s + (on and 10 * s or 0)
+                pcall(wum.draw.hudRect, ox - 6 * s, yy - 17 * s, ox + 112 * s, yy + 17 * s, U.col(on and 0x3A2208 or 0x120904, (on and 0.88 or 0.5) * k), true)
+                if on then pcall(wum.draw.hudRect, ox - 6 * s, yy - 17 * s, ox - 1 * s, yy + 17 * s, U.col(COLS.amber, k), true) end
+                HG.text(ox + 53 * s, yy, name, (on and 27 or 23) * s, on and COLS.amber or COLS.bone, (on and 1 or 0.7) * k, on and COLS.ember or nil)
             end
         end
     end
@@ -1490,7 +1531,7 @@ function PT.spawn(kind, x, y, z, vx, vy, vz, life, size, rgb, alpha, grav, drag,
     p.on, p.kind, p.x, p.y, p.z, p.vx, p.vy, p.vz = true, kind, x, y, z, vx, vy, vz
     p.age, p.life, p.size, p.rgb, p.alpha = 0, life, size, rgb, alpha
     p.grav, p.drag, p.grow, p.mode, p.spin, p.ang = grav or 0, drag or 0, grow or 0, mode or "alpha", 0, math.random() * 6.28
-    p.tx, p.ty, p.tz, p.pull = nil, nil, nil, 0
+    p.tx, p.ty, p.tz, p.pull, p.cap = nil, nil, nil, 0, 1
     PT.n = PT.n + 1
     return p
 end
@@ -1568,6 +1609,16 @@ function PT.draw()
         end
     end
     local sprite = wum.draw.sprite
+    -- A grain is a grain of sand at any distance: its half-width on screen is held between 1.1 and 4.5 px (at 720p; a
+    -- chip, cap 2, twice that). In the cinematics' close shots the same grains used to draw 20 to 60 px long, which read
+    -- as pebbles or rice flying about; from the turn camera they were right.
+    local cpx, cpy, cpz, upp = nil, nil, nil, 0
+    if G.cam then
+        cpx, cpy, cpz = U.vx(G.cam.pos)
+        local fov = U.clamp(tonumber(G.cam.fov) or 45, 10, 120)
+        upp = 2 * math.tan(fov * pi / 360) / max(1, G.sh)        -- world units per pixel, per unit of distance
+    end
+    local pxk = G.sh / 720
     for i = 1, PT.cap do
         local p = PT.pool[i]
         if p.on then
@@ -1577,10 +1628,17 @@ function PT.draw()
             if a > 0.004 then
                 if p.kind == 1 then
                     local sp = sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz)
+                    local hw, k = p.size, 1
+                    if cpx then
+                        local dx, dy, dz = p.x - cpx, p.y - cpy, p.z - cpz
+                        local u = sqrt(dx * dx + dy * dy + dz * dz) * upp * pxk
+                        hw = U.clamp(hw, 1.1 * u, 4.5 * u * (p.cap or 1))
+                        k = hw / max(1e-3, p.size)
+                    end
                     if sp > 2 then
-                        sprite(grain, p.x, p.y, p.z, p.size, p.size + sp * 0.03, p.vx, p.vy, p.vz, U.col(p.rgb, a), p.mode)
+                        sprite(grain, p.x, p.y, p.z, hw, hw + sp * 0.03 * max(k, 0.45), p.vx, p.vy, p.vz, U.col(p.rgb, a), p.mode)
                     else
-                        sprite(grain, p.x, p.y, p.z, p.size, 0, 0, 0, 0, U.col(p.rgb, a), p.mode)
+                        sprite(grain, p.x, p.y, p.z, hw, 0, 0, 0, 0, U.col(p.rgb, a), p.mode)
                     end
                 elseif p.kind == 2 then
                     sprite(puff, p.x, p.y, p.z, p.size * (1 + p.grow * t), 0, 0, 0, 0, U.col(p.rgb, a), p.mode)
@@ -1966,7 +2024,7 @@ function DIR.reset()
     DIR.rel, DIR.wash, DIR.planCo, DIR.planned, DIR.wipe = nil, nil, nil, {}, 0
     DIR.active, DIR.mode, DIR.cam, DIR.c, DIR.h, DIR.T, DIR.seg, DIR.shots = false, nil, false, nil, nil, 0, -2, {}
     DIR.pose, DIR.from, DIR.letter, DIR.shake, DIR.waitAt, DIR.camOff = nil, nil, 0, 0, nil, false
-    DIR.lastTick, DIR.frac = nil, 0
+    DIR.lastTick, DIR.frac, DIR.busyAt = nil, 0, nil
     AU.stop("drone"); AU.stop("tourwind")
 end
 
@@ -2017,6 +2075,7 @@ function DIR.start(c, h, mode)
     DIR.active, DIR.mode, DIR.c, DIR.h, DIR.waitAt = true, mode, c, h, nil
     DIR.T, DIR.seg, DIR.shots, DIR.t0 = 0, -2, {}, G.now
     DIR.from, DIR.pose, DIR.outFrom, DIR.cur, DIR.segCut, DIR.outCut, DIR.wipe = nil, nil, nil, nil, false, false, 0
+    DIR.busyAt, DIR.ts0 = nil, HG.ts
     DIR.n = #c.slots
     DIR.total = mode == "tour" and c.holdTicks or (60 + DIR.n * 40 + 150)
     -- Tick sync: the client's tick and the hold's tick are the same clock when they agree at the start.
@@ -2063,7 +2122,8 @@ function DIR.finish()
     if DIR.cam and DIR.pose then
         local gx, gy, gz = nil, nil, nil
         if G.gcam then gx, gy, gz = U.vx(G.gcam.pos) end
-        DIR.rel = { at = G.now, ts = HG.ts, pose = DIR.pose, w = DIR.wipe or 0, gx = gx, gy = gy, gz = gz }
+        -- `ts` is the turn count when the tour began (see BRK.finish: one taken here can already be the next turn's)
+        DIR.rel = { at = G.now, ts = DIR.ts0 or HG.ts, pose = DIR.pose, w = DIR.wipe or 0, gx = gx, gy = gy, gz = gz }
     else
         DIR.wipe = 0
         if DIR.cam then pcall(wum.render.cameraOverride, nil) end
@@ -2588,8 +2648,11 @@ function DIR.update()
             local tt = U.sat(u / 3.5)
             local a = s.a + s.side * (12 * pi / 180) * U.smooth(tt)
             local d = s.d * (s.d0 - (s.d0 - 0.94) * U.smooth(tt))
+            -- a stop on a closer ring (land in the way further out) widens the lens and looks a little higher, so the
+            -- whole figure, hat included, stays inside the letterbox instead of the hat filling the frame
+            local near = s.d < 80
             target = { px = s.tx + sin(a) * d, py = s.ty + s.h * (1 - 0.1 * tt), pz = s.tz + cos(a) * d,
-                       tx = s.tx, ty = s.ty - 2, tz = s.tz, fov = 44 }
+                       tx = s.tx, ty = s.ty - (near and 0 or 2), tz = s.tz, fov = near and (s.d < 50 and 62 or 54) or 44 }
         else
             target = DIR.wide() or DIR.gamePose()
         end
@@ -2640,17 +2703,58 @@ function DIR.applyPose(pose, still)
     sp.fov = U.clamp(pose.fov or 45, 10, 120)
     local ok, res, why = pcall(wum.render.cameraOverride, sp)
     if not ok or res ~= true then
-        DIR.camOff = true
         DIR.cam = false
+        if ok and why == "busy" and DIR.active and DIR.mode == "tour" then
+            -- another mod's cut-scene holds the camera (Kindjal's Grave Spade execution at the same turn end): the tour
+            -- plays on without it and takes the camera the moment it is free
+            if not DIR.busyAt then
+                DIR.busyAt = G.now
+                U.log("sandtide: the camera is busy (another mod's cut-scene): the tour waits for it")
+            end
+            return false
+        end
+        DIR.camOff = true
         DIR.rel, DIR.wash = nil, nil
         U.warn("sandtide: camera override refused: " .. tostring(ok and why or res))
         return false
     end
+    if DIR.busyAt then
+        U.log(string.format("sandtide: the camera came free after %.1f s: the tour has it", G.now - DIR.busyAt))
+        DIR.busyAt = nil
+    end
     DIR.cam = true
+    -- the engine's HUD (name tags, team bars, the turn timer) stays out of the tour's picture, as in the break-out
+    if wum.render.hideHud and (DIR.rel or (DIR.active and DIR.mode == "tour" and (DIR.T or 0) >= 17)) then
+        pcall(wum.render.hideHud, 4)
+    end
     return true
 end
 
 -------------------------------------------------------------------------------------------------------------- banners
+-- The sand wipe over the whole screen at strength w (0..1): a haze of sand (never fully opaque: the scene stays dimly
+-- visible behind it) and large dust puffs drifting across it, so a camera cut underneath is hidden by moving dust, not by
+-- a flat card.
+function BAN.wipe(w)
+    w = U.sat(w)
+    if w <= 0.01 then return end
+    local W, H = G.sw, G.sh
+    pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, 0.8 * w), true)
+    local puff = TX.get("dust_puff")
+    if not (puff and wum.draw.hudImage) then
+        pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, 0.2 * w), true)
+        return
+    end
+    local t = G.now
+    for i = 0, 8 do
+        local r = H * (0.42 + 0.22 * U.hash(i * 7.3))
+        local sp = (0.10 + 0.14 * U.hash(i * 3.1 + 1)) * (i % 2 == 0 and 1 or -1)
+        local cx = ((U.hash(i * 5.7 + 2) + t * sp) % 1.3 - 0.15) * W
+        local cy = H * (0.12 + 0.76 * U.hash(i * 9.1 + 3)) + sin(t * 0.9 + i) * H * 0.03
+        pcall(wum.draw.hudImage, cx - r, cy - r, cx + r, cy + r, puff,
+            U.col(i % 3 == 0 and 0xF0DCAE or (i % 3 == 1 and 0xD9B67A or 0xB8935C), (0.5 + 0.2 * U.hash(i * 2.3)) * w))
+    end
+end
+
 BAN.big, BAN.cap = nil, nil
 function BAN.show(title, sub, rgb, dur, delay)
     BAN.big = { title = title, sub = sub, rgb = rgb, at = G.now + (delay or 0), dur = dur or 3 }
@@ -2674,18 +2778,30 @@ function BAN.draw()
         else
             local a = t < 0 and 0 or U.sat(t / 0.5) * U.sat((b.dur + 0.8 - t) / 0.8)
             -- A third of the way down: below the game's own turn-intro name and above the hourglass.
-            local y = H * 0.33 - (1 - U.outCubic(t / 0.8)) * 14 * s
-            local size = 46 * s
-            local tw = #b.title * size * 0.52
-            pcall(wum.draw.hudRect, W / 2 - tw * 0.62, y - 30 * s, W / 2 + tw * 0.62, y + 48 * s, U.col(0x120904, 0.72 * a), true)
-            pcall(wum.draw.hudLine, W / 2 - tw * 0.55, y + 30 * s, W / 2 + tw * 0.55, y + 30 * s, U.col(b.rgb, 0.7 * a), 2 * s)
-            HG.text(W / 2, y, b.title, size, b.rgb, a, COLS.ember)
-            if b.sub then HG.text(W / 2, y + 42 * s, b.sub, 20 * s, COLS.bone, a * 0.9) end
+            local lb = max(DIR.letter or 0, BRK.letter or 0)
+            local y = H * (0.33 - 0.125 * U.smooth(lb)) - (1 - U.outCubic(t / 0.8)) * 14 * s
+            if TX.font() then
+                -- the display face: the title lands with a small overshoot, a rule under it, the line below in bone
+                local size = 62 * s * (1 + 0.22 * (1 - U.outCubic(t / 0.22)))
+                local tw = TX.textW(b.title, 62 * s)
+                HG.text(W / 2, y, b.title, size, b.rgb, a)
+                local rw = tw * 0.5 * U.outCubic((t - 0.1) / 0.45)
+                if rw > 1 then
+                    pcall(wum.draw.hudRect, W / 2 - rw, y + 33 * s, W / 2 + rw, y + 37 * s, U.col(0x000000, 0.75 * a), true)
+                    pcall(wum.draw.hudRect, W / 2 - rw + s, y + 34 * s, W / 2 + rw - s, y + 36 * s, U.col(b.rgb, a), true)
+                end
+                if b.sub then HG.text(W / 2, y + 58 * s, b.sub, 30 * s, COLS.bone, a * U.sat((t - 0.15) / 0.3)) end
+            else
+                local size = 46 * s
+                local tw = #b.title * size * 0.52
+                pcall(wum.draw.hudRect, W / 2 - tw * 0.62, y - 30 * s, W / 2 + tw * 0.62, y + 48 * s, U.col(0x120904, 0.72 * a), true)
+                pcall(wum.draw.hudLine, W / 2 - tw * 0.55, y + 30 * s, W / 2 + tw * 0.55, y + 30 * s, U.col(b.rgb, 0.7 * a), 2 * s)
+                HG.text(W / 2, y, b.title, size, b.rgb, a, COLS.ember)
+                if b.sub then HG.text(W / 2, y + 42 * s, b.sub, 20 * s, COLS.bone, a * 0.9) end
+            end
         end
     end
-    if (DIR.wipe or 0) > 0.01 then
-        pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, U.sat(DIR.wipe)), true)
-    end
+    BAN.wipe(DIR.wipe or 0)
     if DIR.active then DIR.wipe = 0 end   -- set again by the director while a wipe runs
     local c = BAN.cap
     if c then
@@ -2695,12 +2811,18 @@ function BAN.draw()
             local y = H * 0.72
             local name = tostring(rec.name or "")
             local rgb = COLS.team[rec.team or 0] or COLS.bone
-            local size = 38 * s
-            local tw = max(#name * size * 0.52, 300 * s)
-            pcall(wum.draw.hudRect, W / 2 - tw * 0.7, y - 30 * s, W / 2 + tw * 0.7, y + 44 * s, U.col(0x0E0703, 0.5 * a), true)
-            pcall(wum.draw.hudRect, W / 2 - tw * 0.7, y - 30 * s, W / 2 - tw * 0.7 + 5 * s, y + 44 * s, U.col(rgb, 0.9 * a), true)
-            HG.text(W / 2, y, name, size, rgb, a)
-            HG.text(W / 2, y + 30 * s, "TURNED TO SAND", 18 * s, COLS.sand, a * 0.9)
+            if TX.font() then
+                -- the worm's name in its team's colour, large, "TURNED TO SAND" under it (no box: the face is outlined)
+                HG.text(W / 2, y, name, 54 * s, rgb, a)
+                HG.text(W / 2, y + 46 * s, "TURNED TO SAND", 28 * s, COLS.sand, a)
+            else
+                local size = 38 * s
+                local tw = max(#name * size * 0.52, 300 * s)
+                pcall(wum.draw.hudRect, W / 2 - tw * 0.7, y - 30 * s, W / 2 + tw * 0.7, y + 44 * s, U.col(0x0E0703, 0.5 * a), true)
+                pcall(wum.draw.hudRect, W / 2 - tw * 0.7, y - 30 * s, W / 2 - tw * 0.7 + 5 * s, y + 44 * s, U.col(rgb, 0.9 * a), true)
+                HG.text(W / 2, y, name, size, rgb, a)
+                HG.text(W / 2, y + 30 * s, "TURNED TO SAND", 18 * s, COLS.sand, a * 0.9)
+            end
         end
     end
 end
@@ -2720,7 +2842,7 @@ end
 --     at the break). Rend throws it (ballistic, it shatters to sand where it lands); Heave leaves it standing in the
 --     mound for the rest of the match.
 -- A client that gets the "s" line late (a reload, a late join) shows the final state: the stump and the stone, no show.
--- Timeline (ticks from t0, 50 a second), shared: 0 letterbox and banner; 17 hideHud; fin-40 the sand wipe; fin (the
+-- Timeline (ticks from t0, 50 a second), shared: 0 letterbox and banner; 17 hideHud; fin-28 the sand wipe; fin (the
 -- sim's "e") the camera goes back under the wipe once the next turn's camera is in place.
 -- Rend (tear 330, end 560): the worm turns to its tail (the tail is the stone mesh from then on: the body turns, the
 --   stone stays where it lay), bends, both hands on the tail; heaves at 120, 200, 280; the snap at the tear, a fall
@@ -2735,20 +2857,20 @@ end
 BRK.K = {
     WIN = 60,             -- an "s" line more than this many ticks old is late: no show, the final state
     HIDE = 17,            -- the engine's HUD hidden from this tick (0.35 s)
-    WIPE = 40,            -- the sand wipe starts this many ticks before the end
+    WIPE = 28,            -- the sand wipe starts this many ticks before the end
     RECHECK = 0.25,       -- seconds between the running shot's sight checks
     SECTORS = 8,
     -- the worm, measured on build #1077 (feet = the drawn mesh origin, 3 above the position): shoulders, hands
     CHEST = 12, HAND_UP = 9.5, HAND_F = 3.2, HAND_S = 3.4,
     -- the stone tail's radius along it (junction .. tip) and its colours
-    RAD = { 4.3, 3.7, 2.9, 1.9, 0.7 },
-    STONE = { 0.93, 0.84, 0.68 }, FLESH = { 0.78, 0.36, 0.33 }, FLESH_DRY = { 0.80, 0.66, 0.52 },
+    RAD = { 4.7, 4.2, 3.4, 2.3, 1.0 }, RINGS = 10, SIDES = 12,
+    STONE = { 0.80, 0.62, 0.40 }, FLESH = { 0.78, 0.36, 0.33 }, FLESH_DRY = { 0.93, 0.74, 0.58 },
     GRAV = 130,           -- the thrown tail's gravity (world units / s^2)
     -- the mouth (the lip bones' centre) and the head group's pivot (the neck) of an upright worm, in its frame (right,
     -- up, forward) from the feet; read from the bones at the capture when they can be
     MOUTH = { 0, 9.5, 5.0 }, NECK = { 0, 3.6, 0.3 },
     -- the worm's own skin under the stone crust (the torn tail must read as a piece of worm)
-    SKIN = { 0.96, 0.70, 0.64 },
+    SKIN = { 0.93, 0.62, 0.46 },
     GLASS = { 0.72, 0.90, 1.0 },
 }
 -- Per technique: tear and fin come from the "s" line; these are the beats (ticks from t0).
@@ -2832,7 +2954,7 @@ end
 -- is not Bloodsand's, sand pouring from the stump, a sand-streak trail behind the freed worm (a ring of 64 low meshes,
 -- fading over 90 s) and a still pool where it stands.
 BRK.SAND = { 0xEED09A, 0xD8B987, 0xB89A70 }
-BRK.STONE = { 0xA89878, 0x8C7B66, 0xC4B08A }
+BRK.STONE = { 0xC9A070, 0xB0875A, 0xDDB98A }     -- sandstone, the cast's own colours (not grey rock)
 BRK.TR = { ring = {}, head = 0, N = 64, STEP = 3, FADE = 90, still = 1.5 }
 BRK.pours = {}
 
@@ -2846,12 +2968,24 @@ end
 
 function BRK.tearFx(j, dir)
     local k = CFG.fxk.parts
-    -- chips of the stone, thrown out and a little along the tail
-    for _ = 1, floor(26 * k) do
+    -- chips of the sandstone crust, thrown out and a little along the tail, and a fan of sand with them
+    for _ = 1, floor(22 * k) do
         local a = math.random() * 6.28
         local sp = U.rand(25, 80)
-        PT.spawn(1, j[1] + cos(a) * 2, j[2] + U.rand(0, 3), j[3] + sin(a) * 2, cos(a) * sp + dir[1] * 22, U.rand(30, 90),
-            sin(a) * sp + dir[3] * 22, U.rand(0.9, 1.6), U.rand(1.3, 2.6), BRK.STONE[math.random(1, #BRK.STONE)], 1, -2.6, 0.15)
+        local q = PT.spawn(1, j[1] + cos(a) * 2, j[2] + U.rand(0, 3), j[3] + sin(a) * 2, cos(a) * sp + dir[1] * 22, U.rand(30, 90),
+            sin(a) * sp + dir[3] * 22, U.rand(0.9, 1.6), U.rand(1.0, 1.9), BRK.STONE[math.random(1, #BRK.STONE)], 1, -2.6, 0.15)
+        if q then q.cap = 2 end
+    end
+    for _ = 1, floor(70 * k) do
+        local a = math.random() * 6.28
+        local sp = U.rand(15, 105)
+        PT.spawn(1, j[1] + cos(a) * 1.5, j[2] + U.rand(0, 2), j[3] + sin(a) * 1.5, cos(a) * sp + dir[1] * 30, U.rand(20, 120),
+            sin(a) * sp + dir[3] * 30, U.rand(0.7, 1.5), U.rand(0.5, 1.0), BRK.SAND[math.random(1, #BRK.SAND)], 0.95, -2.4, 0.3)
+    end
+    -- a column of dust thrown up from the break
+    for i = 1, max(3, floor(7 * k)) do
+        PT.spawn(2, j[1] + U.rand(-2, 2), j[2] + i * 1.2, j[3] + U.rand(-2, 2), dir[1] * U.rand(2, 9), U.rand(10, 26),
+            dir[3] * U.rand(2, 9), U.rand(1.2, 2.2), U.rand(6, 10), 0xE4C795, U.rand(0.3, 0.5), 0.01, 1.0, 1.5)
     end
     -- a dust ring rolling out low from the break
     local n = max(6, floor(16 * k))
@@ -3243,7 +3377,7 @@ function BRK.tube(pts, radii, rings, seed, capRGB)
         local tx, ty, tz = bnorm(pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2], pts[i][3] - pts[i - 1][3])
         return p, r, { tx, ty, tz }
     end
-    local SIDES = 8
+    local SIDES = BRK.K.SIDES
     local v, idx = {}, {}
     local function put(x, y, z, nx, ny, nz, u, vv, c)
         local n = #v
@@ -3271,12 +3405,16 @@ function BRK.tube(pts, radii, rings, seed, capRGB)
             local a = sI / SIDES * 2 * pi
             -- a lumpy ring (its own swell, a little per side), never a twist from side to side
             local h = U.hash(seed + r * 13.1) * 0.12 + U.hash(seed + r * 5.3 + (sI % SIDES) * 3.7) * 0.06
-            local rr = rad * (0.91 + h) * (r == rings and 0.3 or 1)
+            -- the tip closes round (a worm's tail, not a spike): the last two rings draw in
+            local rr = rad * (0.91 + h) * (r == rings and 0.25 or (r == rings - 1 and 0.72 or 1))
             local nx, ny, nz = ax * cos(a) + bx * sin(a), ay * cos(a) + by * sin(a), az * cos(a) + bz * sin(a)
-            local shade = 0.86 + 0.2 * U.hash(seed * 0.7 + r * 5.3 + sI * 1.9)
-            -- the worm's skin under patches of the stone crust (more crust toward the tip, where the curse began)
+            local shade = 0.9 + 0.14 * U.hash(seed * 0.7 + r * 5.3 + sI * 1.9)
+            -- the worm's skin under patches of the sandstone crust: bare skin at the torn end, more and more crust toward
+            -- the tip, where the curse began (blotches a few facets wide, not per-vertex noise)
             local C, S = BRK.K.STONE, BRK.K.SKIN
-            local q = U.sat(0.15 + 0.55 * (r / rings) + 0.5 * (U.hash(seed * 1.3 + r * 2.7 + (sI % SIDES) * 4.1) - 0.5))
+            local blot = U.hash(seed * 1.3 + floor(r / 2) * 2.7 + floor((sI % SIDES) / 2) * 4.1)
+            local q = U.sat(-0.25 + 1.15 * (r / rings) + 0.7 * (blot - 0.5))
+            q = q * q * (3 - 2 * q)
             row[sI] = put(p[1] + nx * rr, p[2] + ny * rr, p[3] + nz * rr, nx, ny, nz, sI / SIDES * 1.5, s / 9,
                 { (S[1] + (C[1] - S[1]) * q) * shade, (S[2] + (C[2] - S[2]) * q) * shade, (S[3] + (C[3] - S[3]) * q) * shade })
         end
@@ -3348,7 +3486,7 @@ end
 function BRK.finalStone(b)
     local pts = b.tail or BRK.canonTail(b)
     if b.tech == "heave" then
-        local tb = BRK.tube(pts, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+        local tb = BRK.tube(pts, BRK.K.RAD, BRK.K.RINGS, b.slot * 3.1 + b.id, BRK.capColour())
         if tb then
             local ax, az, ang = BRK.standing(b, pts, 1)
             local tipL = tb.tip
@@ -3359,7 +3497,7 @@ function BRK.finalStone(b)
     else
         if b.tech == "gnaw" or b.tech == "shard" then
             -- the tail lies where it parted from the base (late clients: Gnaw and Shard never throw it)
-            local tb = BRK.tube(pts, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+            local tb = BRK.tube(pts, BRK.K.RAD, BRK.K.RINGS, b.slot * 3.1 + b.id, BRK.capColour())
             if tb then
                 local j, tip = pts[1], pts[#pts]
                 local ax, _, az = bnorm(tip[1] - j[1], 0, tip[3] - j[3])
@@ -3387,7 +3525,7 @@ end
 BRK.SHOTS = {
     establish = { d = 120, els = { 25, 38 }, fov = 46 },
     strain    = { d = 82, els = { 12, 24 }, fov = 40 },
-    close     = { d = 68, els = { 10, 18 }, fov = 40 },
+    close     = { d = 68, els = { 10, 18 }, fov = 46 },   -- wide enough for the head (and most of a hat) over the work
     tear      = { d = 84, els = { 14, 26 }, fov = 40 },
     reveal    = { d = 150, els = { 22, 36 }, fov = 46 },
 }
@@ -3425,7 +3563,8 @@ function BRK.planShot(b, name, F, pref, extra)
                 local e = BRK.eyeOf(F, a, el, S.d * dk)
                 local vis, tvis, pen = BRK.scoreEye(b, e, F, rec, extra)
                 local p = pref and pref(sx, sz) or 0.5
-                local s = vis * 2 + tvis * 0.8 - pen * 1.6 + p * 0.9 - (dk < 1 and 0.25 or 0)
+                -- the lower eye first (worm height: the face and the hands read, a hat does not fill the frame)
+                local s = vis * 2 + tvis * 0.8 - pen * 1.6 + p * 0.9 - (dk < 1 and 0.25 or 0) - (el > S.els[1] and 0.15 or 0)
                 list[#list + 1] = { k = k, a = a, el = el, d = S.d * dk, vis = vis, tvis = tvis, pen = pen, pref = p, s = s, e = e }
             end
         end
@@ -3476,7 +3615,9 @@ function BRK.planAll(b)
     end
     -- Rend and Gnaw face along their tail, so their three-quarter is nearer side-on (the hands and the mouth on the tail
     -- must show); Shard's is a front three-quarter on the saw hand's side
-    local want = (b.tech == "rend" or b.tech == "gnaw") and 0.3 or 0.6
+    -- Heave leans forward over its planted hands, its head (and hat) toward a front eye: its strain is seen from the side,
+    -- a little to the front (the arched body, the face in profile, the tail behind)
+    local want = (b.tech == "rend" or b.tech == "gnaw") and 0.3 or (b.tech == "heave" and 0.18 or 0.6)
     local function threeQ(sx, sz)
         local c = sx * face[1] + sz * face[2]            -- 1 = straight at the face
         return U.sat(1 - abs(c - want) / 1.2)
@@ -3497,7 +3638,7 @@ function BRK.planAll(b)
             tw = { face[1] * 0.64 + rx * sg * 0.77, face[2] * 0.64 + rz * sg * 0.77 }
         end
         local q = BRK.along(pts, b.tech == "gnaw" and 5 or 1)
-        local Fw = { (b.feet[1] + q[1]) * 0.5, q[2] + 5, (b.feet[3] + q[3]) * 0.5 }
+        local Fw = { (b.feet[1] + q[1]) * 0.5, q[2] + 9, (b.feet[3] + q[3]) * 0.5 }
         b.plan.strain = BRK.planShot(b, "close", Fw, function(sx, sz)
             local c = sx * tw[1] + sz * tw[2]
             return U.sat(1 - abs(c - (b.tech == "gnaw" and 0.85 or 0.9)) / 1.2)
@@ -4513,7 +4654,9 @@ function BRK.finish(b, why)
     BRK.emit("tear", { phase = why == "abort" and "abort" or "end", slot = b.slot })
     local gx, gy, gz = nil, nil, nil
     if G.gcam then gx, gy, gz = U.vx(G.gcam.pos) end
-    BRK.rel = { b = b, at = G.now, ts = G.m and G.m.turnsStarted, w = BRK.wipe, gx = gx, gy = gy, gz = gz, pose = b.pose, why = why }
+    -- `ts` is the turn count when the show began: the sim's "e" and the next turn's start often reach the client in the
+    -- same frame, and a count taken here then never changed, so the wipe sat out its whole 1.5 s for nothing
+    BRK.rel = { b = b, at = G.now, ts = b.ts or (G.m and G.m.turnsStarted), w = BRK.wipe, gx = gx, gy = gy, gz = gz, pose = b.pose, why = why }
     if b.tube and b.tube.kept and b.tech == "heave" then
         local st = BRK.heaveStone(b, b.tear + 40)
         if st then BRK.stubs[#BRK.stubs + 1] = { mesh = b.tube.mesh, m = BRK.model(nil, st.cols[1], st.cols[2], st.cols[3], st.piv, st.at), slot = b.slot } end
@@ -4624,7 +4767,7 @@ function BRK.update()
     -- the stone tail mesh: built once the bones are read
     if b.tail and not b.tube and not b.tubeTried and b.stumps then
         b.tubeTried = true
-        b.tube = BRK.tube(b.tail, BRK.K.RAD, 6, b.slot * 3.1 + b.id, BRK.capColour())
+        b.tube = BRK.tube(b.tail, BRK.K.RAD, BRK.K.RINGS, b.slot * 3.1 + b.id, BRK.capColour())
         if b.tube then
             local g = b.tube.grip
             b.gripW = { b.tube.origin[1] + g[1], b.tube.origin[2] + g[2], b.tube.origin[3] + g[3] }
@@ -4701,7 +4844,8 @@ function BRK.update()
 end
 
 function BRK.drawWorld()
-    local lit = { lit = true, ambient = 0.5, cull = false }
+    -- mostly its own colours (a high ambient): under the old 0.5 the tail went grey-brown in any shade
+    local lit = { lit = true, ambient = 0.8, cull = false }
     BRK.drawTrail()
     -- the stone tails are drawn untextured: their vertex colours carry the worm's skin under the crust
     for _, s in ipairs(BRK.stubs) do pcall(wum.draw.mesh, s.mesh, nil, s.m, 0xffffffff, lit) end
@@ -4734,7 +4878,7 @@ function BRK.drawHud()
     end
     BRK.drawShardHud()
     if BRK.flash > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xFFF3DA, 0.55 * BRK.flash), true) end
-    if BRK.wipe > 0.01 then pcall(wum.draw.hudRect, 0, 0, W, H, U.col(0xC9A468, U.sat(BRK.wipe)), true) end
+    BAN.wipe(BRK.wipe)
 end
 
 -- Shard: a glint where the hourglass sits and a streak from it to the glass as it leaves into the world (0.3 s).

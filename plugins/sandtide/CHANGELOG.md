@@ -13,6 +13,9 @@ Sandtide's chess clock, and breaking out. Needs Melange 0.18.0 or later and Kind
 - New player setting: Blood at the tail tear (needs Bloodsand 1.7). A freed worm drags a furrow of sand and leaves a
   pool; new sounds for the tear, the gnaw, the glass saw and the sand.
 - The first turn is no longer mistaken for an intro by the hourglass.
+- Polish: the HUD's text is in a chunky display face, with larger pills and hints; the torn tail looks like a worm's
+  tail under a sandstone crust; sand sprays as fine grains; the wipes are drifting dust; the curse tour hides the game's
+  HUD and waits for a camera another mod holds.
 
 ## 1.0.2
 

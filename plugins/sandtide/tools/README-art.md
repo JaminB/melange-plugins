@@ -8,6 +8,7 @@ Generators (run from this folder; the art ones need numpy and Pillow, the sound 
 | `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png`, `sand_drag.png` |
 | `make_card.py` | `mod/textures/sandworms-card.png` (the mode card shown by Landsraad's lobby) |
 | `make_textures.py --src DIR` | `mod/textures/sand_albedo.png`, `sand_normal.png`, `cracks.png` from the CC0 ambientCG maps (see the README's Credits) |
+| `make_font.py [--check]` | `mod/fonts/display.png`, `display.json` and `OFL.txt`: the HUD's display face, baked from Lilita One (SIL OFL 1.1) at the commit and sha256 pinned in `fonts.lock.json`; the source is cached in `tools/.cache` (or `SANDTIDE_FONT_CACHE`) |
 | `make_sounds.py [--check]` | `mod/sounds/*.wav` (about 20 seconds); `--check` compares with the files on disk |
 
 ## The hourglass HUD
