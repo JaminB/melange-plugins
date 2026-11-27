@@ -11488,9 +11488,14 @@ do
     end
     y = y + 46 * s
     if not (q and q.last) then
+      -- two lines in the block's own band (the company card follows right under it), not a centred message
       local text, state = stateText(sec)
-      FN.message(x0, y, x1, y1, text or "loading", state == "setup" and C.amber or C.off,
-        state == "setup" and "Pick the price source in SRC <GO>" or nil)
+      SKIN.text(x0 + 2 * s, y, text or "loading", 16 * s, state == "setup" and C.amber or C.off,
+        {kind = "head", maxWidth = x1 - x0 - 8 * s})
+      if state == "setup" then
+        SKIN.text(x0 + 2 * s, y + 21 * s, "Pick the price source in SRC <GO>", 13 * s, C.white,
+          {maxWidth = x1 - x0 - 8 * s})
+      end
       return y + 40 * s
     end
     local bigH = 38 * s
