@@ -1176,15 +1176,18 @@ do
   -- owner with Holo is offered "Continue party".
   U.on("net.owner", function(owner, isHost)
     local had = role ~= "none" or hostParty
+    -- the old host's own items carry no adder: a new owner credits them to it, not to itself
+    local prevId, prevName = nil, nil
+    if isHost then prevId, prevName = NET.prevOwner() end
     if had then
-      resume = {snap = QUEUE.snapshot(), time = curPos(), rate = hs and hs.r or 1}
+      resume = {snap = QUEUE.snapshot(false, prevId, prevName), time = curPos(), rate = hs and hs.r or 1}
       if role ~= "none" then endLocal() end
       toast("The host left; the watch party ended", "warn")
     end
     resetPeerSide()
     -- a new owner takes the queue it mirrored (a staging queue too) as its own: new ids from its own counter, with the
     -- attribution kept
-    if isHost and QUEUE.count() > 0 then QUEUE.load(QUEUE.snapshot()) end
+    if isHost and QUEUE.count() > 0 then QUEUE.load(QUEUE.snapshot(false, prevId, prevName)) end
     if had and isHost then
       U.emit("party.continuePrompt", PARTY.hostName())
     elseif not isHost then

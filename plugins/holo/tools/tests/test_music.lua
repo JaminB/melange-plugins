@@ -325,7 +325,8 @@ do
     "C is told")
   check(B.ns.MUSIC.isHost() and B.ns.MUSIC.count() == 3 and B.ns.MUSIC.state().s == "stop", "B adopts, stopped")
   local its = B.ns.MUSIC.items()
-  check(its[1].by == "NB" and its[1].byId == "B" and its[3].by == nil, "attribution kept")
+  check(its[1].by == "NB" and its[1].byId == "B" and its[3].by == "NA" and its[3].byId == "A",
+    "attribution kept; the old host's own song is credited to it")
   step(ms, 60)
   check(count(B, "play") == 0 + 1 and count(C, "play") == 1, "no autoplay")
   check(C.ns.MUSIC.count() == 3, "C gets B's queue")

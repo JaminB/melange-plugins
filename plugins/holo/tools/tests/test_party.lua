@@ -363,6 +363,9 @@ do
   check(not C.ns.PARTY.canContinue(), "the others may not")
   check(B.ns.PARTY.continueParty() == true and B.ns.PARTY.role() == "host", "B continues as host")
   check(B.ns.QUEUE.count() == 3, "with the queue")
+  local adopted = B.ns.QUEUE.items()
+  check(adopted[1].by == "NA" and adopted[1].byId == "A" and adopted[3].byId == "A",
+    "the old host's own items are credited to it, though it left: " .. tostring(adopted[1].by))
   step({B, C}, 5)
   local cont = player(B)
   check(cont.opts.start and cont.opts.start > 30, "from where it was: " .. tostring(cont.opts.start))

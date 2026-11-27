@@ -5,6 +5,7 @@
 - Anyone can remove from the video and music queues; everyone sees who did, and the adder or the host can undo for 20 seconds. The host can narrow it ("Who can remove") or lock a member.
 - Members can add before the host presses Start, and after a party ends.
 - Works with older hosts and members: a Holo 1.2 host keeps its old rules.
+- When the host leaves, the new host keeps "added by" for the old host's own videos and songs, and a video title that could not be fetched is tried again.
 
 ## 1.2.0
 

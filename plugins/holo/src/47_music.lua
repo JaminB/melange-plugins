@@ -1477,10 +1477,14 @@ do
     resetMirror()
     if isHost then
       -- the new owner adopts the songs, media ones too (new ids, attribution kept), stopped; it does not play them by
-      -- itself. A song the old host was still checking is left out: nobody vouches for it.
+      -- itself. A song the old host was still checking is left out: nobody vouches for it. The old host's own songs
+      -- (no adder) are credited to it.
+      local prevId, prevName = NET.prevOwner()
       for _, it in ipairs(old) do
         if not it.checking then
-          items[#items + 1] = copyItem(it, nextId)
+          local n = copyItem(it, nextId)
+          if n.byId == nil and prevId then n.by, n.byId = n.by or prevName, prevId end
+          items[#items + 1] = n
           nextId = nextId + 1
         end
       end

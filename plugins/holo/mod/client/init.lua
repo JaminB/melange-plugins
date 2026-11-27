@@ -313,7 +313,7 @@ do
   local OUT_MSGS, OUT_BYTES = 8, 6000
 
   local ch, openTried, openWhy = nil, -1e9, nil
-  local lobby, signature = nil, ""
+  local lobby, signature, prevOwner = nil, "", nil
   local presenceMine, presenceSent = {}, nil
   local outbox = {}                  -- id -> {list = {{tbl, opts, key, bytes}}, win = start ms, n, bytes}
 
@@ -401,10 +401,26 @@ do
     return table.concat(parts, "|")
   end
 
+  -- The owner before the last change of hands in this lobby, with the name it had then (it may have left since):
+  -- id, name, or nil. A new owner credits the old host's own items to it (they carry no adder).
+  function NET.prevOwner()
+    if prevOwner then return prevOwner.id, prevOwner.name end
+  end
+
   function NET.refresh()
+    local old = lobby
     local ok, st = pcall(wum.lobby.state)
     lobby = ok and type(st) == "table" and st or nil
     if lobby and type(lobby.members) ~= "table" then lobby.members = {} end
+    if not lobby or (old and old.lobby ~= lobby.lobby) then
+      prevOwner = nil
+    elseif old and type(old.owner) == "string" and old.owner ~= lobby.owner then
+      local name = "?"
+      for _, m in ipairs(type(old.members) == "table" and old.members or {}) do
+        if m.id == old.owner and type(m.name) == "string" then name = U.trim(m.name, 32) end
+      end
+      prevOwner = {id = old.owner, name = name}
+    end
     local s = sign()
     if s ~= signature then
       signature = s
@@ -1824,15 +1840,18 @@ do
   -- owner with Holo is offered "Continue party".
   U.on("net.owner", function(owner, isHost)
     local had = role ~= "none" or hostParty
+    -- the old host's own items carry no adder: a new owner credits them to it, not to itself
+    local prevId, prevName = nil, nil
+    if isHost then prevId, prevName = NET.prevOwner() end
     if had then
-      resume = {snap = QUEUE.snapshot(), time = curPos(), rate = hs and hs.r or 1}
+      resume = {snap = QUEUE.snapshot(false, prevId, prevName), time = curPos(), rate = hs and hs.r or 1}
       if role ~= "none" then endLocal() end
       toast("The host left; the watch party ended", "warn")
     end
     resetPeerSide()
     -- a new owner takes the queue it mirrored (a staging queue too) as its own: new ids from its own counter, with the
     -- attribution kept
-    if isHost and QUEUE.count() > 0 then QUEUE.load(QUEUE.snapshot()) end
+    if isHost and QUEUE.count() > 0 then QUEUE.load(QUEUE.snapshot(false, prevId, prevName)) end
     if had and isHost then
       U.emit("party.continuePrompt", PARTY.hostName())
     elseif not isHost then
@@ -2390,8 +2409,29 @@ do
 
   ---------------------------------------------------------------- adding
 
+  -- A title lookup that failed (a slow helper or a timeout on a busy machine) is tried again later, a few times; a
+  -- private or removed video is not.
+  local TITLE_TRIES, TITLE_RETRY_MS = 3, 15000
+  local titleTries = {}              -- url -> lookups that failed so far
+
+  local function retryTitle(url, why)
+    if why == "private" then return end
+    local n = (titleTries[url] or 0) + 1
+    if n >= TITLE_TRIES or #titleWait >= MEMBER_WAIT_MAX then return end
+    for _, it in ipairs(items) do
+      if it.url == url and it.untitled then
+        titleTries[url] = n
+        titleWait[#titleWait + 1] = {url = url, byId = it.byId or "", at = U.now() + TITLE_RETRY_MS}
+        return
+      end
+    end
+  end
+
   local function fillTitle(url, res)
-    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then return end
+    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then
+      return retryTitle(url, type(res) == "table" and res.error or nil)
+    end
+    titleTries[url] = nil
     local r = res.items[1]
     for _, it in ipairs(items) do
       if it.url == url and it.untitled then
@@ -2629,7 +2669,8 @@ do
         live = c.live or nil}
       changed()
       local url = it.url
-      wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      local id = wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      if not id then retryTitle(url) end          -- every lookup busy: try again in a moment
       return true
     end
     local id, why = wum.media.resolve(c.url, U.guard("queue.playlist", function(res) addPlaylist(res) end))
@@ -2701,10 +2742,15 @@ do
   ---------------------------------------------------------------- snapshots (resume) and wire pages
 
   -- anon: without who added each item (the stored last queue: the next party's members are not these ones).
-  function QUEUE.snapshot(anon)
+  -- creditId, creditName: a new owner's mirror credits the items without an adder (the old host's own) to the old host.
+  function QUEUE.snapshot(anon, creditId, creditName)
     local snap = {items = U.copy(items), cur = cur}
-    if anon then
-      for _, it in ipairs(snap.items) do it.by, it.byId = nil, nil end
+    for _, it in ipairs(snap.items) do
+      if anon then
+        it.by, it.byId = nil, nil
+      elseif creditId and it.byId == nil then
+        it.by, it.byId = it.by or creditName, creditId
+      end
     end
     return snap
   end
@@ -2843,7 +2889,9 @@ do
   wum.timers.every(1, U.guard("queue.waits", function()
     for i = #titleWait, 1, -1 do        -- titles that waited for a free resolve slot
       local w = titleWait[i]
-      if not QUEUE.has(w.url, nil) or memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
+      if not QUEUE.has(w.url, nil) then
+        table.remove(titleWait, i)
+      elseif (w.at or 0) <= U.now() and memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
         table.remove(titleWait, i)
       end
     end
@@ -4810,10 +4858,14 @@ do
     resetMirror()
     if isHost then
       -- the new owner adopts the songs, media ones too (new ids, attribution kept), stopped; it does not play them by
-      -- itself. A song the old host was still checking is left out: nobody vouches for it.
+      -- itself. A song the old host was still checking is left out: nobody vouches for it. The old host's own songs
+      -- (no adder) are credited to it.
+      local prevId, prevName = NET.prevOwner()
       for _, it in ipairs(old) do
         if not it.checking then
-          items[#items + 1] = copyItem(it, nextId)
+          local n = copyItem(it, nextId)
+          if n.byId == nil and prevId then n.by, n.byId = n.by or prevName, prevId end
+          items[#items + 1] = n
           nextId = nextId + 1
         end
       end

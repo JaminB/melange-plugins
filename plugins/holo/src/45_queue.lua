@@ -283,8 +283,29 @@ do
 
   ---------------------------------------------------------------- adding
 
+  -- A title lookup that failed (a slow helper or a timeout on a busy machine) is tried again later, a few times; a
+  -- private or removed video is not.
+  local TITLE_TRIES, TITLE_RETRY_MS = 3, 15000
+  local titleTries = {}              -- url -> lookups that failed so far
+
+  local function retryTitle(url, why)
+    if why == "private" then return end
+    local n = (titleTries[url] or 0) + 1
+    if n >= TITLE_TRIES or #titleWait >= MEMBER_WAIT_MAX then return end
+    for _, it in ipairs(items) do
+      if it.url == url and it.untitled then
+        titleTries[url] = n
+        titleWait[#titleWait + 1] = {url = url, byId = it.byId or "", at = U.now() + TITLE_RETRY_MS}
+        return
+      end
+    end
+  end
+
   local function fillTitle(url, res)
-    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then return end
+    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then
+      return retryTitle(url, type(res) == "table" and res.error or nil)
+    end
+    titleTries[url] = nil
     local r = res.items[1]
     for _, it in ipairs(items) do
       if it.url == url and it.untitled then
@@ -522,7 +543,8 @@ do
         live = c.live or nil}
       changed()
       local url = it.url
-      wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      local id = wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      if not id then retryTitle(url) end          -- every lookup busy: try again in a moment
       return true
     end
     local id, why = wum.media.resolve(c.url, U.guard("queue.playlist", function(res) addPlaylist(res) end))
@@ -594,10 +616,15 @@ do
   ---------------------------------------------------------------- snapshots (resume) and wire pages
 
   -- anon: without who added each item (the stored last queue: the next party's members are not these ones).
-  function QUEUE.snapshot(anon)
+  -- creditId, creditName: a new owner's mirror credits the items without an adder (the old host's own) to the old host.
+  function QUEUE.snapshot(anon, creditId, creditName)
     local snap = {items = U.copy(items), cur = cur}
-    if anon then
-      for _, it in ipairs(snap.items) do it.by, it.byId = nil, nil end
+    for _, it in ipairs(snap.items) do
+      if anon then
+        it.by, it.byId = nil, nil
+      elseif creditId and it.byId == nil then
+        it.by, it.byId = it.by or creditName, creditId
+      end
     end
     return snap
   end
@@ -736,7 +763,9 @@ do
   wum.timers.every(1, U.guard("queue.waits", function()
     for i = #titleWait, 1, -1 do        -- titles that waited for a free resolve slot
       local w = titleWait[i]
-      if not QUEUE.has(w.url, nil) or memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
+      if not QUEUE.has(w.url, nil) then
+        table.remove(titleWait, i)
+      elseif (w.at or 0) <= U.now() and memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
         table.remove(titleWait, i)
       end
     end
