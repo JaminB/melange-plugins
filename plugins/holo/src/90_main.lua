@@ -209,6 +209,7 @@ do
     {"draw.player", function() PUI.draw() end},
     {"draw.setup", function() SETUP.draw() end},
     {"draw.chip", function() MUI.drawChip() end},
+    {"draw.tile", function() MUI.drawTile() end},
     {"draw.toasts", drawToasts},
     {"draw.popover", function() W.drawPopover() end},
   }

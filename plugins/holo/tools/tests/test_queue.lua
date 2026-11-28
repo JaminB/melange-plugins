@@ -41,6 +41,34 @@ do
   check(select(2, Q.add(42)) == "unsupported-url", "non-string refused")
 end
 
+-- 1b. a title lookup that fails (a slow or busy helper) is tried again later, at most 3 times; a private one is not
+do
+  local wum, mock, ns = loadHolo()
+  local Q = ns.QUEUE
+  check(Q.add(yt(41)) == true and #mock.resolves == 1, "add, title asked")
+  mock.resolveDone({error = "timeout"})
+  mock.frames(5, 1)
+  check(#mock.resolves == 1, "no retry at once")
+  mock.frames(20, 1)
+  check(#mock.resolves == 2 and mock.resolves[2].url == Q.items()[1].url, "retried after a while")
+  mock.resolveDone({error = "ytdlp"})
+  mock.frames(30, 1)
+  check(#mock.resolves == 3, "retried a second time")
+  mock.resolveDone({error = "timeout"})
+  mock.frames(60, 1)
+  check(#mock.resolves == 3 and Q.items()[1].title == "YouTube video", "three lookups at most")
+  check(Q.add(yt(42)) == true and #mock.resolves == 4, "another video")
+  mock.resolveDone({error = "timeout"})
+  mock.frames(30, 1)
+  check(#mock.resolves == 5, "its retry")
+  mock.resolveDone({items = {{url = Q.items()[2].url, title = "Late title", duration = 9}}})
+  check(Q.items()[2].title == "Late title" and Q.items()[2].duration == 9, "the retry fills the title")
+  check(Q.add(yt(43)) == true and #mock.resolves == 6, "a third video")
+  mock.resolveDone({error = "private"})
+  mock.frames(60, 1)
+  check(#mock.resolves == 6, "a private video is not retried")
+end
+
 -- 2. a playlist: resolved, every playable item appended, bad ones skipped
 do
   local wum, mock, ns = loadHolo()

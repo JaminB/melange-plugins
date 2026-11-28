@@ -109,7 +109,7 @@ end
 local function iconDrawn(m, name)
   local ic = m.ns.SKIN.atlas.icons.rects[name][1]
   for _, c in ipairs(m.mock.drawOf("hudImageUV")) do
-    if near(c.args[6], ic.x / 888, 0.0005) and near(c.args[7], ic.y / 962, 0.0005) then return true end
+    if near(c.args[6], ic.x / 962, 0.0005) and near(c.args[7], ic.y / 962, 0.0005) then return true end
   end
   return false
 end
@@ -274,8 +274,9 @@ do
   step(ms, 2)
   check(not regions(A)["setup.pack"], "no consent block once ready")
   -- B, the peer
-  check(hasText(B, "Only the host (NA) controls the party"), "peer read-only line")
-  check(not regions(B)["setup.link"] and not regions(B)["setup.start"], "peer: no link box, no Start")
+  -- (a Holo 1.3 host stages its queue before Start: the member may add to it)
+  check(hasText(B, "NA hasn't started yet: your adds wait in the queue"), "peer staging line")
+  check(regions(B)["setup.link"] and not regions(B)["setup.start"], "peer: a link box, no Start")
   clickRegion(A, "setup.start")
   check(A.ns.PARTY.role() == "host" and not A.ns.PARTY.setupOpen(), "Start starts and closes the panel")
   step(ms, 4)
@@ -300,8 +301,13 @@ do
   A.ns.PARTY.setSetup(true)
   B.ns.PARTY.setSetup(true)
   step(ms, 2)
-  check(hasText(B, "Adding opens when they start the party"), "before the party: adding opens when the host starts")
-  check(not regions(B)["setup.link"], "before the party: the link box is disabled")
+  check(hasText(B, "hasn't started yet: your adds wait in the queue"), "before the party: the staging banner")
+  check(regions(B)["setup.link"], "before the party: the link box takes staging adds")
+  -- the host's players list: B's Holo version as a chip (this tree is Holo 1.3.x: green, no note), and the name
+  -- first (the round-trip time goes on a narrow column)
+  check((hasText(A, "1.3") or hasText(A, "Holo 1.3")) and not hasText(A, "can't see radio"), "the host sees B's version chip, and no 1.2 note for a 1.3 member")
+  check(exactText(A, "NB"), "B's name is not shortened")
+  check(not hasText(B, "The host hasn't started yet"), "the staging banner is not repeated under the link box")
   A.ns.QUEUE.add(VID1)
   check(A.ns.PARTY.start() == true, "party started")
   A.ns.PARTY.setSetup(true)
@@ -330,7 +336,14 @@ do
   local items = B.ns.QUEUE.items()
   check(items[2].byId == "B", "item 2 is B's")
   check(regions(B)["setup.rm." .. items[2].id] ~= nil, "B gets a remove button on its own item")
-  check(regions(B)["setup.rm." .. items[1].id] == nil, "no remove button on the host's item")
+  -- whoRemoves "anyone" (the default): the host's playing item has a Skip; "own": B's items only
+  check(regions(B)["setup.rm." .. items[1].id] ~= nil and hasText(B, "Skip"), "B may skip the host's playing item")
+  A.wum.config.set("whoRemoves", "own")
+  step(ms, 40)
+  check(regions(B)["setup.rm." .. items[1].id] == nil and regions(B)["setup.rm." .. items[2].id] ~= nil,
+    "whoRemoves own: no remove button on the host's item")
+  A.wum.config.set("whoRemoves", "anyone")
+  step(ms, 40)
   check(regions(B)["setup.up." .. items[2].id] == nil and regions(B)["setup.dn." .. items[2].id] == nil,
     "no reorder buttons for a member")
   check(regions(A)["setup.rm." .. items[1].id] ~= nil and regions(A)["setup.up." .. items[2].id] ~= nil,
@@ -400,8 +413,10 @@ do
   step(ms, 5)
   local rm1 = 0
   for _, r in ipairs(B.mock.peerSent) do if r.tbl.t == "rm" then rm1 = rm1 + 1 end end
-  local msg, kind = B.ns.SETUP.status()
-  check(rm1 == rm0 and kind == "error" and msg:find("ended", 1, true), "the remove explains itself: " .. tostring(msg))
+  -- a Holo 1.3 host takes removes after its party too (its queue is staging again)
+  check(rm1 == rm0 + 1, "the remove goes to the host after the party")
+  step(ms, 40)
+  check(A.ns.QUEUE.find(mine.id) == nil, "and the host removed it")
   check(#A.mock.logsOf("error") == 0 and #B.mock.logsOf("error") == 0, "no errors")
 end
 
@@ -457,7 +472,7 @@ do
   step({A}, 2)
   check(A.ns.SETUP.tab() == "music", "Music tab")
   check(regions(A)["setup.link"] == nil and regions(A)["setup.list"] == nil, "no link box or video queue")
-  check(hasText(A, "Music queue (0)") and hasText(A, "Nothing playing"), "the Music tab draws")
+  check(hasText(A, "Up next (0)") and hasText(A, "Nothing playing"), "the Music tab draws")
   check(regions(A)["music.browse"] ~= nil and regions(A)["music.play"] ~= nil, "browse and the host's buttons")
   check(regions(A)["setup.close"] ~= nil, "the footer is still there")
   -- the library modal

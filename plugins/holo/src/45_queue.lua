@@ -283,8 +283,29 @@ do
 
   ---------------------------------------------------------------- adding
 
+  -- A title lookup that failed (a slow helper or a timeout on a busy machine) is tried again later, a few times; a
+  -- private or removed video is not.
+  local TITLE_TRIES, TITLE_RETRY_MS = 3, 15000
+  local titleTries = {}              -- url -> lookups that failed so far
+
+  local function retryTitle(url, why)
+    if why == "private" then return end
+    local n = (titleTries[url] or 0) + 1
+    if n >= TITLE_TRIES or #titleWait >= MEMBER_WAIT_MAX then return end
+    for _, it in ipairs(items) do
+      if it.url == url and it.untitled then
+        titleTries[url] = n
+        titleWait[#titleWait + 1] = {url = url, byId = it.byId or "", at = U.now() + TITLE_RETRY_MS}
+        return
+      end
+    end
+  end
+
   local function fillTitle(url, res)
-    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then return end
+    if type(res) ~= "table" or type(res.items) ~= "table" or type(res.items[1]) ~= "table" then
+      return retryTitle(url, type(res) == "table" and res.error or nil)
+    end
+    titleTries[url] = nil
     local r = res.items[1]
     for _, it in ipairs(items) do
       if it.url == url and it.untitled then
@@ -380,6 +401,8 @@ do
     end
     return id, why
   end
+  -- The music lane's checks of members' media songs share these slots (design 4.3): title = true for one track.
+  QUEUE.memberResolve = memberResolve
 
   local function lookUpTitle(byId, url)
     local id = memberResolve(byId, url, function(res) fillTitle(url, res) end, true)
@@ -459,8 +482,8 @@ do
       return done(true, nil, 1, "YouTube video")
     end
     local id, why = memberResolve(byId, c.url, function(res)
-      -- the party ended, or members' adds were turned off, while the playlist was looked up
-      if PARTY.role() ~= "host" then return done(false, "not-running", 0) end
+      -- the party ended (or the lobby changed hands), or members' adds were turned off, while the playlist was looked up
+      if not PARTY.takesAdds() then return done(false, "not-running", 0) end
       if CFG.get("whoAdds") ~= "anyone" then return done(false, "host-only", 0) end
       addPlaylist(res, mine, room, done)
     end)
@@ -520,7 +543,8 @@ do
         live = c.live or nil}
       changed()
       local url = it.url
-      wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      local id = wum.media.resolve(url, U.guard("queue.title", function(res) fillTitle(url, res) end))
+      if not id then retryTitle(url) end          -- every lookup busy: try again in a moment
       return true
     end
     local id, why = wum.media.resolve(c.url, U.guard("queue.playlist", function(res) addPlaylist(res) end))
@@ -557,6 +581,21 @@ do
     return removeAt(i)
   end
 
+  -- Host: puts a removed item back at `index` (an undo, design 4.1) with its attribution and a new id (ids are never
+  -- reused, so a remove by id stays idempotent). Returns the new item, or nil and "full" | "not-host".
+  function QUEUE.reinsert(it, index)
+    if not canEdit() then return nil, "not-host" end
+    if #items >= MAX_ITEMS then return nil, "full" end
+    local n = {kind = it.kind, url = it.url, file = it.file, title = it.title, duration = it.duration, live = it.live,
+      by = it.by, byId = it.byId, untitled = it.untitled, id = nextId}
+    nextId = nextId + 1
+    table.insert(items, U.clamp(math.tointeger(index) or #items + 1, 1, #items + 1), n)
+    changed()
+    -- removed before its title came: the lookup may have ended while it was out of the queue, so look it up again
+    if n.untitled then lookUpTitle(n.byId or "", n.url) end
+    return n
+  end
+
   function QUEUE.move(id, delta)
     if not canEdit() then return nil, "not-host" end
     local i = QUEUE.indexOf(id)
@@ -577,10 +616,15 @@ do
   ---------------------------------------------------------------- snapshots (resume) and wire pages
 
   -- anon: without who added each item (the stored last queue: the next party's members are not these ones).
-  function QUEUE.snapshot(anon)
+  -- creditId, creditName: a new owner's mirror credits the items without an adder (the old host's own) to the old host.
+  function QUEUE.snapshot(anon, creditId, creditName)
     local snap = {items = U.copy(items), cur = cur}
-    if anon then
-      for _, it in ipairs(snap.items) do it.by, it.byId = nil, nil end
+    for _, it in ipairs(snap.items) do
+      if anon then
+        it.by, it.byId = nil, nil
+      elseif creditId and it.byId == nil then
+        it.by, it.byId = it.by or creditName, creditId
+      end
     end
     return snap
   end
@@ -719,7 +763,9 @@ do
   wum.timers.every(1, U.guard("queue.waits", function()
     for i = #titleWait, 1, -1 do        -- titles that waited for a free resolve slot
       local w = titleWait[i]
-      if not QUEUE.has(w.url, nil) or memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
+      if not QUEUE.has(w.url, nil) then
+        table.remove(titleWait, i)
+      elseif (w.at or 0) <= U.now() and memberResolve(w.byId, w.url, function(res) fillTitle(w.url, res) end, true) then
         table.remove(titleWait, i)
       end
     end

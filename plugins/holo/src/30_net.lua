@@ -8,7 +8,7 @@ do
   local OUT_MSGS, OUT_BYTES = 8, 6000
 
   local ch, openTried, openWhy = nil, -1e9, nil
-  local lobby, signature = nil, ""
+  local lobby, signature, prevOwner = nil, "", nil
   local presenceMine, presenceSent = {}, nil
   local outbox = {}                  -- id -> {list = {{tbl, opts, key, bytes}}, win = start ms, n, bytes}
 
@@ -96,10 +96,26 @@ do
     return table.concat(parts, "|")
   end
 
+  -- The owner before the last change of hands in this lobby, with the name it had then (it may have left since):
+  -- id, name, or nil. A new owner credits the old host's own items to it (they carry no adder).
+  function NET.prevOwner()
+    if prevOwner then return prevOwner.id, prevOwner.name end
+  end
+
   function NET.refresh()
+    local old = lobby
     local ok, st = pcall(wum.lobby.state)
     lobby = ok and type(st) == "table" and st or nil
     if lobby and type(lobby.members) ~= "table" then lobby.members = {} end
+    if not lobby or (old and old.lobby ~= lobby.lobby) then
+      prevOwner = nil
+    elseif old and type(old.owner) == "string" and old.owner ~= lobby.owner then
+      local name = "?"
+      for _, m in ipairs(type(old.members) == "table" and old.members or {}) do
+        if m.id == old.owner and type(m.name) == "string" then name = U.trim(m.name, 32) end
+      end
+      prevOwner = {id = old.owner, name = name}
+    end
     local s = sign()
     if s ~= signature then
       signature = s
@@ -168,8 +184,9 @@ do
     return r, why
   end
 
-  -- Queue pages ("q1".., "mq1"..) are bulk: about one leaves per second. Every other message goes out before them.
-  local BULK = "^m?q%d"
+  -- Queue pages ("q1".., "sq1".. (the staging queue), "mq1"..) are bulk: about one leaves per second. Every other
+  -- message goes out before them.
+  local BULK = "^[ms]?q%d"
   local function bulk(key) return key ~= nil and key:find(BULK) ~= nil end
 
   -- Queues a reliable message to one member, paced per destination. A message with a key replaces a queued one with

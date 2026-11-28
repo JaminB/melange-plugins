@@ -150,10 +150,17 @@ do
   check(P.prev() == true and player(A).opts.url:find("vid00000002"), "prev")
   check(P.next() == true and player(A).opts.url:find("vid00000003"), "next")
   check(select(2, P.next()) == "end", "no next at the end")
-  -- remove the playing item: the next at its place, an empty queue ends the party
+  -- remove the playing item (a skip): the next at its place; past the end the party waits (Holo 1.3: it no longer
+  -- plays the previous item again); an empty queue ends the party
+  check(P.prev() == true and player(A).opts.url:find("vid00000002"), "back to the second")
   Q.remove(Q.current().id); step({A})
-  check(player(A).opts.url:find("vid00000002"), "removing the playing item plays its neighbour")
-  Q.remove(Q.items()[1].id); Q.remove(Q.items()[1].id); step({A})
+  check(player(A).opts.url:find("vid00000003"), "removing the playing item plays the next one")
+  Q.remove(Q.current().id); step({A})
+  check(P.phase() == "ended-item" and P.role() == "host", "removing the last, playing item: the party waits")
+  Q.add(VID2); step({A})
+  check(player(A).opts.url:find("vid00000002"), "the next add plays")
+  Q.remove(Q.current().id); step({A})
+  Q.remove(Q.items()[1].id); step({A})
   check(P.role() == "none" and A.mock.music.requested == false, "empty queue ends the party")
   -- stop
   Q.add(VID1); P.start(); step({A})
@@ -172,7 +179,7 @@ lobby(ms, "A")
 step(ms)
 connect(ms)
 step(ms, 2)
-check(#sentOf(B, "hi", "A") == 1 and sentOf(B, "hi")[1].tbl.v == 1 and sentOf(B, "hi")[1].tbl.holo == "1.2.0",
+check(#sentOf(B, "hi", "A") == 1 and sentOf(B, "hi")[1].tbl.v == 1 and sentOf(B, "hi")[1].tbl.holo == "1.3.0",
   "B says hi to the host")
 check(#sentOf(A, "ack", "B") == 1 and sentOf(A, "ack")[1].tbl.party == false, "A acks: no party yet")
 step(ms, 60 * 11)
@@ -356,6 +363,9 @@ do
   check(not C.ns.PARTY.canContinue(), "the others may not")
   check(B.ns.PARTY.continueParty() == true and B.ns.PARTY.role() == "host", "B continues as host")
   check(B.ns.QUEUE.count() == 3, "with the queue")
+  local adopted = B.ns.QUEUE.items()
+  check(adopted[1].by == "NA" and adopted[1].byId == "A" and adopted[3].byId == "A",
+    "the old host's own items are credited to it, though it left: " .. tostring(adopted[1].by))
   step({B, C}, 5)
   local cont = player(B)
   check(cont.opts.start and cont.opts.start > 30, "from where it was: " .. tostring(cont.opts.start))
@@ -424,20 +434,21 @@ local function recordResults(m)
   return res
 end
 
--- 11. before the party starts: cap add = false, adding is "not-running", a raw add is refused
+-- 11. before the party starts: cap add = false (Holo 1.2 members wait for the party) but pre = true, so a Holo 1.3
+-- member adds into the host's staging queue (more in test_shared.lua)
 do
   local ms = runLobby{"A", "B"}
   local A, B = ms[1], ms[2]
   local caps = sentOf(A, "cap", "B")
-  check(#caps >= 1 and caps[#caps].tbl.add == false and caps[#caps].tbl.music == true, "cap add=false before the party")
-  check(B.ns.PARTY.hostCaps() ~= nil and B.ns.PARTY.hostCaps().add == false and not B.ns.PARTY.canAdd(),
-    "B cannot add before the party")
-  check(B.ns.PARTY.addWhyNot() == "not-running" and select(2, B.ns.QUEUE.add(VID2)) == "not-running",
-    "B: not-running")
+  check(#caps >= 1 and caps[#caps].tbl.add == false and caps[#caps].tbl.music == true and caps[#caps].tbl.pre == true
+    and caps[#caps].tbl.pv == 2, "cap add=false, pre=true before the party")
+  check(B.ns.PARTY.hostCaps() ~= nil and B.ns.PARTY.hostCaps().add == false and B.ns.PARTY.canAdd()
+    and B.ns.PARTY.stagingHere(), "B may add to the staging queue")
   A.mock.peerDeliver("B", {t = "add", n = 1, u = VID2})
   step(ms, 5)
   local r = addrOf(A, "B", 1)
-  check(r and r.ok == false and r.why == "not-running" and A.ns.QUEUE.count() == 0, "a raw add before the party is refused")
+  check(r and r.ok == true and A.ns.QUEUE.count() == 1 and A.ns.QUEUE.items()[1].byId == "B",
+    "an add before the party goes into the staging queue")
 end
 
 -- 1. a member adds a video while the party runs: attribution, mirror, the answer
@@ -680,10 +691,12 @@ do
   check(#A.mock.logsOf("error") == 0, "no errors")
 end
 
--- 8. rm: a member removes what it added, nothing else
+-- 8. rm with whoRemoves = "own" (Holo 1.2's rule): a member removes what it added, nothing else
 do
   local ms = runParty{"A", "B"}
   local A, B = ms[1], ms[2]
+  A.wum.config.set("whoRemoves", "own")
+  step(ms, 40)
   B.ns.QUEUE.add(VID2)
   step(ms, 60)
   local mine = B.ns.QUEUE.items()[2]
@@ -701,7 +714,7 @@ do
   check(B.ns.PARTY.requestRemove(mine.id) == true, "B asks to remove its own item")
   step(ms, 60)
   check(A.ns.QUEUE.count() == 1 and A.ns.QUEUE.find(mine.id) == nil, "the host removed it")
-  check(A.ns.PARTY.currentId() == hosts.id and A.ns.PARTY.role() == "host", "the next item plays")
+  check(A.ns.PARTY.phase() == "ended-item" and A.ns.PARTY.role() == "host", "it was the last: the party waits")
   check(B.ns.QUEUE.count() == 1, "B's mirror is updated")
   -- a bad id is ignored
   step(ms, 40)
@@ -803,9 +816,10 @@ do
     end
   end
   check(worst <= 16, "the unkeyed backlog stays bounded: " .. worst)
-  local notRunning = 0
-  for _, r in ipairs(sentOf(A, "addr", "B")) do if r.tbl.why == "not-running" then notRunning = notRunning + 1 end end
-  check(notRunning >= 1 and notRunning <= 15, "not-running answers are rate limited: " .. notRunning)
+  -- (before Start the adds go into the staging queue: the first one is taken, the others are duplicates)
+  local dup = 0
+  for _, r in ipairs(sentOf(A, "addr", "B")) do if r.tbl.why == "dup" then dup = dup + 1 end end
+  check(dup >= 1 and dup <= 15, "dup answers are rate limited: " .. dup)
 end
 
 -- 14. A member's adds a second apart are all accepted (the host's limit is below the member's pace), and one the host
@@ -909,8 +923,11 @@ do
   local item
   for _, it in ipairs(B.ns.QUEUE.items()) do if it.byId == "B" then item = it end end
   check(item ~= nil, "B still sees its item")
+  -- a Holo 1.3 host keeps taking removes after its party (the queue is staging again)
   local ok2, why2 = B.ns.PARTY.requestRemove(item.id)
-  check(ok2 == nil and why2 == "not-running" and #sentOf(B, "rm", "A") == before, "no remove after the party: " .. tostring(why2))
+  step(ms, 40)
+  check(ok2 == true and #sentOf(B, "rm", "A") == before + 1, "a remove after the party goes: " .. tostring(why2))
+  check(A.ns.QUEUE.find(item.id) == nil, "the host removed it from the staging queue")
 end
 
 -- 17. Members cannot keep the host's wum.media.resolve slots busy: two in flight for members, a playlist each, one
@@ -1071,7 +1088,8 @@ do
   step(ms3, 5)
   A3.mock.resolveDone({items = {{url = "https://youtu.be/vid00000011", title = "One", duration = 10}}})
   step(ms3, 10)
-  check(#res3 == 1 and res3[1].why == "not-running" and A3.ns.QUEUE.count() == 1, "a late playlist adds nothing: "
+  -- (Holo 1.3: the host's queue is staging after its party, so the playlist lands there)
+  check(#res3 == 1 and res3[1].ok == true and A3.ns.QUEUE.count() == 2, "a late playlist goes into the staging queue: "
     .. A3.ns.QUEUE.count())
 end
 
