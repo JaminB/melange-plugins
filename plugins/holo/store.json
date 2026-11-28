@@ -37,6 +37,24 @@
   ],
   "versions": [
     {
+      "version": "1.3.0",
+      "released": "2026-11-28",
+      "melange": ">=0.12.0",
+      "kind": "client-only",
+      "permissions": {
+        "unsafe": false,
+        "filesystem": "none"
+      },
+      "dependencies": [],
+      "conflicts": [],
+      "url": "https://github.com/JaminB/melange-plugins/releases/download/holo-v1.3.0/holo-1.3.0.zip",
+      "sha256": "c3fb2abe18fc1fd5b66a10054faf8a712d0356059fc8a27c02bfad9745512c62",
+      "size": 1415383,
+      "unpackedSize": 1824165,
+      "files": 15,
+      "changelog": "- Party music from links: paste a YouTube, SoundCloud, Bandcamp or archive.org link (songs, sets, albums, playlists) or search internet radio and archive.org in the Music tab. Everyone hears it in step with the host, no Spotify needed. One mixed queue with repeat and shuffle, a volume slider, and a setting for game music (mute, duck or keep). Needs Melange 0.18; radio and SoundCloud may ask you to update the media pack (one click).\n- Optional video behind the music: a small tile or a backdrop in the Music tab (setting \"Video behind party music\").\n- Anyone can remove from the video and music queues; everyone sees who did, and the adder or the host can undo for 20 seconds. The host can narrow it (\"Who can remove\") or lock a member.\n- Members can add before the host presses Start, and after a party ends.\n- Works with older hosts and members: a Holo 1.2 host keeps its old rules.\n- When the host leaves, the new host keeps \"added by\" for the old host's own videos and songs, and a video title that could not be fetched is tried again."
+    },
+    {
       "version": "1.2.0",
       "released": "2026-11-12",
       "melange": ">=0.12.0",
