@@ -1,0 +1,13 @@
+{
+  "_note": "Synthetic test data in the shape of a chart answer: not a real quote.",
+  "chart": {
+    "result": [
+      {
+        "meta": {"symbol": "NVDA", "currency": "USD", "exchangeName": "NMS", "regularMarketPrice": 100.5, "chartPreviousClose": 99.0, "regularMarketVolume": 1234567},
+        "timestamp": [1795000000, 1795000060, 1795000120],
+        "indicators": {"quote": [{"open": [100.0, 100.2, null], "high": [100.4, 100.6, null], "low": [99.8, 100.1, null], "close": [100.2, 100.5, null], "volume": [1000, 2000, null]}]}
+      }
+    ],
+    "error": null
+  }
+}

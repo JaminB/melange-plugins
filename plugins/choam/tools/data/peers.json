@@ -1,0 +1,8 @@
+{
+ "_note": "Peer sets for PEER and RV. foreignFilers file 20-F or 40-F, not 10-K/10-Q, so SEC company facts for them are missing (cells show n/a).",
+ "peers": {
+  "NVDA": ["AMD", "AVGO", "INTC", "TSM", "QCOM", "ARM", "MU"],
+  "ANT": ["MSFT", "GOOGL", "META", "AMZN", "ORCL", "CRM"]
+ },
+ "foreignFilers": ["TSM", "ARM"]
+}

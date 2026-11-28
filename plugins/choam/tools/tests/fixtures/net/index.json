@@ -1,0 +1,4 @@
+[
+  {"source": "yahoo-chart", "path": "^/v8/finance/chart/NVDA$", "file": "yahoo_chart_nvda.json"},
+  {"source": "treasury-rates", "path": "daily%-treasury%-rates%.csv/2026/all$", "file": "treasury_2026.json"}
+]
