@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 65,
+  "serial": 66,
   "plugins": [
     {
       "id": "bloodsand",
@@ -316,6 +316,92 @@
           "publisher": "mod.worms.pro",
           "host": "mod.worms.pro",
           "size": 153878165
+        }
+      ]
+    },
+    {
+      "id": "choam",
+      "name": "CHOAM",
+      "authors": [
+        "Melange"
+      ],
+      "description": "A market-data terminal in the menus, lobbies and other players' turns: quotes, charts, news, filings, rates, currencies and crypto from public sources, with a command line (NVDA US Equity GP). Delayed data for information only. Needs Melange 0.18.",
+      "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/choam",
+      "licence": "MIT",
+      "categories": [
+        "interface",
+        "tools"
+      ],
+      "gameBuilds": [
+        "1077"
+      ],
+      "screenshots": [
+        {
+          "path": "plugins/choam/screenshots/1.jpg",
+          "sha256": "31050c18e1d84a71b332742ee1be4cca776471a6dde3ea3b885673227adf864d",
+          "size": 287124,
+          "caption": "GP: a price chart with moving averages and volume, in the lobby"
+        },
+        {
+          "path": "plugins/choam/screenshots/2.jpg",
+          "sha256": "18504ec8c75e604afd10441584a6f4d0ec931f85776826bb74314605ae10eca3",
+          "size": 211969,
+          "caption": "W: your watchlist with live quotes and sparklines"
+        },
+        {
+          "path": "plugins/choam/screenshots/3.jpg",
+          "sha256": "fbf8b860c64cde8f03490af4f5cd09d3012df74a4ae3c96d3822e711b1a2fbca",
+          "size": 205700,
+          "caption": "CRYPTO: the top coins at a glance"
+        },
+        {
+          "path": "plugins/choam/screenshots/4.jpg",
+          "sha256": "2bd511b8a1f74d411f4064a8b0e8b188b3cb162a9f654e986f8ff0d73f1cc43b",
+          "size": 243048,
+          "caption": "HOUSE in a match: each team's health as a market, opened on other players' turns"
+        }
+      ],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "released": "2026-11-28",
+          "melange": ">=0.18.0",
+          "kind": "client-only",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/choam-v1.0.0/choam-1.0.0.zip",
+          "sha256": "778c864b9985d331e22e3c177525575b5806e5024a36671ad1d9ace5061c0231",
+          "size": 1223739,
+          "unpackedSize": 1810296,
+          "files": 19,
+          "changelog": "First release. Needs Melange 0.18.0 or later.\n\n- A market-data terminal for the menus, lobbies and other players' turns, opened with Ctrl+Shift+T (or Alt+T, Ctrl+Shift+Y).\n- It looks like the game's own menus: teal cartoon panels with a black outline, the game-style lettering, chunky function keys, and charts with thick outlined strokes (green up, red down). Text stays readable at 1280x720.\n- A command line in the terminal style: type a security, a function and press Enter, for example NVDA US Equity GP, ant des, EURUSD Curncy GP, CL1 Comdty, BTC Crypto GP, SPX Index or 7203 JP GP. Mistyped commands suggest a fix.\n- Data comes from public sources that Melange fetches for you, only the ones this plugin declares, delayed and for information only. The Yahoo source is unofficial and stays off until you turn it on in Melange's network settings.",
+          "network": [
+            "yahoo-chart",
+            "twelvedata",
+            "sec-data",
+            "sec-files",
+            "treasury-rates",
+            "treasury-fiscal",
+            "frankfurter",
+            "ecb-data",
+            "nyfed-rates",
+            "fred-graph",
+            "fred-api",
+            "coinbase",
+            "kraken",
+            "coingecko",
+            "gdelt-doc",
+            "hn-algolia",
+            "wikipedia-summary",
+            "rss-fed",
+            "rss-sec",
+            "rss-cnbc",
+            "rss-marketwatch"
+          ]
         }
       ]
     },
