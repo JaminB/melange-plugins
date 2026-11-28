@@ -39,6 +39,24 @@
       ],
       "versions": [
         {
+          "version": "1.7.0",
+          "released": "2026-11-28",
+          "melange": ">=0.3.5",
+          "kind": "client-only",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/bloodsand-v1.7.0/bloodsand-1.7.0.zip",
+          "sha256": "a0c75c8c509d6be0ee608f11be90c4eb4d8fe265a019f711484139cf3fe48e54",
+          "size": 462137,
+          "unpackedSize": 839611,
+          "files": 36,
+          "changelog": "Gore for Sandtide's tail tear and the maimed worm it frees (Sandtide 1.1).\n\n- While a worm strains against the tear, a seep or squirt of blood comes from the junction, harder as it pulls. Its ordinary hit spray waits for the tear.\n- When the tail comes away: a burst from the stump, a second spray, a lens splatter if the camera is close, a pool at the junction, and arterial pumps in time with the heartbeat for 4 to 6 seconds, then a dribble. A Gnaw gives a dribble from the mouth.\n- A freed worm leaves a smear trail and drips wherever it goes, whatever its health, wider and denser with the amount of blood.\n- All of it follows the Blood setting (and is silent when Blood is off). Nothing changes without Sandtide 1.1.\n- `mod.bloodsand.state` now carries `tear = true`, so Sandtide can tell this Bloodsand from an older one."
+        },
+        {
           "version": "1.6.0",
           "released": "2026-11-19",
           "melange": ">=0.3.5",
@@ -601,6 +619,24 @@
       ],
       "versions": [
         {
+          "version": "1.4.0",
+          "released": "2026-11-28",
+          "melange": ">=0.8.0",
+          "kind": "client-only",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/kanly-v1.4.0/kanly-1.4.0.zip",
+          "sha256": "7c4e0ff931a33ed5abaa8e49859946608fd8e161665cc5acc56199e864db9813",
+          "size": 16347403,
+          "unpackedSize": 16445283,
+          "files": 40,
+          "changelog": "Kanly and Kanly Melee now have mode cards for the Melange 0.18 Rules.\n\n- Adds a `modes` entry for each style, with a title, a short description, a card picture and the timings the card shows first (round time and turn time). Melange 0.18 lists them as kanly/kanly and kanly/kanly-melee.\n- The cards are two new 512x256 pictures, drawn for this release.\n- Melange 0.17 and older ignore the new entry, so Kanly still loads there and plays as before. No rule or weapon value changes, so netplay with 1.3.0 is unaffected."
+        },
+        {
           "version": "1.3.0",
           "released": "2026-10-15",
           "melange": ">=0.8.0",
@@ -1045,6 +1081,26 @@
         }
       ],
       "versions": [
+        {
+          "version": "1.1.0",
+          "released": "2026-11-28",
+          "melange": ">=0.18.0",
+          "kind": "content",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [
+            "kindjal >=1.3.1"
+          ],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/sandtide-v1.1.0/sandtide-1.1.0.zip",
+          "sha256": "b42c175dc439d370ef0e964f8eb170de8e9e321d276d734a3c8081204b768bf1",
+          "size": 10023988,
+          "unpackedSize": 11040102,
+          "files": 119,
+          "changelog": "Sandtide's chess clock, and breaking out. Needs Melange 0.18.0 or later and Kindjal 1.3.1 or later.\n\n- Every team has its own 3:00 hourglass, which runs only on its own turns. When it empties, that team's worms below the sand line are cursed at the end of that turn. The water still rises at 5:00 for everyone.\n- A cursed worm can tear its tail off: JUMP, aim to choose Rend, Heave, Shard or Gnaw, JUMP again. It is then free, walks at 35 % speed, jumps at 60 % and loses half its health. The show ends the turn and is the same on every machine.\n- Hungry sand: a spent team's worms that later rest below the line are cursed too.\n- A new HUD: a pill per team with its time, one shatter per team, a water drop for the round clock and break-out hints.\n- Sandworms is now a Melange mode with match settings (clock, hungry, flag fall, line height, breaking out, technique, walk, jump and health cost) and the presets Chess clock, Quick sands, No escape and Brutal.\n- New player setting: Blood at the tail tear (needs Bloodsand 1.7). A freed worm drags a furrow of sand and leaves a pool; new sounds for the tear, the gnaw, the glass saw and the sand.\n- The first turn is no longer mistaken for an intro by the hourglass.\n- Polish: the HUD's text is in a chunky display face, with larger pills and hints; the torn tail looks like a worm's tail under a sandstone crust; sand sprays as fine grains; the wipes are drifting dust; the curse tour hides the game's HUD and waits for a camera another mod holds."
+        },
         {
           "version": "1.0.2",
           "released": "2026-11-19",
