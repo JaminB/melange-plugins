@@ -8,7 +8,12 @@
   "gameBuilds": [
     "1077"
   ],
-  "screenshots": [],
+  "screenshots": [
+    {
+      "file": "1.jpg",
+      "caption": "The Kanly mode card in the lobby rules panel (Melange 0.18), with its featured settings"
+    }
+  ],
   "versions": [
     {
       "version": "1.3.0",
