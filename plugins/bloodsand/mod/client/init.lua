@@ -6230,7 +6230,8 @@ local function build()
         local jc = palette.jet
         for _, s in pairs(slots) do
             if s.maimed and now < s.maimed and s.alive and not s.dead and s.seen == frameId then
-                s.maimedAcc = (s.maimedAcc or 0) + (1 + 2.5 * s.maimedAmt) * dt
+                -- capped: while the pool budget is full the drips are skipped, not saved up for a burst later
+                s.maimedAcc = min(2, (s.maimedAcc or 0) + (1 + 2.5 * s.maimedAmt) * dt)
                 if s.maimedAcc >= 1 and poolRoom() > 0 then
                     s.maimedAcc = s.maimedAcc - 1
                     spawn(BEADK, s.px + rnd(-2, 2), s.py + CENTRE_Y * 0.5, s.pz + rnd(-2, 2), rnd(-4, 4), rnd(-2, 4), rnd(-4, 4),
