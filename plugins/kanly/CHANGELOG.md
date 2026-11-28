@@ -1,3 +1,13 @@
+## 1.4.0
+
+Kanly and Kanly Melee now have mode cards for the Melange 0.18 Rules.
+
+- Adds a `modes` entry for each style, with a title, a short description, a card picture and the timings the card
+  shows first (round time and turn time). Melange 0.18 lists them as kanly/kanly and kanly/kanly-melee.
+- The cards are two new 512x256 pictures, drawn for this release.
+- Melange 0.17 and older ignore the new entry, so Kanly still loads there and plays as before. No rule or weapon
+  value changes, so netplay with 1.3.0 is unaffected.
+
 ## 1.3.0
 
 Weapons now unlock as the match progresses and run out after a few uses, in both styles.
