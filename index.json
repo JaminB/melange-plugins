@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 65,
+  "serial": 66,
   "plugins": [
     {
       "id": "bloodsand",
@@ -582,6 +582,24 @@
         }
       ],
       "versions": [
+        {
+          "version": "1.4.0",
+          "released": "2026-11-28",
+          "melange": ">=0.8.0",
+          "kind": "client-only",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/kanly-v1.4.0/kanly-1.4.0.zip",
+          "sha256": "7c4e0ff931a33ed5abaa8e49859946608fd8e161665cc5acc56199e864db9813",
+          "size": 16347403,
+          "unpackedSize": 16445283,
+          "files": 40,
+          "changelog": "Kanly and Kanly Melee now have mode cards for the Melange 0.18 Rules.\n\n- Adds a `modes` entry for each style, with a title, a short description, a card picture and the timings the card shows first (round time and turn time). Melange 0.18 lists them as kanly/kanly and kanly/kanly-melee.\n- The cards are two new 512x256 pictures, drawn for this release.\n- Melange 0.17 and older ignore the new entry, so Kanly still loads there and plays as before. No rule or weapon value changes, so netplay with 1.3.0 is unaffected."
+        },
         {
           "version": "1.3.0",
           "released": "2026-10-15",
