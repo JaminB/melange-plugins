@@ -8,6 +8,23 @@
   "gameBuilds": [
     "1077"
   ],
-  "screenshots": [],
+  "screenshots": [
+    {
+      "file": "1.jpg",
+      "caption": "Rules: change the match in the lobby; every change is marked and counted"
+    },
+    {
+      "file": "2.jpg",
+      "caption": "Weapons: a grid like the in-game panel, with ammo, delay and crate weights per weapon"
+    },
+    {
+      "file": "3.jpg",
+      "caption": "Modes: pick a mod's game mode, with its own match settings"
+    },
+    {
+      "file": "4.jpg",
+      "caption": "AI: describe the match you want, check the proposal, accept or undo it"
+    }
+  ],
   "versions": []
 }
