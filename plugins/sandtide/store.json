@@ -9,7 +9,24 @@
   "gameBuilds": [
     "1077"
   ],
-  "screenshots": [],
+  "screenshots": [
+    {
+      "file": "1.jpg",
+      "caption": "The hourglass is empty: each worm of that team turns to sand, one by one"
+    },
+    {
+      "file": "2.jpg",
+      "caption": "Flag fall (optional): the turn ends the moment the team's glass empties"
+    },
+    {
+      "file": "3.jpg",
+      "caption": "Breaking out: a cursed worm can tear itself free of the sand, Rend, the two-handed yank"
+    },
+    {
+      "file": "4.jpg",
+      "caption": "Each team's hourglass on the HUD: sand drains only on its own turns"
+    }
+  ],
   "versions": [
     {
       "version": "1.0.2",

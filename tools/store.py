@@ -20,6 +20,10 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
+# An embeddable Python (its ._pth file) does not put the script's folder on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import spice018  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 
 ID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$")
@@ -569,6 +573,7 @@ class Validator:
             n.lower() for n in load_lines(root / "policy" / "stock-names.txt")
         }
         self.import_hosts = load_import_hosts(root)
+        self.network_policy = spice018.load_network_policy(root)
 
     def _load_policy_list(self, name: str) -> list[dict]:
         path = self.root / "policy" / name
@@ -614,10 +619,10 @@ class Validator:
             return errors
 
         errors += self._check_store_schema(store)
-        errors += self._check_spice(spice, plugin_id)
+        errors += self._check_spice(spice, plugin_id, plugin_dir)
         errors += self._check_licence(store, license_path)
         errors += self._check_layout_and_sizes(plugin_dir, plugin_id)
-        errors += self._check_versions(store.get("versions", []), plugin_id)
+        errors += self._check_versions(store.get("versions", []), plugin_id, self.network_policy)
         errors += self._check_importer(spice, plugin_dir, plugin_id)
 
         name = spice.get("name")
@@ -712,7 +717,7 @@ class Validator:
             errors.append(f"store.json: unexpected fields {sorted(extra)} (belongs in spice.json)")
         return errors
 
-    def _check_spice(self, spice: dict, plugin_id: str) -> list[str]:
+    def _check_spice(self, spice: dict, plugin_id: str, plugin_dir: Path | None = None) -> list[str]:
         errors = []
         if spice.get("spiceVersion") != 1:
             errors.append(f"mod/spice.json spiceVersion {spice.get('spiceVersion')!r} must be 1")
@@ -757,6 +762,11 @@ class Validator:
         importer = spice.get("importer")
         if importer is not None and (not isinstance(importer, dict) or set(importer.keys()) != {"recipe"}):
             errors.append("mod/spice.json importer must be an object with exactly one key 'recipe'")
+        # Melange 0.18 keys: network sources, modes / matchSettings, mcp tools, rules permissions.
+        errors += spice018.check_network(spice, self.network_policy)
+        errors += spice018.check_modes(spice, plugin_dir)
+        errors += spice018.check_mcp(spice, plugin_dir, plugin_id)
+        errors += spice018.check_rules_permissions(spice)
         return errors
 
     def _check_importer(self, spice: dict, plugin_dir: Path, plugin_id: str) -> list[str]:
@@ -839,7 +849,7 @@ class Validator:
             errors.append(f"{rel}: name matches a stock game file (policy/stock-names.txt)")
         return errors
 
-    def _check_versions(self, versions: list, plugin_id: str) -> list[str]:
+    def _check_versions(self, versions: list, plugin_id: str, network_policy: dict | None = None) -> list[str]:
         errors = []
         if not isinstance(versions, list):
             return [f"{plugin_id}: versions must be a list"]
@@ -860,6 +870,8 @@ class Validator:
             for field in ("size", "unpackedSize", "files"):
                 if not isinstance(v.get(field), int) or v.get(field) <= 0:
                     errors.append(f"{plugin_id} {v.get('version')}: {field} must be a positive integer")
+            if network_policy is not None:
+                errors += spice018.check_version_network(v, network_policy, f"{plugin_id} {v.get('version')}")
             if len(v.get("changelog", "")) > MAX_CHANGELOG_CHARS:
                 errors.append(f"{plugin_id} {v.get('version')}: changelog longer than 2000 characters")
             ver = v.get("version")
@@ -891,6 +903,12 @@ def cmd_validate(args) -> int:
         print("no plugins to validate")
         return 0
     ok = True
+    policy_errors = spice018.check_network_policy(v.network_policy)
+    if policy_errors:
+        ok = False
+        print("FAIL policy/network-sources.json")
+        for e in policy_errors:
+            print(f"  - {e}")
     for plugin_id in ids:
         errors = v.validate_plugin(plugin_id)
         if errors:
@@ -1012,6 +1030,9 @@ def pack_plugin(root: Path, plugin_id: str, out_dir: Path) -> dict:
         "unpackedSize": unpacked_size,
         "files": len(files),
     }
+    net = spice.get("network")
+    if isinstance(net, dict) and net.get("sources"):
+        facts["network"] = list(net["sources"])
     return facts
 
 

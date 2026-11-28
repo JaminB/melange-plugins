@@ -53,6 +53,40 @@ permission because core does the networking under its own limits. Say so plainly
 from where, what other players or third parties see (a torrent shares the user's IP address with the swarm), and that
 downloads start only from a user click. Never describe an API as private if it talks to a server.
 
+### Network sources (Melange 0.18+)
+
+A plugin never names a host. Melange ships a reviewed **source registry**, and a `client-only` plugin lists the sources it
+wants in `spice.json`:
+
+```json
+"network": { "sources": ["treasury-rates", "frankfurter"] },
+"melange": { "range": ">=0.18.0" }
+```
+
+The store checks that
+
+- `network` has exactly one key, `sources`: 1-32 unique ids;
+- every id is in `policy/network-sources.json`, which mirrors the core registry without its internal sources (Radio
+  Browser, Internet Archive search and Jamendo are Melange's own and cannot be declared);
+- `kind` is `client-only`, and `melange.range` is at least the newest `since` of the declared sources;
+- `permissions.network` is still absent or `false`.
+
+The release workflow copies the declared list into `versions[].network`, so the Store can show it before install. Say in
+your README which sources you use and what for. The player is asked per plugin (and per high-risk source), and those
+hosts see their IP address. A new source is added to the core registry first, then to `policy/network-sources.json`
+in a PR the maintainer reviews (`approved` is the maintainer's to fill in).
+
+### Modes, match settings, AI tools and rules permissions (Melange 0.18+)
+
+The store also checks these `spice.json` keys, with the same rules as Melange's own parser:
+
+- `modes` (1-8) and `matchSettings` (up to 32): int / bool / enum settings (integers within 2^24, `int` needs
+  `min`, `max` and a default on a `step`), a setting key unique across the plugin's modes and `matchSettings`, presets,
+  `lock` and `featured`. A mode `card` must be a PNG of at most 512x256 inside `mod/`.
+- `mcp`: `tools` (a `melange-mcp-tools-1` file: tool names `[a-z][a-z0-9_]{0,40}`, at most 64 tools, the supported
+  JSON Schema subset) and an optional `instructions` Markdown file of at most 4 KB; both paths at most 96 characters.
+- `permissions.rules` (`none` or `edit`) and `permissions.modSettings` (boolean).
+
 ## 3. Validate locally
 
 ```powershell
