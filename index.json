@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 61,
+  "serial": 64,
   "plugins": [
     {
       "id": "bloodsand",
@@ -17,7 +17,26 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/bloodsand/screenshots/1.jpg",
+          "sha256": "b03f63dda1d571dbc8e8e4c00319ce142570d69adbb6900af5f291a2a477ff9c",
+          "size": 113453,
+          "caption": "With Sandtide's break-out: the tear sprays blood and leaves a raw stump"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/2.jpg",
+          "sha256": "5672108e3fb332ba6fc773f3949a68663adc551fb2186829b1b53414906f345d",
+          "size": 116734,
+          "caption": "Heave: the worm tears free, its tail left behind in a pool"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/3.jpg",
+          "sha256": "47817aa4e17561043f6983349b68ad8bb8869aa3873b7e43183b8fd8ab638a19",
+          "size": 122629,
+          "caption": "A freed worm leaves a smear trail and drips wherever it goes"
+        }
+      ],
       "versions": [
         {
           "version": "1.6.0",
@@ -971,7 +990,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "Adds the Sandworms game style, played with the Kindjal weapons. At 3:00 the hourglass empties and every worm below the sand line has its tail turned to sand: it keeps its turns and can aim and fire, but it can never move again. At 5:00 the water rises. Content mod: every player in an online match needs it.",
+      "description": "Adds the Sandworms game style, played with the Kindjal weapons. Each team has its own 3:00 hourglass that runs only on its own turns. When a team's glass empties, its worms below the sand line have their tails turned to sand, but a cursed worm can tear its tail off and walk again, slower. At 5:00 the water rises. Content mod: every player in an online match needs it.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/sandtide",
       "licence": "MIT",
       "categories": [
@@ -981,7 +1000,32 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/sandtide/screenshots/1.jpg",
+          "sha256": "2c3af49a7889ed87566bdb9ca309e5201eab9c4e24c1e737f490f6ee76cb03a0",
+          "size": 131755,
+          "caption": "The hourglass is empty: each worm of that team turns to sand, one by one"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/2.jpg",
+          "sha256": "d00b0fea7ec4e27de008eedbc20fe93600f3f36d91843621bff94aaaec0f4207",
+          "size": 120430,
+          "caption": "Flag fall (optional): the turn ends the moment the team's glass empties"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/3.jpg",
+          "sha256": "f153e59b1adec015de7e409003056130626bc9a74e7d8e18e5e005d9daeda0d1",
+          "size": 93571,
+          "caption": "Breaking out: a cursed worm can tear itself free of the sand, Rend, the two-handed yank"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/4.jpg",
+          "sha256": "a1b44e40183f985e6d5661037706b53b2bef4de0a687cb379e6bfe3c1bc7cbfc",
+          "size": 181244,
+          "caption": "Each team's hourglass on the HUD: sand drains only on its own turns"
+        }
+      ],
       "versions": [
         {
           "version": "1.0.2",

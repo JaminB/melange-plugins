@@ -299,6 +299,34 @@
   "hg_plate_glow.png": {
    "rect": [16, 384, 240, 456],
    "note": "white screen-glow mask for the plate; tint orange (last 15 s) or blue (water)"
+  },
+  "pill_bg.png": {
+   "rect": [0, 0, 128, 44],
+   "note": "tintable pill body; tint with the team colour"
+  },
+  "pill_frame.png": {
+   "rect": [0, 0, 128, 44],
+   "note": "brass frame of the pill; over the body"
+  },
+  "pill_glow.png": {
+   "rect": [0, 0, 128, 44],
+   "note": "white glow mask; tint with the team colour"
+  },
+  "pill_glyph_glass.png": {
+   "rect": [0, 0, 32, 32],
+   "note": "a small hourglass: a running clock"
+  },
+  "pill_glyph_crack.png": {
+   "rect": [0, 0, 32, 32],
+   "note": "a cracked hourglass: an empty clock"
+  },
+  "pill_glyph_skull.png": {
+   "rect": [0, 0, 32, 32],
+   "note": "a sand skull: a cursed team"
+  },
+  "pill_glyph_hungry.png": {
+   "rect": [0, 0, 32, 32],
+   "note": "a maw: hungry sands"
   }
  }
 }

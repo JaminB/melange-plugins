@@ -1,0 +1,180 @@
+{
+  "sources": {
+    "yahoo-chart": {
+      "host": "query1.finance.yahoo.com",
+      "since": "0.18.0",
+      "risk": "high",
+      "tos": "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html",
+      "approved": "",
+      "note": "Yahoo Finance (unofficial)"
+    },
+    "twelvedata": {
+      "host": "api.twelvedata.com",
+      "since": "0.18.0",
+      "risk": "medium",
+      "tos": "https://twelvedata.com/terms",
+      "approved": "",
+      "note": "Twelve Data"
+    },
+    "sec-data": {
+      "host": "data.sec.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.sec.gov/os/accessing-edgar-data",
+      "approved": "",
+      "note": "SEC EDGAR data"
+    },
+    "sec-files": {
+      "host": "www.sec.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.sec.gov/os/accessing-edgar-data",
+      "approved": "",
+      "note": "SEC EDGAR files"
+    },
+    "treasury-rates": {
+      "host": "home.treasury.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics",
+      "approved": "",
+      "note": "U.S. Treasury daily rates"
+    },
+    "treasury-fiscal": {
+      "host": "api.fiscaldata.treasury.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://fiscaldata.treasury.gov/about-us/",
+      "approved": "",
+      "note": "U.S. Treasury Fiscal Data"
+    },
+    "frankfurter": {
+      "host": "api.frankfurter.dev",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://frankfurter.dev/",
+      "approved": "",
+      "note": "Frankfurter (ECB FX)"
+    },
+    "ecb-data": {
+      "host": "data-api.ecb.europa.eu",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.ecb.europa.eu/home/disclaimer/html/index.en.html",
+      "approved": "",
+      "note": "ECB Data Portal"
+    },
+    "nyfed-rates": {
+      "host": "markets.newyorkfed.org",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.newyorkfed.org/markets/reference-rates/additional-information-about-reference-rates",
+      "approved": "",
+      "note": "New York Fed reference rates"
+    },
+    "fred-graph": {
+      "host": "fred.stlouisfed.org",
+      "since": "0.18.0",
+      "risk": "medium",
+      "tos": "https://fred.stlouisfed.org/legal/",
+      "approved": "",
+      "note": "FRED graph data"
+    },
+    "fred-api": {
+      "host": "api.stlouisfed.org",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://fred.stlouisfed.org/docs/api/terms_of_use.html",
+      "approved": "",
+      "note": "FRED API"
+    },
+    "bls": {
+      "host": "api.bls.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.bls.gov/developers/termsOfService.htm",
+      "approved": "",
+      "note": "U.S. Bureau of Labor Statistics"
+    },
+    "coinbase": {
+      "host": "api.exchange.coinbase.com",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.coinbase.com/legal/user_agreement",
+      "approved": "",
+      "note": "Coinbase Exchange (public)"
+    },
+    "kraken": {
+      "host": "api.kraken.com",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.kraken.com/legal",
+      "approved": "",
+      "note": "Kraken (public)"
+    },
+    "coingecko": {
+      "host": "api.coingecko.com",
+      "since": "0.18.0",
+      "risk": "medium",
+      "tos": "https://www.coingecko.com/en/api_terms",
+      "approved": "",
+      "note": "CoinGecko"
+    },
+    "gdelt-doc": {
+      "host": "api.gdeltproject.org",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.gdeltproject.org/about.html#termsofuse",
+      "approved": "",
+      "note": "GDELT DOC 2.0"
+    },
+    "wikipedia-summary": {
+      "host": "en.wikipedia.org",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+      "approved": "",
+      "note": "Wikipedia page summaries"
+    },
+    "hn-algolia": {
+      "host": "hn.algolia.com",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.ycombinator.com/legal/",
+      "approved": "",
+      "note": "Hacker News search (Algolia)"
+    },
+    "rss-fed": {
+      "host": "www.federalreserve.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.federalreserve.gov/disclaimer.htm",
+      "approved": "",
+      "note": "Federal Reserve press releases"
+    },
+    "rss-sec": {
+      "host": "www.sec.gov",
+      "since": "0.18.0",
+      "risk": "low",
+      "tos": "https://www.sec.gov/os/accessing-edgar-data",
+      "approved": "",
+      "note": "SEC press releases"
+    },
+    "rss-cnbc": {
+      "host": "www.cnbc.com",
+      "since": "0.18.0",
+      "risk": "medium",
+      "tos": "https://www.cnbc.com/nbcuniversal-terms-of-service/",
+      "approved": "",
+      "note": "CNBC RSS"
+    },
+    "rss-marketwatch": {
+      "host": "feeds.content.dowjones.io",
+      "since": "0.18.0",
+      "risk": "medium",
+      "tos": "https://www.dowjones.com/terms-of-use/",
+      "approved": "",
+      "note": "MarketWatch RSS"
+    }
+  }
+}

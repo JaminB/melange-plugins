@@ -33,3 +33,8 @@ plugins/foldspace/mod/spice.json text eol=lf
 plugins/foldspace/tools/*.json text eol=lf
 plugins/foldspace/tools/*.py text eol=lf
 plugins/foldspace/tools/tests/*.py text eol=lf
+
+# Sandtide's sim carries a verbatim copy of mod/sim/tuning.lua (plugins/sandtide/tools/sync_tuning.py --check compares
+# them byte for byte), and both files are in the content hash every online player must match; keep them LF.
+plugins/sandtide/mod/sim/*.lua text eol=lf
+plugins/sandtide/tools/sync_tuning.py text eol=lf
