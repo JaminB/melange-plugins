@@ -26,5 +26,24 @@
       "caption": "AI: describe the match you want, check the proposal, accept or undo it"
     }
   ],
-  "versions": []
+  "versions": [
+    {
+      "version": "1.0.0",
+      "released": "2026-11-28",
+      "melange": ">=0.18.0",
+      "kind": "client-only",
+      "permissions": {
+        "unsafe": false,
+        "filesystem": "none"
+      },
+      "dependencies": [],
+      "conflicts": [],
+      "url": "https://github.com/JaminB/melange-plugins/releases/download/landsraad-v1.0.0/landsraad-1.0.0.zip",
+      "sha256": "365a46a2c96d0ac850456454127a13f66dfef323d769b76bcfeeb6aec3761389",
+      "size": 1397409,
+      "unpackedSize": 1728159,
+      "files": 18,
+      "changelog": "- First version: the Landsraad rules panel. F8 opens a themed panel in the main menu, in local game set-up and in lobbies; Esc closes it and no key reaches the menu underneath.\n- Mode cards (Classic opens the vanilla styles), tabs (Ctrl+Tab moves between them), search (Ctrl+F), a change counter, Undo (50 steps), and a question when a mode switch would lose changes: Keep, Reset or Cancel.\n- Rules tab: every scheme field in groups (time, worms, sudden death, crates, objects, match) with steppers, exact values, Reset and locks. The mode's featured fields come first.\n- Weapons tab: a grid like the in-game weapon panel, with Ammo (Off, 1 to 9, infinite) and Delay steppers, crate weights, filters, tags, bulk actions, Copy from mode, the Crate surprises weights, and keys: arrows, + and -, [ and ], 0, I, Enter.\n- Mode tab: the settings the mode and other mods declare. In a lobby the host's match settings show read-only for everyone else; your own settings stay editable.\n- Presets tab: Load, Save, Save as, Rename, Duplicate, Delete and Paste preset, with the problems of a bad preset listed.\n- In a lobby the host's rules show read-only for everyone else, with what changed in gold, a toast and a footer line that say what the host changed, and a pill that reads \"Agreed 2/3\". In a match F8 shows a read-only card on other players' turns.\n- Changes show at a glance: a gold edge and \"was 45 s\" on a changed rule, a pip on a changed weapon, a count on each tab, and a flash when a value changes. Below 1080p the panel stops shrinking at 80 %, so a 1280x720 window stays readable.\n- AI tab: describe the match in 500 characters and Claude Code or an API key drafts a proposal to Accept, Reject, Refine or Undo, with live steps and cost; a long proposal is condensed (\"37 weapons: delay Turn 4\"). 16 MCP tools let Claude Code read the rules and build a proposal. Only the host can change anything.\n- Needs Melange 0.18.0 or later."
+    }
+  ]
 }
