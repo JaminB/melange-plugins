@@ -571,6 +571,7 @@ function MSG.curse(p)
     local live = G.tick > 0 and G.tick - c.tick < 150
     c.again = c.team ~= nil and TM.beaten[c.team] == true    -- the team's glass was already broken: a hungry curse
     if c.team then TM.beaten[c.team] = true end
+    if c.team and #slots > 0 then TM.struck[c.team] = true end   -- worms were cursed (not spared)
     for _, slot in ipairs(slots) do TM.cursed[slot] = true end
     U.log(string.format("sandtide: curse at tick %.0f (now %.0f), team %s seq %s, %d worms, hold %.0f, %s, %s", c.tick, G.tick,
         tostring(c.team), tostring(c.seq), #slots, c.holdTicks, c.status, live and "live" or "late"))
@@ -1041,13 +1042,15 @@ end
 -- game's turn clock since the last message (the sim's own d <= 140 rule), so the sand runs smoothly in between.
 function TM.reset()
     TM.c, TM.flags, TM.active, TM.full, TM.have = {}, 0, -1, 180000, false
-    TM.cursed, TM.freed, TM.seen, TM.beaten = {}, {}, {}, {}
+    TM.cursed, TM.freed, TM.seen, TM.beaten, TM.struck = {}, {}, {}, {}, {}
     TM.acc, TM.lastLeft, TM.runAt, TM.shown, TM.brk = 0, nil, -10, nil, nil
 end
 
 local function flagBit(k, which) return ((TM.flags >> (2 * k + which)) & 1) == 1 end
 function TM.empty(k) return flagBit(k, 0) end
 function TM.spent(k) return TM.beaten[k] == true or flagBit(k, 1) end
+-- Team k has had worms cursed (a strike that spared everyone is only an empty glass): the pill's skull.
+function TM.cursedTeam(k) return TM.struck[k] == true or flagBit(k, 1) end
 -- Milliseconds left on team k's glass as displayed (nil: no such team).
 function TM.ms(k)
     local c = TM.c[k]
@@ -1167,8 +1170,8 @@ function PL.draw(x0, y0, s0, a)
         local w, h = 64 * s * ps, 22 * s * ps
         local y = y0 - 4 * s0 - h
         local ms = TM.ms(k) or 0
-        local spent = TM.spent(k)
-        local empty = TM.empty(k) or ms <= 0
+        local spent = TM.cursedTeam(k)
+        local empty = TM.spent(k) or TM.empty(k) or ms <= 0
         local tc = COLS.team[k] or COLS.bone
         local body = spent and U.mix(tc, 0x6A5A40, 0.65) or (empty and U.mix(tc, 0x2A0A06, 0.55) or tc)
         local pa = a * (act and 1 or 0.85)
