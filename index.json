@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 61,
+  "serial": 62,
   "plugins": [
     {
       "id": "bloodsand",
@@ -974,7 +974,32 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/sandtide/screenshots/1.jpg",
+          "sha256": "2c3af49a7889ed87566bdb9ca309e5201eab9c4e24c1e737f490f6ee76cb03a0",
+          "size": 131755,
+          "caption": "The hourglass is empty: each worm of that team turns to sand, one by one"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/2.jpg",
+          "sha256": "d00b0fea7ec4e27de008eedbc20fe93600f3f36d91843621bff94aaaec0f4207",
+          "size": 120430,
+          "caption": "Flag fall (optional): the turn ends the moment the team's glass empties"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/3.jpg",
+          "sha256": "f153e59b1adec015de7e409003056130626bc9a74e7d8e18e5e005d9daeda0d1",
+          "size": 93571,
+          "caption": "Breaking out: a cursed worm can tear itself free of the sand, Rend, the two-handed yank"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/4.jpg",
+          "sha256": "a1b44e40183f985e6d5661037706b53b2bef4de0a687cb379e6bfe3c1bc7cbfc",
+          "size": 181244,
+          "caption": "Each team's hourglass on the HUD: sand drains only on its own turns"
+        }
+      ],
       "versions": [
         {
           "version": "1.0.2",
