@@ -9,5 +9,22 @@
   "gameBuilds": [
     "1077"
   ],
-  "screenshots": []
+  "screenshots": [
+    {
+      "file": "1.jpg",
+      "caption": "GP: a price chart with moving averages and volume, in the lobby"
+    },
+    {
+      "file": "2.jpg",
+      "caption": "W: your watchlist with live quotes and sparklines"
+    },
+    {
+      "file": "3.jpg",
+      "caption": "CRYPTO: the top coins at a glance"
+    },
+    {
+      "file": "4.jpg",
+      "caption": "HOUSE in a match: each team's health as a market, opened on other players' turns"
+    }
+  ]
 }
