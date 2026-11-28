@@ -1811,6 +1811,17 @@ do
     return out
   end)
 
+  -- A 404 for one symbol (Yahoo's chart of an unknown or delisted ticker) is that symbol's, not the source failing: it
+  -- must not back off every other quote of the source.
+  local function ownNotFound(sym)
+    return function(res)
+      if res.error == "status" and res.status == 404 then
+        NET.noData[sym] = true
+        return true
+      end
+    end
+  end
+
   -- Series: one chart or time_series request per subscription.
   NET.maker("series", "quote", function(spec, now)
     local sec = spec.sec
@@ -1821,10 +1832,13 @@ do
     if p == "yahoo" then
       return {id = "ys:" .. key, source = "yahoo-chart", every = every, sig = key,
         path = "/v8/finance/chart/" .. sec.sym, query = {range = s.range, interval = s.interval},
+        onError = ownNotFound(sec.sym),
         onData = function(data)
           local raw, quote = Y.parseChart(data, s.range)
           if not raw then
             NET.noData[sec.sym] = true
+            -- Yahoo answered for this symbol (chart.error): it has no data, the source is fine
+            if type(data) == "table" and type(data.chart) == "table" then return end
             return false, "nodata"
           end
           raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "yahoo"
@@ -1841,7 +1855,9 @@ do
           local raw, kind, wait = T.parseSeries(data)
           if not raw then
             if kind == "rate" or kind == "blocked" then return false, kind, wait end
+            -- an error answer for this symbol (an unknown one, say) is the symbol's, not the source failing
             NET.noData[sec.sym] = true
+            if type(data) == "table" and data.status == "error" then return end
             return false, "nodata"
           end
           raw.sym, raw.range, raw.interval, raw.key, raw.src = sec.sym, s.token, s.interval, key, "twelvedata"
@@ -1859,10 +1875,13 @@ do
     if p == "yahoo" then
       return {id = "ym:" .. sec.sym, source = "yahoo-chart", every = every, sig = sec.sym,
         path = "/v8/finance/chart/" .. sec.sym, query = {range = "1d", interval = "1d"},
+        onError = ownNotFound(sec.sym),
         onData = function(data)
           local raw, quote = Y.parseChart(data, "1d")
           if not raw then
             NET.noData[sec.sym] = true
+            -- Yahoo answered for this symbol (chart.error): it has no data, the source is fine
+            if type(data) == "table" and type(data.chart) == "table" then return end
             return false, "nodata"
           end
           MODEL.putQuote(sec.sym, quote, "yahoo", os.time())
