@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 65,
+  "serial": 66,
   "plugins": [
     {
       "id": "bloodsand",
@@ -38,6 +38,24 @@
         }
       ],
       "versions": [
+        {
+          "version": "1.7.0",
+          "released": "2026-11-28",
+          "melange": ">=0.3.5",
+          "kind": "client-only",
+          "permissions": {
+            "unsafe": false,
+            "filesystem": "none"
+          },
+          "dependencies": [],
+          "conflicts": [],
+          "url": "https://github.com/JaminB/melange-plugins/releases/download/bloodsand-v1.7.0/bloodsand-1.7.0.zip",
+          "sha256": "a0c75c8c509d6be0ee608f11be90c4eb4d8fe265a019f711484139cf3fe48e54",
+          "size": 462137,
+          "unpackedSize": 839611,
+          "files": 36,
+          "changelog": "Gore for Sandtide's tail tear and the maimed worm it frees (Sandtide 1.1).\n\n- While a worm strains against the tear, a seep or squirt of blood comes from the junction, harder as it pulls. Its ordinary hit spray waits for the tear.\n- When the tail comes away: a burst from the stump, a second spray, a lens splatter if the camera is close, a pool at the junction, and arterial pumps in time with the heartbeat for 4 to 6 seconds, then a dribble. A Gnaw gives a dribble from the mouth.\n- A freed worm leaves a smear trail and drips wherever it goes, whatever its health, wider and denser with the amount of blood.\n- All of it follows the Blood setting (and is silent when Blood is off). Nothing changes without Sandtide 1.1.\n- `mod.bloodsand.state` now carries `tear = true`, so Sandtide can tell this Bloodsand from an older one."
+        },
         {
           "version": "1.6.0",
           "released": "2026-11-19",
