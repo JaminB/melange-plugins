@@ -170,6 +170,9 @@ do
   check(ns.AI.patch({}, {{op = "add", path = "/a"}}) == nil, "add needs a value")
   check(ns.AI.patch({}, {{op = "move", path = "/a", value = 1}}) == nil, "move is not supported")
   check(ns.AI.patch({a = 1}, {{op = "remove", path = "/a"}}).a == nil, "remove")
+  -- a false value is a value: it must not delete the key
+  check(ns.AI.patch({m = {h = true}}, {{op = "replace", path = "/m/h", value = false}}).m.h == false, "replace with false")
+  check(ns.AI.patch({m = {}}, {{op = "add", path = "/m/h", value = false}}).m.h == false, "add false")
   check(ns.AI.patch({}, {{op = "remove", path = ""}}) == nil, "the whole document cannot be removed")
   local null = F.json.null
   check(ns.AI.patch({a = null}, {{op = "test", path = "/a", value = null}}) ~= nil, "test against null")

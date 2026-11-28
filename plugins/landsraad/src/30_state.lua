@@ -387,8 +387,18 @@ do
     for _, p in ipairs(m and m.presets or {}) do
       if p.id == presetId then
         local nd = blank(m.id, p.label)
-        if m.mod and type(p.values) == "table" then
-          nd.mods = {[m.mod] = U.copy(p.values)}
+        -- a preset sets the mode's settings and game style fields (spice.md): a key that is not one of the mod's
+        -- settings but is a scheme field goes under scheme
+        if type(p.values) == "table" then
+          for k, v in pairs(p.values) do
+            if not (m.mod and ST.setting(m.mod, k)) and ST.field(k) then
+              nd.scheme = nd.scheme or {}
+              nd.scheme[k] = U.copy(v)
+            elseif m.mod then
+              nd.mods = nd.mods or {[m.mod] = {}}
+              nd.mods[m.mod][k] = U.copy(v)
+            end
+          end
         end
         local ok = ST.commit(nd, "preset")
         if ok then ST.preset = {builtin = p.id, name = p.label} end
@@ -487,7 +497,12 @@ do
       return unitText(v, f and f.unit)
     elseif c.kind == "setting" then
       local s = ST.setting(c.mod, c.key)
-      if s and s.labels and type(v) == "string" and s.labels[v] then return tostring(s.labels[v]) end
+      -- labels is an array parallel to options (spice.json), not a map keyed by the option
+      if s and type(s.labels) == "table" and type(s.options) == "table" and type(v) == "string" then
+        for i, o in ipairs(s.options) do
+          if o == v and s.labels[i] then return tostring(s.labels[i]) end
+        end
+      end
       return unitText(v, s and s.unit)
     end
     return tostring(v)

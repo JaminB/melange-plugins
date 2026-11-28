@@ -282,7 +282,8 @@ do
         if not ix then return nil, "'" .. last .. "' is not an array index" end
       end
     end
-    local value = op.value ~= nil and clone(op.value) or nil
+    -- (not `op.value ~= nil and clone(op.value) or nil`: a JSON false would turn into nil and delete the key)
+    local value = clone(op.value)
     if kind == "add" then
       if array then
         if ix > #parent then return nil, "array index out of range: " .. op.path end
