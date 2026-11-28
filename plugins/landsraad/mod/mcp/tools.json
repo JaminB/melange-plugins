@@ -1,0 +1,237 @@
+{
+  "format": "melange-mcp-tools-1",
+  "tools": [
+    {
+      "name": "overview",
+      "title": "Landsraad overview",
+      "description": "Start here. Returns the phase (menu or lobby), whether this player is the host, the lobby members, the rules the lobby is using (mode, hash), the host's draft revision, the current proposal (revision and size), the pending proposal awaiting the host, the aiApply mode (confirm or direct), whether 'use these rules' is on, the loaded content mods, and the last steps taken by an AI.",
+      "inputSchema": {"type": "object", "additionalProperties": false},
+      "mutating": false
+    },
+    {
+      "name": "get_schema",
+      "title": "Rules document schema",
+      "description": "The JSON Schema of the rules document (melange-rules-1) for this machine. Without 'section' it lists the sections (mode, scheme, weapons, mods, ...). With 'section' it returns that section's schema; a large one is paged by property, so read 'pages' and ask for 'page' 2, 3, ... until done.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "section": {"type": "string", "maxLength": 40, "description": "A top-level key of the document: mode, scheme, weapons, mods, name, note."},
+          "page": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Page of a large section, from 1."}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "list_catalog",
+      "title": "List modes, settings, weapons or presets",
+      "description": "Rows of what the rules document can name. kind 'modes': mode ids with title, mod and availability. 'settings': each mod's match settings with type, default and range. 'weapons' and 'utilities': weapon keys with tags (melee, airstrike, explosive, thrown, ballistic, fire, animal, utility, movement) when this Melange has the weapon catalog. 'presets': saved presets. 'search' matches id, name or title; 'tags' keeps weapons that have any of the tags.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": {"enum": ["modes", "settings", "weapons", "utilities", "presets"]},
+          "search": {"type": "string", "maxLength": 80},
+          "tags": {"type": "array", "maxItems": 9, "items": {"type": "string", "maxLength": 20}}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "get_rules",
+      "title": "Read a rules document",
+      "description": "Returns {doc, rev?, hash16?, exists}. which 'lobby': the rules the lobby is using (the host's, read only for guests). 'draft': the host's working rules and their revision. 'proposal': the AI proposal and its revision (rev 0 and a starting document when there is none yet; start from it). A stored proposal that the host's rules moved past says stale: true; discard it or replace it whole. 'preset': a saved preset, by 'id' (its slug from presets_list).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["which"],
+        "properties": {
+          "which": {"enum": ["lobby", "draft", "proposal", "preset"]},
+          "id": {"type": "string", "maxLength": 64, "description": "The preset slug, for which='preset'."}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "validate",
+      "title": "Validate rules",
+      "description": "Checks a rules document without changing anything: {ok, problems[{path, code, message}], hash16, warnings[]}. Without 'doc' it checks the proposal. Warnings point at legal but suspicious rules, for example no weapon usable on turn 1.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "doc": {"type": "object", "description": "A melange-rules-1 document."}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "diff",
+      "title": "Diff two rules documents",
+      "description": "The values that differ going from one document to another, as rows {kind, path, key, from, to}. 'from' and 'to' are 'defaults' (from only: the mode's own defaults), 'lobby', 'draft', 'proposal' or 'preset:<slug>'. Defaults: from = the lobby's rules (else the draft, else defaults), to = proposal.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {"type": "string", "maxLength": 80},
+          "to": {"type": "string", "maxLength": 80}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "explain",
+      "title": "Explain rules in plain text",
+      "description": "The plain-text description of a document: the mode, the number of changes from its defaults and each change. It is the same text every player sees. 'which' is proposal (default), draft, lobby or 'preset:<slug>'.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "which": {"type": "string", "maxLength": 80}
+        }
+      },
+      "mutating": false
+    },
+    {
+      "name": "presets_list",
+      "title": "List rule presets",
+      "description": "The presets saved on this machine: {slug, name, mode, valid, errors?}. Use the slug with get_rules, diff, preset_load and preset_delete.",
+      "inputSchema": {"type": "object", "additionalProperties": false},
+      "mutating": false
+    },
+    {
+      "name": "proposal_patch",
+      "title": "Patch the proposal",
+      "description": "Edits the proposal with an RFC 6902 JSON Patch (ops add, remove, replace and test, on JSON Pointer paths such as /scheme/WormHealth or /weapons/Bazooka/delay; '~1' stands for '/'). It is atomic: if any op fails or the result is not a valid document, nothing changes and the errors say which op. baseRev must equal the proposal's current rev (get it from get_rules which=proposal or the last result), else status 'conflict' with the current rev. Does not change the host's rules; use propose for that.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["baseRev", "ops"],
+        "properties": {
+          "baseRev": {"type": "integer", "minimum": 0},
+          "ops": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["op", "path"],
+              "properties": {
+                "op": {"enum": ["add", "remove", "replace", "test"]},
+                "path": {"type": "string", "maxLength": 200},
+                "value": {"description": "Any JSON value; required by add, replace and test."}
+              }
+            }
+          },
+          "note": {"type": "string", "maxLength": 280}
+        }
+      },
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "proposal_set",
+      "title": "Replace the proposal",
+      "description": "Replaces the whole proposal with a document. It must be valid (see validate); otherwise nothing changes. The new document starts from the host's current rules revision. Optional baseRev gives the same conflict check as proposal_patch. Does not change the host's rules; use propose for that.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["doc"],
+        "properties": {
+          "doc": {"type": "object"},
+          "baseRev": {"type": "integer", "minimum": 0},
+          "note": {"type": "string", "maxLength": 280}
+        }
+      },
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "proposal_discard",
+      "title": "Discard the proposal",
+      "description": "Throws the proposal away, so the next edit starts again from the host's draft or the lobby's rules. A pending proposal already sent to the host is not touched.",
+      "inputSchema": {"type": "object", "additionalProperties": false},
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "preset_save",
+      "title": "Save a preset",
+      "description": "Saves a document as a named preset on this machine. 'from' is proposal (default), draft or lobby. An existing preset of the same name is kept unless overwrite is true.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 80},
+          "from": {"enum": ["proposal", "draft", "lobby"]},
+          "overwrite": {"type": "boolean"}
+        }
+      },
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "preset_load",
+      "title": "Load a preset into the proposal",
+      "description": "Replaces the proposal with a saved preset (by slug); like proposal_set, it starts from the host's current rules revision. The host's rules do not change until propose is accepted.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 64}
+        }
+      },
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "preset_delete",
+      "title": "Delete a preset",
+      "description": "Deletes a saved preset by slug. This cannot be undone.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 64}
+        }
+      },
+      "mutating": true,
+      "destructive": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "propose",
+      "title": "Propose the rules to the host",
+      "description": "Sends the proposal to the host. With the host's aiApply=confirm (the default) the result is status 'awaiting-host' and a proposal id: the host sees a summary and accepts or rejects it, and nothing changes until then. With aiApply=direct the host's draft is set at once (status 'applied'). Tell the host what you changed. A proposal started before the host's rules last changed gives status 'conflict' (discard it and start again). Poll proposal_status with the id.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "summary"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 80},
+          "summary": {"type": "string", "maxLength": 600}
+        }
+      },
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
+      "name": "proposal_status",
+      "title": "Status of a proposal",
+      "description": "pending, accepted, rejected or superseded, with the host's note. Without 'id' it reports the latest proposal.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "integer", "minimum": 1}
+        }
+      },
+      "mutating": false
+    }
+  ]
+}
