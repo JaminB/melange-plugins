@@ -1,16 +1,16 @@
 {
   "spiceVersion": 1,
   "id": "sandtide",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "name": "Sandtide",
   "authors": [
     "Melange"
   ],
-  "description": "Adds the Sandworms game style, played with the Kindjal weapons. At 3:00 the hourglass empties and every worm below the sand line has its tail turned to sand: it keeps its turns and can aim and fire, but it can never move again. At 5:00 the water rises. Content mod: every player in an online match needs it.",
+  "description": "Adds the Sandworms game style, played with the Kindjal weapons. Each team has its own 3:00 hourglass that runs only on its own turns. When a team's glass empties, its worms below the sand line have their tails turned to sand, but a cursed worm can tear its tail off and walk again, slower. At 5:00 the water rises. Content mod: every player in an online match needs it.",
   "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/sandtide",
   "kind": "content",
   "melange": {
-    "range": ">=0.11.0"
+    "range": ">=0.18.0"
   },
   "permissions": {
     "unsafe": false,
@@ -26,11 +26,191 @@
   },
   "messages": [
     "Sandtide.Line",
-    "Sandtide.Curse"
+    "Sandtide.Curse",
+    "Sandtide.Clock",
+    "Sandtide.State",
+    "Sandtide.Break",
+    "Sandtide.Debug"
   ],
   "schemes": [
     {
       "file": "schemes/sandworms.json"
+    }
+  ],
+  "modes": [
+    {
+      "id": "sandworms",
+      "title": "Sandworms",
+      "scheme": "FETXT.Scheme.Sandworms",
+      "blurb": "Each team has 3:00 of sand on its own clock.",
+      "card": "textures/sandworms-card.png",
+      "featured": [
+        {
+          "field": "RoundTime",
+          "label": "Water rises at (whole match)"
+        },
+        {
+          "field": "TurnTime"
+        }
+      ],
+      "lock": {
+        "SuddenDeath": 1
+      },
+      "requires": [],
+      "settings": [
+        {
+          "key": "teamClockMs",
+          "type": "int",
+          "default": 180000,
+          "min": 30000,
+          "max": 600000,
+          "step": 15000,
+          "unit": "ms",
+          "help": "Each team's hourglass. It runs only while that team's own turn clock runs.",
+          "label": "Sand clock per team",
+          "group": "Sand"
+        },
+        {
+          "key": "hungry",
+          "type": "bool",
+          "default": true,
+          "help": "After a team's glass is empty, its worms that later come to rest below the line are cursed too.",
+          "label": "Hungry sand",
+          "group": "Sand"
+        },
+        {
+          "key": "flagFall",
+          "type": "bool",
+          "default": false,
+          "help": "The turn ends the moment the team's glass empties.",
+          "label": "Flag fall",
+          "group": "Sand"
+        },
+        {
+          "key": "lineHeight",
+          "type": "int",
+          "default": 250,
+          "min": 100,
+          "max": 500,
+          "step": 25,
+          "unit": "permille",
+          "help": "The sand line above the lowest land, as a share of the land's height.",
+          "label": "Sand line height",
+          "group": "Sand"
+        },
+        {
+          "key": "breakout",
+          "type": "bool",
+          "default": true,
+          "help": "A cursed worm may tear its tail off (JUMP while trapped).",
+          "label": "Breaking out",
+          "group": "Break out"
+        },
+        {
+          "key": "technique",
+          "type": "enum",
+          "default": "player",
+          "options": [
+            "player",
+            "random",
+            "rend",
+            "gnaw",
+            "shard",
+            "heave"
+          ],
+          "labels": [
+            "Player aims to choose",
+            "Random",
+            "Rend",
+            "Gnaw",
+            "Shard",
+            "Heave"
+          ],
+          "when": {
+            "breakout": true
+          },
+          "label": "Break-out technique",
+          "group": "Break out"
+        },
+        {
+          "key": "slowWalk",
+          "type": "int",
+          "default": 350,
+          "min": 100,
+          "max": 1000,
+          "step": 50,
+          "unit": "permille",
+          "when": {
+            "breakout": true
+          },
+          "label": "Freed worm walk speed",
+          "group": "Break out"
+        },
+        {
+          "key": "slowJump",
+          "type": "int",
+          "default": 600,
+          "min": 300,
+          "max": 1000,
+          "step": 50,
+          "unit": "permille",
+          "when": {
+            "breakout": true
+          },
+          "label": "Freed worm jump strength",
+          "group": "Break out"
+        },
+        {
+          "key": "healthCost",
+          "type": "int",
+          "default": 500,
+          "min": 0,
+          "max": 900,
+          "step": 50,
+          "unit": "permille",
+          "when": {
+            "breakout": true
+          },
+          "label": "Health lost by breaking out",
+          "group": "Break out"
+        }
+      ],
+      "presets": [
+        {
+          "id": "chess",
+          "label": "Chess clock",
+          "values": {
+            "teamClockMs": 180000,
+            "hungry": true,
+            "flagFall": false,
+            "breakout": true
+          }
+        },
+        {
+          "id": "quick",
+          "label": "Quick sands",
+          "values": {
+            "teamClockMs": 90000
+          }
+        },
+        {
+          "id": "noescape",
+          "label": "No escape",
+          "values": {
+            "breakout": false
+          }
+        },
+        {
+          "id": "brutal",
+          "label": "Brutal",
+          "values": {
+            "teamClockMs": 120000,
+            "flagFall": true,
+            "slowWalk": 250,
+            "healthCost": 600
+          }
+        }
+      ]
     }
   ],
   "settings": [
@@ -66,6 +246,18 @@
       "max": 100,
       "default": 60,
       "label": "Sound volume"
+    },
+    {
+      "key": "blood",
+      "type": "enum",
+      "options": [
+        "off",
+        "light",
+        "heavy",
+        "absurd"
+      ],
+      "default": "heavy",
+      "label": "Blood at the tail tear (needs Bloodsand 1.7)"
     }
   ]
 }

@@ -20,7 +20,7 @@ import _art as A  # noqa: E402
 
 CELL = 72
 STRIDE = CELL + 2          # a 2 px transparent gap between cells
-PER_ROW_ICONS = 3          # 3 icons x 4 states = 12 cells per row
+CELLS_PER_ROW = 13         # 13 x 74 = 962 px
 STATES = ("normal", "hover", "press", "off")
 INK_W = 5.0
 
@@ -85,6 +85,65 @@ def link_ring(X, Y, cx, cy):
     u, v = A.rotated(X, Y, cx, cy, 45.0)
     d = A.rbox(u, v, cx - 14, cy - 8, cx + 14, cy + 8, 8)
     return np.abs(d + 3.0) - 3.0
+
+
+def arrow_head(X, Y, tip, direction, size=9.0):
+    """A filled triangle head with its point at `tip`, pointing along unit `direction`."""
+    dx, dy = direction
+    nx, ny = -dy, dx
+    bx, by = tip[0] - dx * size, tip[1] - dy * size
+    return A.poly(X, Y, [tip, (bx + nx * size * 0.8, by + ny * size * 0.8), (bx - nx * size * 0.8, by - ny * size * 0.8)],
+                  1.2)
+
+
+def padlock(X, Y, open_):
+    body = A.rbox(X, Y, -15, -2, 15, 21, 5)
+    if open_:
+        shackle = A.polyline(X, Y, [(-9, -2), (-9, -12), (-4, -19), (4, -19), (9, -13), (9, -9)], 3.0)
+    else:
+        shackle = A.union(A.polyline(X, Y, [(-8.5, -2), (-8.5, -11)], 3.0), A.polyline(X, Y, [(8.5, -2), (8.5, -11)], 3.0),
+                          A.arc(X, Y, 0, -11, 8.5, 3.0, 180, 360))
+    return body, shackle
+
+
+def icon_layers_new(name, X, Y):
+    """The icons of Holo 1.3's Music tab (shuffle, repeat, lock, undo, search, radio, skip)."""
+    if name == "shuffle":
+        a = A.polyline(X, Y, [(-20, 12), (-8, 12), (8, -10), (14, -10)], 2.8)
+        b = A.polyline(X, Y, [(-20, -10), (-8, -10), (8, 12), (14, 12)], 2.8)
+        return [L(A.union(a, b), ink=4.0), L(A.union(arrow_head(X, Y, (22, -10), (1, 0), 8.0),
+                                                    arrow_head(X, Y, (22, 12), (1, 0), 8.0)), ink=3.0)]
+    if name in ("loop", "loop1"):
+        body = A.union(A.polyline(X, Y, [(-6, -13), (-17, -13), (-20, -10), (-20, 6), (-17, 9), (-9, 9)], 2.8),
+                       A.polyline(X, Y, [(6, 13), (17, 13), (20, 10), (20, -6), (17, -9), (9, -9)], 2.8))
+        heads = A.union(arrow_head(X, Y, (3, -13), (1, 0), 8.0), arrow_head(X, Y, (-3, 13), (-1, 0), 8.0))
+        ls = [L(body, ink=4.0), L(heads, ink=3.0)]
+        if name == "loop1":
+            one = A.union(A.capsule(X, Y, (0, -6), (0, 6), 1.9), A.capsule(X, Y, (0, -6), (-3.5, -3), 1.9))
+            ls.append(L(one, "gold", 3.0))
+        return ls
+    if name in ("lock", "unlock"):
+        body, shackle = padlock(X, Y, name == "unlock")
+        return [L(shackle, "w", 4.0), L(body, "gold" if name == "lock" else "c"),
+                cut(A.union(A.circle(X, Y, 0, 8, 3.0), A.capsule(X, Y, (0, 8), (0, 14), 1.6)))]
+    if name == "undo":
+        ring = A.arc(X, Y, 2, 2, 17, 3.0, 195, 450)
+        a = np.radians(195)
+        tip = (2 + 17 * np.cos(a), 2 + 17 * np.sin(a))
+        return [L(A.union(ring, arrow_head(X, Y, (tip[0] - 4, tip[1] - 11), (0.0, -1.0), 10.0)), ink=4.0)]
+    if name == "search":
+        lens = A.ring(X, Y, -4, -4, 13, 3.4)
+        handle = A.capsule(X, Y, (6, 6), (19, 19), 4.0)
+        return [L(handle, "c2", 3.0), L(lens, ink=3.6)]
+    if name == "radio":
+        body = A.rbox(X, Y, -21, -9, 21, 19, 5)
+        ant = A.capsule(X, Y, (-10, -9), (12, -22), 1.8)
+        return [L(ant, ink=3.0), L(body, "c2"), cut(A.circle(X, Y, -8, 5, 7.5)),
+                cut(A.capsule(X, Y, (5, 0), (16, 0), 1.7)), cut(A.capsule(X, Y, (5, 8), (16, 8), 1.7))]
+    if name == "skip":
+        return [L(A.union(A.poly(X, Y, [(-19, -14), (-19, 14), (-2, 0)], 3.5),
+                          A.poly(X, Y, [(1, -14), (1, 14), (18, 0)], 3.5)))]
+    raise KeyError(name)
 
 
 def icon_layers(name, X, Y):
@@ -176,6 +235,8 @@ def icon_layers(name, X, Y):
     if name == "crown":
         c = A.poly(X, Y, [(-18, 14), (-20, -9), (-9, 2), (0, -14), (9, 2), (20, -9), (18, 14)], 3.5)
         return [L(c, "gold"), cut(A.capsule(X, Y, (-14, 9), (14, 9), 1.8))]
+    if name in NEW_NAMES:
+        return icon_layers_new(name, X, Y)
     if name.startswith("spinner"):
         n = int(name[7:]) - 1
         radii = (6.4, 6.0, 5.3, 4.6, 3.9, 3.3, 2.8, 2.4)
@@ -188,9 +249,10 @@ def icon_layers(name, X, Y):
     raise KeyError(name)
 
 
+NEW_NAMES = ["shuffle", "loop", "loop1", "lock", "unlock", "undo", "search", "radio", "skip"]
 NAMES = ["play", "pause", "prev", "next", "back10", "fwd10", "vol0", "vol1", "vol2", "mute", "speed", "cc", "audio",
          "quality", "queue", "minimise", "expand", "hide", "close", "up", "down", "add", "check", "cross"] + \
-        [f"spinner{i}" for i in range(1, 9)] + ["link", "magnet", "people", "warning", "download", "crown"]
+        [f"spinner{i}" for i in range(1, 9)] + ["link", "magnet", "people", "warning", "download", "crown"] + NEW_NAMES
 
 
 def state_color(key, state):
@@ -260,19 +322,25 @@ def cursor():
 
 @functools.lru_cache(maxsize=None)
 def build():
-    cols = PER_ROW_ICONS * len(STATES)
-    rows = -(-len(NAMES) // PER_ROW_ICONS)
+    # Cells are packed flat, 13 to a row (the atlas stays within 1024). A spinner frame has one cell: its four states
+    # name the same rectangle (it never hovers, presses or greys).
+    cols = CELLS_PER_ROW
+    cells_of = {name: 1 if name.startswith("spinner") else len(STATES) for name in NAMES}
+    total = sum(cells_of.values())
+    rows = -(-total // cols)
     W, H = cols * STRIDE, rows * STRIDE
     atlas = A.new_canvas(W, H)
     rects = {}
-    for i, name in enumerate(NAMES):
-        row, col = divmod(i, PER_ROW_ICONS)
+    n = 0
+    for name in NAMES:
         cells = []
-        for s, state in enumerate(STATES):
-            x, y = (col * len(STATES) + s) * STRIDE, row * STRIDE
+        for s, state in enumerate(STATES[:cells_of[name]]):
+            row, col = divmod(n, cols)
+            n += 1
+            x, y = col * STRIDE, row * STRIDE
             atlas[y:y + CELL, x:x + CELL] = render(name, state)
             cells.append({"x": x, "y": y, "w": CELL, "h": CELL})
-        rects[name] = cells
+        rects[name] = cells + [cells[0]] * (len(STATES) - len(cells))
     if W > 1024 or H > 1024:
         raise SystemExit(f"make_icons: atlas {W}x{H} exceeds 1024")
     cur, hot = cursor()

@@ -325,7 +325,8 @@ do
     "C is told")
   check(B.ns.MUSIC.isHost() and B.ns.MUSIC.count() == 3 and B.ns.MUSIC.state().s == "stop", "B adopts, stopped")
   local its = B.ns.MUSIC.items()
-  check(its[1].by == "NB" and its[1].byId == "B" and its[3].by == nil, "attribution kept")
+  check(its[1].by == "NB" and its[1].byId == "B" and its[3].by == "NA" and its[3].byId == "A",
+    "attribution kept; the old host's own song is credited to it")
   step(ms, 60)
   check(count(B, "play") == 0 + 1 and count(C, "play") == 1, "no autoplay")
   check(C.ns.MUSIC.count() == 3, "C gets B's queue")
@@ -471,8 +472,9 @@ do
   check(select(2, B.ns.MUSIC.add(songs(400, 400))) == "host-only", "B's add refused locally")
   r = madd({wire(500)})
   check(r.ok == false and r.why == "host-only", "a raw madd refused")
-  -- mrm: only the member's own songs
+  -- mrm with whoRemoves = "own" (Holo 1.2's rule): only the member's own songs
   A.wum.config.set("whoAdds", "anyone")
+  A.wum.config.set("whoRemoves", "own")
   step(ms, 40)
   local mine, hosts = nil, nil
   for _, it in ipairs(A.ns.MUSIC.items()) do
@@ -508,6 +510,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end
@@ -533,6 +536,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end
@@ -1036,6 +1040,7 @@ do
   B.mock.cursorSource = "frontend"
   B.ns.PARTY.setSetup(true)
   B.ns.SETUP.setTab("music")
+  B.ns.MUI.openSpotify()
   B.mock.frames(3)
   local t = {}
   for _, c in ipairs(B.mock.drawOf("hudText")) do t[#t + 1] = tostring(c.args[3]) end

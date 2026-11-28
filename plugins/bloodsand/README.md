@@ -282,7 +282,21 @@ second spray, the gibs and a lens splatter; arterial jets from the stump, in tim
 over 7, 9 or 12 s (light, heavy, absurd), dribbling between the beats; pools at the neck and the grave and a wider one
 after 2.5 s. The rolling head drops blood behind it, splats where it bounces and leaves a pool where it stops. With Blood
 off none of it happens. Every two seconds Bloodsand also sends `mod.bloodsand.state` (`on`, `amount`, `gibs`,
-`pools`, `stains`), so Kindjal knows whether to leave the blood to it.
+`pools`, `stains`, `tear`), so Kindjal knows whether to leave the blood to it.
+
+## With Sandtide's tail tear
+
+Sandtide 1.1 lets a cursed worm tear its tail off, and sends the beats as `mod.sandtide.tear` (`phase` = `start`,
+`strain`, `tear`, `mouth`, `end`, `abort`). From the `start` the worm's ordinary hit spray waits for the tear (for its
+time plus 4 s at most). Each `strain` (`k` 0 to 1) gives a seep from the junction, or a squirt above `k` 0.45, harder
+with `k`. At the `tear`: a burst from the stump and a second spray, a lens splatter when the camera is close, a pool at
+the junction, and arterial pumps on the heartbeat for 4 to 6 s. A `mouth` (Gnaw) dribbles from the mouth; `end` and
+`abort` stop the beats. `amount` (0.8 is a tail tear) scales the burst, the pool and the pump rate.
+
+The freed worm is sent as `mod.sandtide.maimed` (`slot`, `on`, `amount`) every 2 s. For 3 s after each one its trail is
+a smear with drips wherever it walks, whatever its health, wider and denser with `amount`; `on = false` ends it at once.
+Bloodsand's own Blood amount scales all of it again, and with Blood off none of it is drawn. `mod.bloodsand.state`
+carries `tear = true` so Sandtide can tell a Bloodsand that takes these from an older one.
 
 ## How it detects hits
 

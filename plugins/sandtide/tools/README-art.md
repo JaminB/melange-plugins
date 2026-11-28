@@ -4,9 +4,11 @@ Generators (run from this folder; the art ones need numpy and Pillow, the sound 
 
 | Script | Writes |
 | --- | --- |
-| `make_hud.py [--preview PATH]` | `mod/textures/hud/*.png` and `hud_layout.json` (about 2 minutes) |
-| `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png` |
+| `make_hud.py [--preview PATH]` | `mod/textures/hud/*.png` and `hud_layout.json` (about 2 minutes); `--only-pills` writes just the team pill art |
+| `make_sprites.py` | `mod/textures/dust_puff.png`, `sand_grain.png`, `sand_swirl.png`, `sand_band.png`, `sand_drag.png` |
+| `make_card.py` | `mod/textures/sandworms-card.png` (the mode card shown by Landsraad's lobby) |
 | `make_textures.py --src DIR` | `mod/textures/sand_albedo.png`, `sand_normal.png`, `cracks.png` from the CC0 ambientCG maps (see the README's Credits) |
+| `make_font.py [--check]` | `mod/fonts/display.png`, `display.json` and `OFL.txt`: the HUD's display face, baked from Lilita One (SIL OFL 1.1) at the commit and sha256 pinned in `fonts.lock.json`; the source is cached in `tools/.cache` (or `SANDTIDE_FONT_CACHE`) |
 | `make_sounds.py [--check]` | `mod/sounds/*.wav` (about 20 seconds); `--check` compares with the files on disk |
 
 ## The hourglass HUD
@@ -35,6 +37,10 @@ the screen rectangle of the hourglass: `sx = left + x * scale / 2`, `sy = top + 
 | `hg_drop_00..08.png` | 80,128,176,256 | the water countdown shown in the empty frame after the strike: 00 empty glass drop, 08 full; fill = elapsed since the strike / 120 s |
 | `hg_plate.png` | 16,384,240,456 | the mm:ss readout plate under the hourglass; text centred at canvas (128, 420), about 15 px high at scale 1 |
 | `hg_plate_glow.png` | 16,384,240,456 | white screen-glow mask for the plate: tint orange in the last 15 s, blue in the water countdown |
+| `pill_bg.png` | 0,0,128,44 | team clock pill body (Sandtide 1.1), light so the client can tint it with the team colour; drawn at 64 x 22 HUD px |
+| `pill_frame.png` | 0,0,128,44 | the pill's brass frame, over the body |
+| `pill_glow.png` | 0,0,128,44 | white glow mask behind the shown team's pill; tint with the team colour, pulse its alpha |
+| `pill_glyph_{glass,crack,skull,hungry}.png` | 0,0,32,32 | white 16 x 16 HUD px glyphs, tinted by the client: a running clock, an empty one, a cursed team, hungry sands |
 
 Draw order before the strike: shadow, shadow_glass, glow, glass_back, sand_top, stream, sand_bot, glow_inner,
 glass_front, crack, frame, plate (+ plate_glow), text. After it: shadow, frame, drop, shatter frame or sand_spill, plate.
@@ -50,6 +56,7 @@ glass_front, crack, frame, plate (+ plate_glow), text. After it: shadow, frame, 
 | `sand_grain.png` | 32 | one grain; grey-shaded sphere, tint it |
 | `sand_swirl.png` | 128 | a spiral wisp of blown sand; spin it slowly, tint it |
 | `sand_band.png` | 256 x 64, tiles in x | drifting sand for the sand line: scroll it sideways along the line |
+| `sand_drag.png` | 64 x 128 | one piece of a freed worm's sand trail: a dark groove between pale ridges (grey shading in RGB), along y; tint it sand-coloured |
 
 ## Sounds
 
@@ -69,3 +76,9 @@ peak at -6 dBFS with their RMS at most -18 dBFS, loops at an RMS of -24 dBFS. `_
 | `sdt_glass_crack.wav` | 0.9 s | each new crack stage on the hourglass |
 | `sdt_glass_shatter.wav` | 2.6 s | the hourglass shattering at the strike |
 | `sdt_tick.wav`, `sdt_tock.wav` | 0.25 s | the hourglass tick in the last 15 s; alternate them |
+| `sdt_stone_crack.wav` | 0.9 s | stone splitting: each heave of a break-out, and at the tear |
+| `sdt_strain.wav` | 1.4 s | the worm straining at its tail (Rend and Heave heaves) |
+| `sdt_gnaw.wav` | 1.6 s | teeth on stone (Gnaw's chews) |
+| `sdt_glass_saw.wav` | 1.5 s | the hourglass shard sawing (Shard's strokes) |
+| `sdt_tear.wav` | 1.8 s | the tail coming off |
+| `sdt_sand_trickle_loop.wav` | 3.0 s loop | sand running from the stump while the break-out plays (sand fallback only; stopped by the show's end or an abort) |

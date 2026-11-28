@@ -8,7 +8,20 @@
   "gameBuilds": [
     "1077"
   ],
-  "screenshots": [],
+  "screenshots": [
+    {
+      "file": "1.jpg",
+      "caption": "With Sandtide's break-out: the tear sprays blood and leaves a raw stump"
+    },
+    {
+      "file": "2.jpg",
+      "caption": "Heave: the worm tears free, its tail left behind in a pool"
+    },
+    {
+      "file": "3.jpg",
+      "caption": "A freed worm leaves a smear trail and drips wherever it goes"
+    }
+  ],
   "versions": [
     {
       "version": "1.6.0",

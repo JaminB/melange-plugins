@@ -24,7 +24,8 @@ CONTRACT_PANELS = ["panel", "panel_dark", "btn", "btn_hover", "btn_press", "btn_
                    "frame_video", "frame_corner", "bar_track", "bar_fill", "well"]
 CONTRACT_ICONS = ["play", "pause", "prev", "next", "back10", "fwd10", "vol0", "vol1", "vol2", "mute", "speed", "cc",
                   "audio", "quality", "queue", "minimise", "expand", "hide", "close", "up", "down", "add", "check",
-                  "cross", "link", "magnet", "people", "warning", "download", "crown"] + \
+                  "cross", "link", "magnet", "people", "warning", "download", "crown", "shuffle", "loop", "loop1",
+                  "lock", "unlock", "undo", "search", "radio", "skip"] + \
                  [f"spinner{i}" for i in range(1, 9)]
 
 

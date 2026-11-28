@@ -24,7 +24,7 @@ FRAGMENT_RE = re.compile(r"^\d\d_[a-z0-9_]+\.lua$")
 MAX_TOP_LOCALS = 190
 # These must all exist (a stub is fine): the fragment list of the design.
 REQUIRED = ["00_header", "10_util", "20_config", "30_net", "40_party", "45_queue", "50_layout", "55_atlas",
-            "60_skin", "70_widgets", "80_player_ui", "85_setup", "90_main"]
+            "60_skin", "70_widgets", "80_player_ui", "85_setup", "90_main", "47_music", "48_tape"]
 
 
 def find_lua() -> Path | None:

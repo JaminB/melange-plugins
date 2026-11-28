@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 60,
+  "serial": 65,
   "plugins": [
     {
       "id": "bloodsand",
@@ -17,7 +17,26 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/bloodsand/screenshots/1.jpg",
+          "sha256": "b03f63dda1d571dbc8e8e4c00319ce142570d69adbb6900af5f291a2a477ff9c",
+          "size": 113453,
+          "caption": "With Sandtide's break-out: the tear sprays blood and leaves a raw stump"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/2.jpg",
+          "sha256": "5672108e3fb332ba6fc773f3949a68663adc551fb2186829b1b53414906f345d",
+          "size": 116734,
+          "caption": "Heave: the worm tears free, its tail left behind in a pool"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/3.jpg",
+          "sha256": "47817aa4e17561043f6983349b68ad8bb8869aa3873b7e43183b8fd8ab638a19",
+          "size": 122629,
+          "caption": "A freed worm leaves a smear trail and drips wherever it goes"
+        }
+      ],
       "versions": [
         {
           "version": "1.6.0",
@@ -398,7 +417,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "Client-side watch parties: the lobby host plays YouTube videos, playlists or magnet links in a themed in-game player, synced for every player with Holo, and anyone in the party can add to the queue. With Melange 0.13 or later, play songs from your Spotify library for the party, each listener on their own Premium; Melange 0.14 adds sign-in in the game. Needs Melange 0.12 and its media pack.",
+      "description": "Client-side watch parties: the lobby host plays YouTube videos, playlists or magnet links in an in-game player, synced for every player with Holo; anyone can add to and remove from the queue. Party music from Spotify (Melange 0.13+) or YouTube, SoundCloud, Bandcamp, archive.org and radio links (Melange 0.18). Needs the media pack.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/holo",
       "licence": "MIT",
       "categories": [
@@ -429,9 +448,9 @@
         },
         {
           "path": "plugins/holo/screenshots/4.jpg",
-          "sha256": "2bdfc06e60831134cb868d95d9e5064ca065ec92e60771bee23d7b779a7aa635",
-          "size": 267022,
-          "caption": "Set up the party from the menus: paste YouTube or magnet links into the queue"
+          "sha256": "2e18470b77c7ae38f7d91665edb0c9bd33c33170010f01a39c28ee1a2e28c769",
+          "size": 149942,
+          "caption": "The Music tab: a YouTube link plays for the whole lobby, with its video behind"
         },
         {
           "path": "plugins/holo/screenshots/5.jpg",
@@ -554,7 +573,14 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/kanly/screenshots/1.jpg",
+          "sha256": "db9164b1a33a42f5659396e4ea657e63214be53329f3473afd280e0e70d28d59",
+          "size": 188423,
+          "caption": "The Kanly mode card in the lobby rules panel (Melange 0.18), with its featured settings"
+        }
+      ],
       "versions": [
         {
           "version": "1.3.0",
@@ -964,7 +990,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "Adds the Sandworms game style, played with the Kindjal weapons. At 3:00 the hourglass empties and every worm below the sand line has its tail turned to sand: it keeps its turns and can aim and fire, but it can never move again. At 5:00 the water rises. Content mod: every player in an online match needs it.",
+      "description": "Adds the Sandworms game style, played with the Kindjal weapons. Each team has its own 3:00 hourglass that runs only on its own turns. When a team's glass empties, its worms below the sand line have their tails turned to sand, but a cursed worm can tear its tail off and walk again, slower. At 5:00 the water rises. Content mod: every player in an online match needs it.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/sandtide",
       "licence": "MIT",
       "categories": [
@@ -974,7 +1000,32 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/sandtide/screenshots/1.jpg",
+          "sha256": "2c3af49a7889ed87566bdb9ca309e5201eab9c4e24c1e737f490f6ee76cb03a0",
+          "size": 131755,
+          "caption": "The hourglass is empty: each worm of that team turns to sand, one by one"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/2.jpg",
+          "sha256": "d00b0fea7ec4e27de008eedbc20fe93600f3f36d91843621bff94aaaec0f4207",
+          "size": 120430,
+          "caption": "Flag fall (optional): the turn ends the moment the team's glass empties"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/3.jpg",
+          "sha256": "f153e59b1adec015de7e409003056130626bc9a74e7d8e18e5e005d9daeda0d1",
+          "size": 93571,
+          "caption": "Breaking out: a cursed worm can tear itself free of the sand, Rend, the two-handed yank"
+        },
+        {
+          "path": "plugins/sandtide/screenshots/4.jpg",
+          "sha256": "a1b44e40183f985e6d5661037706b53b2bef4de0a687cb379e6bfe3c1bc7cbfc",
+          "size": 181244,
+          "caption": "Each team's hourglass on the HUD: sand drains only on its own turns"
+        }
+      ],
       "versions": [
         {
           "version": "1.0.2",

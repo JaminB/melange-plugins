@@ -626,6 +626,8 @@ def check_mcp(spice: dict, plugin_dir: Path | None, plugin_id: str) -> list[str]
             errors.append(f"{p}.destructive: needs mutating: true")
         if "phases" in t:
             ph = t["phases"]
-            if not isinstance(ph, list) or not ph or not all(x in MCP_PHASES for x in ph) or len(set(ph)) != len(ph):
+            # isinstance first: `x in set` raises TypeError for an unhashable entry ({} or [])
+            if (not isinstance(ph, list) or not ph or not all(isinstance(x, str) and x in MCP_PHASES for x in ph)
+                    or len(set(ph)) != len(ph)):
                 errors.append(f"{p}.phases: must be a non-empty list of unique values from menu, lobby, match")
     return errors

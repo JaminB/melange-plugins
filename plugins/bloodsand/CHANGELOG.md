@@ -1,3 +1,17 @@
+## 1.7.0
+
+Gore for Sandtide's tail tear and the maimed worm it frees (Sandtide 1.1).
+
+- While a worm strains against the tear, a seep or squirt of blood comes from the junction, harder as it pulls. Its
+  ordinary hit spray waits for the tear.
+- When the tail comes away: a burst from the stump, a second spray, a lens splatter if the camera is close, a pool at the
+  junction, and arterial pumps in time with the heartbeat for 4 to 6 seconds, then a dribble. A Gnaw gives a dribble
+  from the mouth.
+- A freed worm leaves a smear trail and drips wherever it goes, whatever its health, wider and denser with the amount of
+  blood.
+- All of it follows the Blood setting (and is silent when Blood is off). Nothing changes without Sandtide 1.1.
+- `mod.bloodsand.state` now carries `tear = true`, so Sandtide can tell this Bloodsand from an older one.
+
 ## 1.6.0
 
 Gore for Kindjal 1.4's Grave Spade execution, the heaviest in the game.
