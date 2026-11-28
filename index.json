@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 60,
+  "serial": 61,
   "plugins": [
     {
       "id": "bloodsand",
@@ -17,7 +17,26 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/bloodsand/screenshots/1.jpg",
+          "sha256": "b03f63dda1d571dbc8e8e4c00319ce142570d69adbb6900af5f291a2a477ff9c",
+          "size": 113453,
+          "caption": "With Sandtide's break-out: the tear sprays blood and leaves a raw stump"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/2.jpg",
+          "sha256": "5672108e3fb332ba6fc773f3949a68663adc551fb2186829b1b53414906f345d",
+          "size": 116734,
+          "caption": "Heave: the worm tears free, its tail left behind in a pool"
+        },
+        {
+          "path": "plugins/bloodsand/screenshots/3.jpg",
+          "sha256": "47817aa4e17561043f6983349b68ad8bb8869aa3873b7e43183b8fd8ab638a19",
+          "size": 122629,
+          "caption": "A freed worm leaves a smear trail and drips wherever it goes"
+        }
+      ],
       "versions": [
         {
           "version": "1.6.0",
