@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 63,
+  "serial": 64,
   "plugins": [
     {
       "id": "bloodsand",
@@ -573,7 +573,14 @@
       "gameBuilds": [
         "1077"
       ],
-      "screenshots": [],
+      "screenshots": [
+        {
+          "path": "plugins/kanly/screenshots/1.jpg",
+          "sha256": "db9164b1a33a42f5659396e4ea657e63214be53329f3473afd280e0e70d28d59",
+          "size": 188423,
+          "caption": "The Kanly mode card in the lobby rules panel (Melange 0.18), with its featured settings"
+        }
+      ],
       "versions": [
         {
           "version": "1.3.0",
