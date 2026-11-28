@@ -2367,6 +2367,8 @@ end
 -- lens below are cheap and happen at once.
 local function burst(s, damage, dx, dy, dz, death, sig)
     if not preset then return end
+    -- Sandtide's tail tear is coming (mod.sandtide.tear start): the worm's ordinary hit spray waits for it
+    if s.tearHold and now < s.tearHold and not s.tearOwn and not death then return end
     local len = sqrt(dx * dx + dy * dy + dz * dz)
     if len < 1e-4 then
         dx, dy, dz, len = 0, 1, 0, 1
@@ -3978,6 +3980,8 @@ function PT.track(s, dt)
     end
     st.dying = nil
     local frac = s.frac
+    -- Sandtide's freed worm (mod.sandtide.maimed): its smear trail is laid whatever its health, wider and denser with amount
+    local maimed = s.maimed and now < s.maimed and s.maimedAmt or nil
     -- Hurt and lying still: a pool, once per place.
     if frac < PTC.POOL_FRAC and hs2 + vy * vy < PTC.STILL_SPEED * PTC.STILL_SPEED then
         st.still = st.still or now
@@ -3993,6 +3997,16 @@ function PT.track(s, dt)
     -- A trail while it walks or crawls. A new hit (health down) is fresh blood for the smear.
     if st.hp and s.health < st.hp then st.run = 0 end
     st.hp = s.health
+    if maimed then
+        local a = max(0.2, min(1.6, maimed))
+        frac = min(frac, 0.24 * (1 - min(1, a)))
+        if not (st.mL and st.mLa == a and st.mLL == L) then
+            st.mL = { cap = L.cap, pool = L.pool, width = L.width * (0.7 + 0.3 * a), dens = L.dens * (0.7 + 0.3 * a),
+                      smears = L.smears, splats = L.splats }
+            st.mLa, st.mLL = a, L
+        end
+        L = st.mL
+    end
     if frac >= PTC.DRIP_FRAC then
         closePiece(st)
         st.lx, st.pmode = nil, nil
@@ -5908,8 +5922,9 @@ wum.timers.every(2, GIBS.checkFx)
 --   headRest  {slot, x, y, z}           a pool where it comes to rest
 --   end / abort {slot[, chopped]}       over (abort: nothing was cut, or with chopped the cut was taken back: the
 --                                       worm is an ordinary worm again; a death it deferred bursts now)
--- It also says whether its gore is on, as mod.bloodsand.state {on, amount, gibs, pools, stains} every two seconds, so
--- Kindjal knows to leave the blood to it (with Blood off it draws dust and sand instead).
+-- It also says whether its gore is on, as mod.bloodsand.state {on, amount, gibs, pools, stains, tear} every two seconds, so
+-- Kindjal knows to leave the blood to it (with Blood off it draws dust and sand instead). tear = true (1.7.0 on) says it
+-- takes Sandtide's mod.sandtide.tear and mod.sandtide.maimed, so Sandtide can tell it from an older Bloodsand.
 -- Built inside a function of its own: the main chunk is near Lua's limit of locals.
 do
 local function build()
@@ -6007,6 +6022,7 @@ local function build()
 
     -- Once a frame: a death whose chop never came, and the stumps' jets.
     function MEL.decapTick(dt)
+        MEL.maimedTick(dt)
         for _, s in pairs(slots) do
             if s.execPending and (not s.exec or now > s.exec) then
                 s.execPending, s.exec = nil, nil
@@ -6026,10 +6042,12 @@ local function build()
         for i = #STUMPS, 1, -1 do
             local j = STUMPS[i]
             local age = now - j.t0
-            if age > lv.secs then
+            local secs = j.secs or lv.secs
+            if age > secs then
                 table.remove(STUMPS, i)
             else
-                local fade = 1 - age / lv.secs
+                local fade = 1 - age / secs
+                local rate = lv.rate * (j.sc or 1)
                 -- the heart: quick, hard beats at first, slower and weaker as it bleeds out
                 if now >= j.nextAt then
                     local hz = 0.6 + 1.2 * fade
@@ -6044,7 +6062,7 @@ local function build()
                 end
                 if pr > 0.03 and budget > 0 then
                     local speed = 70 + 150 * pr
-                    j.acc = j.acc + lv.rate * pr * dt
+                    j.acc = j.acc + rate * pr * dt
                     local n = floor(j.acc)
                     j.acc = j.acc - n
                     if n > budget then n = budget end
@@ -6093,10 +6111,140 @@ local function build()
 
     function MEL.decapReset() STUMPS = {} end
 
+    -- == Sandtide's tail tear (mod.sandtide.tear {phase, slot, ...}) and freed worm (mod.sandtide.maimed) ==
+    -- amount is Sandtide's proportional amount (0.8 for a tail tear, scaled by its own Blood setting); Bloodsand's own Blood
+    -- preset scales it again through level() and the burst. Nothing is drawn with Blood off (preset is nil).
+    local function tearScale(p) return max(0.2, min(2, num(p, "amount", 0.8) / 0.8)) end
+    local TEAR = {}
+
+    function TEAR.start(p)
+        local s = slotOf(p)
+        if s then s.tearHold = now + num(p, "tearIn", 6) + 4 end
+    end
+
+    function TEAR.strain(p)
+        local x, y, z = num(p, "x", nil), num(p, "y", nil), num(p, "z", nil)
+        if not (x and y and z) or not preset then return end
+        local k = max(0, min(1, num(p, "k", 0.5)))
+        local jc = palette.jet
+        if k < 0.45 then
+            -- a seep
+            for _ = 1, random(1, 2) do
+                spawn(BEADK, x + rnd(-1, 1), y, z + rnd(-1, 1), rnd(-6, 6), rnd(0, 8), rnd(-6, 6), rnd(0.8, 1.2), rnd(0.5, 0.9),
+                      jc[1], jc[2], jc[3], DROPLET_ALPHA)
+            end
+        else
+            -- a squirt, harder with k
+            for _ = 1, floor(2 + 5 * k * level().beads / 3) do
+                local v = 40 + 110 * k
+                spawn(SPURTK, x, y, z, rnd(-0.3, 0.3) * v, rnd(0.4, 1) * v, rnd(-0.3, 0.3) * v, rnd(1.2, 2.0), rnd(0.5, 0.9),
+                      jc[1], jc[2], jc[3], DROPLET_ALPHA)
+            end
+        end
+    end
+
+    function TEAR.tear(p)
+        local x, y, z = num(p, "x", nil), num(p, "y", nil), num(p, "z", nil)
+        if not (x and y and z) or not preset then return end
+        local sc = tearScale(p)
+        local dx, dy, dz = num(p, "dx", 0), num(p, "dy", 0.35), num(p, "dz", 1)
+        local s, slot = slotOf(p)
+        if not s and slot then
+            s = newSlot(x, y - CENTRE_Y, z, 0, false)
+            slots[slot] = s
+        end
+        if s then
+            s.tearHold, s.tearOwn = nil, true
+            local ox, oy, oz = s.px, s.py, s.pz
+            s.px, s.py, s.pz = x, y - CENTRE_Y, z
+            local ok = pcall(function()
+                burst(s, DEATH_DAMAGE * 1.3 * sc, dx, dy + 0.6, dz, false)
+                burst(s, 60 * sc, -dx * 0.4, 1, -dz * 0.4, false)
+            end)
+            s.px, s.py, s.pz, s.tearOwn = ox, oy, oz, nil
+            if not ok then return end
+        end
+        requestPool(x, y, z, 14 + 8 * min(2, sc))
+        local l = sqrt(dx * dx + dy * dy + dz * dz)
+        if l < 1e-4 then dx, dy, dz, l = 0, 1, 0, 1 end
+        local jx, jy, jz = dx / l * 0.8, dy / l * 0.8 + 0.55, dz / l * 0.8
+        l = sqrt(jx * jx + jy * jy + jz * jz)
+        for i = #STUMPS, 1, -1 do
+            if STUMPS[i].slot == slot and STUMPS[i].tear then table.remove(STUMPS, i) end
+        end
+        STUMPS[#STUMPS + 1] = { slot = slot, x = x, y = y, z = z, dx = jx / l, dy = jy / l, dz = jz / l, t0 = now, nextAt = now + 0.08,
+                                pStart = 0, pEnd = 0, str = 1, acc = 0, bacc = 0, dacc = 0, pooled = false,
+                                tear = true, sc = sc, secs = rnd(4, 6) * (0.8 + 0.2 * level().secs / 9) }
+    end
+
+    function TEAR.mouth(p)
+        local x, y, z = num(p, "x", nil), num(p, "y", nil), num(p, "z", nil)
+        if not (x and y and z) or not preset then return end
+        local jc = palette.jet
+        for _ = 1, random(2, 4) do
+            spawn(BEADK, x + rnd(-0.5, 0.5), y, z + rnd(-0.5, 0.5), rnd(-8, 8), rnd(-4, 6), rnd(-8, 8), rnd(0.8, 1.3), rnd(0.6, 1.0),
+                  jc[1], jc[2], jc[3], DROPLET_ALPHA)
+        end
+    end
+
+    function TEAR.stop(p)
+        local s, slot = slotOf(p)
+        if s then s.tearHold = nil end
+        for i = #STUMPS, 1, -1 do
+            if STUMPS[i].slot == slot and STUMPS[i].tear then table.remove(STUMPS, i) end
+        end
+    end
+    TEAR["end"], TEAR.abort = TEAR.stop, TEAR.stop
+
+    function MEL.tearEvent(p)
+        local fn = type(p) == "table" and TEAR[p.phase]
+        if fn then fn(p) end
+    end
+
+    -- {slot, on, amount}, re-sent every 2 s: the trail stays forced for a little longer than that
+    function MEL.maimedEvent(p)
+        local s = slotOf(p)
+        if not s then return end
+        if p.on == false or p.on == 0 then
+            s.maimed = nil
+            return
+        end
+        s.maimed, s.maimedAmt = now + 3, max(0.2, min(1.6, num(p, "amount", 1)))
+        if s.trl then s.trl.run = 0 end
+    end
+
+    -- (a function of its own: the main chunk has no locals left for a loop)
+    function MEL.hookSandtide()
+        if not (wum.events and wum.events.on) then return end
+        for ev, fn in pairs({ ["mod.sandtide.tear"] = "tearEvent", ["mod.sandtide.maimed"] = "maimedEvent" }) do
+            wum.events.on(ev, function(p)
+                local ok, err = pcall(MEL[fn], p)
+                if not ok and wum.log and wum.log.warn then pcall(wum.log.warn, "bloodsand: " .. ev .. ": " .. tostring(err)) end
+            end)
+        end
+    end
+
+    -- Drips from a maimed worm, a few a second with amount.
+    function MEL.maimedTick(dt)
+        if not preset then return end
+        local jc = palette.jet
+        for _, s in pairs(slots) do
+            if s.maimed and now < s.maimed and s.alive and not s.dead and s.seen == frameId then
+                -- capped: while the pool budget is full the drips are skipped, not saved up for a burst later
+                s.maimedAcc = min(2, (s.maimedAcc or 0) + (1 + 2.5 * s.maimedAmt) * dt)
+                if s.maimedAcc >= 1 and poolRoom() > 0 then
+                    s.maimedAcc = s.maimedAcc - 1
+                    spawn(BEADK, s.px + rnd(-2, 2), s.py + CENTRE_Y * 0.5, s.pz + rnd(-2, 2), rnd(-4, 4), rnd(-2, 4), rnd(-4, 4),
+                          rnd(0.8, 1.2), rnd(0.7, 1.2), jc[1], jc[2], jc[3], DROPLET_ALPHA)
+                end
+            end
+        end
+    end
+
     function MEL.emitState()
         if not (wum.events and wum.events.emit) then return end
         pcall(wum.events.emit, "state", { on = preset ~= nil, amount = tostring(cfg.amount), gibs = cfg.gibs == true,
-                                          pools = cfg.pools == true, stains = cfg.stains == true })
+                                          pools = cfg.pools == true, stains = cfg.stains == true, tear = true })
     end
 end
 build()
@@ -6140,6 +6288,8 @@ if wum.events and wum.events.on then
         if not ok and wum.log and wum.log.warn then pcall(wum.log.warn, "bloodsand: exec " .. tostring(p.phase) .. ": " .. tostring(err)) end
     end)
 end
+-- Sandtide's tail tear and freed worm (see "Sandtide's tail tear" above).
+MEL.hookSandtide()
 MEL.emitState()
 wum.timers.every(2, MEL.emitState)
 wum.timers.every(0.5, applySettings)

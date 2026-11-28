@@ -50,3 +50,20 @@ plugins/choam/mod/fonts/OFL.txt text eol=lf
 plugins/choam/tools/fonts.lock.json text eol=lf
 plugins/choam/mod/textures/ui/*.png binary
 plugins/choam/mod/sounds/*.wav binary
+# Landsraad: the generated client script, the vendored Holo kit (tools/sync_kit.py hashes it) and the tools are LF text,
+# for the same reason as Holo's.
+plugins/landsraad/mod/client/init.lua text eol=lf
+plugins/landsraad/src/*.lua text eol=lf
+plugins/landsraad/tools/tests/*.lua text eol=lf
+plugins/landsraad/tools/tests/*.py text eol=lf
+plugins/landsraad/tools/*.py text eol=lf
+plugins/landsraad/tools/*.md text eol=lf
+plugins/landsraad/tools/*.json text eol=lf
+plugins/landsraad/tools/.gitignore text eol=lf
+plugins/landsraad/mod/spice.json text eol=lf
+plugins/landsraad/mod/fonts/*.json text eol=lf
+plugins/landsraad/mod/fonts/OFL.txt text eol=lf
+# Sandtide's sim carries a verbatim copy of mod/sim/tuning.lua (plugins/sandtide/tools/sync_tuning.py --check compares
+# them byte for byte), and both files are in the content hash every online player must match; keep them LF.
+plugins/sandtide/mod/sim/*.lua text eol=lf
+plugins/sandtide/tools/sync_tuning.py text eol=lf

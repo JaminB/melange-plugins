@@ -1,0 +1,16 @@
+{
+  "comment": "Pinned source for make_font.py (google/fonts at one commit, the same pin as Holo's). Only the baked atlas, its metrics and OFL.txt ship.",
+  "source": "https://github.com/google/fonts",
+  "commit": "e7db6ca603fd4862010383ff17ffd6cc4ffac1c0",
+  "fonts": {
+    "lilita": {
+      "family": "Lilita One",
+      "file": "LilitaOne-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/e7db6ca603fd4862010383ff17ffd6cc4ffac1c0/ofl/lilitaone/LilitaOne-Regular.ttf",
+      "sha256": "f5b641c45c69d772ee4eda687bc9fda411d5cad6b0b45371491da4580cbc8d59",
+      "license_file": "OFL-LilitaOne.txt",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/e7db6ca603fd4862010383ff17ffd6cc4ffac1c0/ofl/lilitaone/OFL.txt",
+      "license_sha256": "255d5debbb80eb2ea762644311f266a279e8778f00156655a516e2b7781a63e1"
+    }
+  }
+}

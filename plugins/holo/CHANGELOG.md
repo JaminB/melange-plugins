@@ -1,3 +1,12 @@
+## 1.3.0
+
+- Party music from links: paste a YouTube, SoundCloud, Bandcamp or archive.org link (songs, sets, albums, playlists) or search internet radio and archive.org in the Music tab. Everyone hears it in step with the host, no Spotify needed. One mixed queue with repeat and shuffle, a volume slider, and a setting for game music (mute, duck or keep). Needs Melange 0.18; radio and SoundCloud may ask you to update the media pack (one click).
+- Optional video behind the music: a small tile or a backdrop in the Music tab (setting "Video behind party music").
+- Anyone can remove from the video and music queues; everyone sees who did, and the adder or the host can undo for 20 seconds. The host can narrow it ("Who can remove") or lock a member.
+- Members can add before the host presses Start, and after a party ends.
+- Works with older hosts and members: a Holo 1.2 host keeps its old rules.
+- When the host leaves, the new host keeps "added by" for the old host's own videos and songs, and a video title that could not be fetched is tried again.
+
 ## 1.2.0
 
 - Easier Spotify (Melange 0.14.1): sign in from the Music tab with one click. Spotify's page opens in your browser and the game comes back by itself with your account. No more Melange.ini.

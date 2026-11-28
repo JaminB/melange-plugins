@@ -131,13 +131,14 @@ do
   end
 
   -- The minimised pill, at the top of the player's side.
-  function LAYOUT.pillRect()
-    local s = baseScale(winH) * CFG.get("uiScale") / 100
+  function LAYOUT.pillRectFor(W, H, side)
+    local s = baseScale(H) * CFG.get("uiScale") / 100
     local w, h = 300 * s, 56 * s
-    local y0 = MARGIN * s + WIND_OFFSET * baseScale(winH)
-    if LAYOUT.side() == "left" then return MARGIN * s, y0, MARGIN * s + w, y0 + h end
-    return winW - MARGIN * s - w, y0, winW - MARGIN * s, y0 + h
+    local y0 = MARGIN * s + WIND_OFFSET * baseScale(H)
+    if side == "left" then return MARGIN * s, y0, MARGIN * s + w, y0 + h end
+    return W - MARGIN * s - w, y0, W - MARGIN * s, y0 + h
   end
+  function LAYOUT.pillRect() return LAYOUT.pillRectFor(winW, winH, LAYOUT.side()) end
 
   -- What the decoder should render once the rect settled: 422x238 (corner) or 960x540 (half, at most 1280x720),
   -- scaled like the layout.
@@ -173,6 +174,36 @@ do
   local function uiFlags()
     local ok, u = pcall(wum.game.ui)
     return ok and type(u) == "table" and u or {}
+  end
+
+  -- The background-video tile (pref musicVideo = "tile"): 256x144 times the scale, on the player's side under the
+  -- now-playing chip (MUI.chipRect: 16 px from the top and the side, 52 px high), or the corner player's size when
+  -- `big`. In a match it starts at the corner player's top (below the wind disc and the worm badge: WIND_OFFSET), and
+  -- under the minimised or idle pill when `pillOn`; outside a match a big tile shrinks (16:9 kept) to end above that
+  -- pill instead. The party's video hides the tile, so the corner player never shares its space.
+  local CHIP_BOTTOM, TILE_GAP = 16 + 52, 8
+  function LAYOUT.tileRect(W, H, side, big, pillOn, inM)
+    local s0 = baseScale(H)
+    local k = CFG.get("uiScale") / 100
+    local s = s0 * k
+    if inM == nil then inM = inMatch() end
+    local w = big and 0.22 * math.min(W, H * 16 / 9) * k or 256 * s
+    local h = w * 9 / 16
+    local gap = TILE_GAP * s
+    local top = CHIP_BOTTOM * s + gap
+    if inM then top = math.max(top, MARGIN * s + WIND_OFFSET * s0 + FRAME * s) end
+    if pillOn then
+      local _, py0, _, py1 = LAYOUT.pillRectFor(W, H, side)
+      if inM then
+        top = math.max(top, py1 + gap)
+      elseif top < py0 and top + h + gap > py0 then
+        h = math.max(py0 - gap - top, 36 * s)
+        w = h * 16 / 9
+      end
+    end
+    local x0
+    if side == "left" then x0 = 16 * s else x0 = W - 16 * s - w end
+    return x0, top, x0 + w, top + h
   end
 
   -- The anchor the table of design 2.4 gives now, or nil to keep the last one (between turns, the Ready? intro).
