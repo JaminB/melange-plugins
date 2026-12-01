@@ -464,7 +464,9 @@ function M.install(mock, wum)
   -- a lobby as wum.rules.lobby() reports it; the hash follows the document so a change moves it
   function r.lobby(owner, doc, members)
     local _, n = api.diff(doc)
-    local h = string.format("%016x", #M.dump(doc) * 7919 + n)
+    local dumped, sum = M.dump(doc), 0
+    for i = 1, #dumped do sum = (sum * 31 + dumped:byte(i)) % 1000000007 end
+    local h = string.format("%016x", sum * 7919 + n)
     r.lobbyTable = {inLobby = true, owner = owner, hash16 = h, mode = doc.mode, modeTitle = (modeOf(doc.mode) or {}).title,
       changes = n, doc = copy(doc), members = copy(members or {}), holding = false, status = ""}
   end

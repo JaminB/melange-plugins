@@ -6394,7 +6394,8 @@ do
 
   local SYSTEM = "The host typed this request in the Landsraad panel and reads your answer there. Build the proposal "
     .. "with the landsraad_ tools, validate it, then call landsraad_propose with a short title and a summary of what "
-    .. "changed and why. Never claim the rules are applied: the host accepts or rejects them."
+    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all). "
+    .. "Never claim the rules are applied: the host accepts or rejects them."
 
   local box = W.newText("ai.prompt", "")
   box.maxChars = MAX_PROMPT
@@ -6405,6 +6406,7 @@ do
     "Melee weapons only for 3 turns, then airstrikes",
     "A fast match: 20 second turns and worms with 50 health",
     "Sheep, bananas and holy hand grenades only, with no limit",
+    "2 teams of 8",
   }
 
   local S = {

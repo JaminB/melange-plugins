@@ -395,7 +395,7 @@ do
   check(call2("list_catalog", {kind = "utilities"}).count == 2, "utilities")
 
   local s = call("get_schema")
-  check(s.ok and #s.sections == 4 and s.sections[1].name == "format" and s.required[1] == "format", "schema sections")
+  check(s.ok and #s.sections == 5 and s.sections[1].name == "format" and s.required[1] == "format", "schema sections")
   local p1 = call("get_schema", {section = "scheme"})
   check(p1.ok and p1.pages == 3 and p1.page == 1, "a large section is paged: " .. tostring(p1.pages))
   local n = 0
@@ -440,6 +440,27 @@ do
   check(d.ok and d.from == "defaults" and d.count == 1, "diff falls back to the defaults when the draft is invalid")
   local bad = call("diff", {from = "draft"})
   check(bad == nil, "an explicit diff of an invalid draft is an error")
+end
+
+-- 10c. teams: a proposal with teams validates, a bad value returns the core problem
+do
+  local _, _, ns, S, call = load()
+  local r = call("proposal_patch", {baseRev = 0, ops = {{op = "add", path = "/teams", value = {worms = {8, 8}, spawns = "safe"}}}})
+  check(r.ok, "a patch that adds teams is accepted: " .. tostring(r.status) .. " " .. tostring(r.message) .. " " .. (r.problems and tostring(r.problems[1] and r.problems[1].path) or ""))
+  local v = call("validate")
+  check(v.ok and #v.problems == 0, "a proposal with teams validates")
+  check(call("get_rules", {which = "proposal"}).doc.teams.worms[2] == 8, "the teams member is in the proposal")
+  local bad = call("proposal_patch", {baseRev = r.rev, ops = {{op = "replace", path = "/teams/worms", value = 9}}})
+  check(bad.ok == false and bad.status == "invalid", "9 worms per team is refused: " .. tostring(bad.status))
+  local found = false
+  for _, p in ipairs(bad.problems or {}) do
+    if p.path == "teams.worms" and p.code == "range" then found = true end
+  end
+  check(found, "the core problem (teams.worms, range) is returned")
+  local sp = call("proposal_patch", {baseRev = r.rev, ops = {{op = "replace", path = "/teams/spawns", value = "nope"}}})
+  check(sp.ok == false and sp.status == "invalid", "an unknown spawns value is refused")
+  local sch = call("get_schema", {section = "teams"})
+  check(sch ~= nil, "get_schema accepts section=teams")
 end
 
 -- 11. a Lua error inside a tool is an error result, and never switches the tool off
