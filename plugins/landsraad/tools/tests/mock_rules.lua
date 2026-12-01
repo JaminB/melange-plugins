@@ -157,27 +157,86 @@ function M.install(mock, wum)
 
   registry.teams = {maxPerTeam = 8, maxTotal = 16, maxTeams = 4, spawns = {"safe", "engine"}}
 
-  -- the core's teams::Plan: counts (0 = the lobby's, else 1), the cap of 16 (largest drops, ties to the highest team)
-  function api.teamPlan(a, n, lobby)
-    if type(n) ~= "number" or n < 1 or n > 4 then error("nTeams must be 1 to 4") end
-    local t = a
-    if type(a) == "table" and a.format then t = a.teams end
-    local w = teamWorms(t)
-    local req, c, total = {}, {}, 0
-    for i = 1, n do
-      req[i] = w[i] ~= 0 and w[i] or ((lobby and lobby[i]) or 1)
-      c[i] = req[i]
-      total = total + c[i]
+  -- ParseTeams of the core (src/rules/doc.cpp), problems 0-based in the entry paths ("teams.worms[1]" is the 2nd entry).
+  -- A Lua table cannot tell [] from {}: an empty one is read as the empty array, one with other keys as an object.
+  local function isInt(v) return type(v) == "number" and v == math.floor(v) and v == v end
+  local function parseTeams(t, problems)
+    local function add(path, code, message, extra)
+      local p = {path = path, code = code, message = message}
+      for k, v in pairs(extra or {}) do p[k] = v end
+      problems[#problems + 1] = p
     end
-    local clamped = false
+    if type(t) ~= "table" then add("teams", "type", "teams must be an object (worms, spawns)"); return nil end
+    for k in pairs(t) do
+      if type(k) == "number" then add("teams", "type", "teams must be an object (worms, spawns)"); return nil end
+    end
+    local out, ok = {worms = {0, 0, 0, 0}, spawns = "safe", anyWorms = false}, true
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      local v, path = t[k], "teams." .. k
+      if k == "worms" then
+        if isInt(v) then
+          if v < 1 or v > 8 then add(path, "range", path .. " must be 1 to 8", {min = 1, max = 8}); ok = false
+          else for i = 1, 4 do out.worms[i] = v end; out.anyWorms = true end
+        elseif type(v) == "table" then
+          if #v < 1 or #v > 4 then
+            add(path, "range", path .. " must have 1 to 4 entries", {min = 1, max = 4}); ok = false
+          else
+            for i = 1, #v do
+              local e, ep = v[i], path .. "[" .. (i - 1) .. "]"
+              if not isInt(e) then add(ep, "type", ep .. " must be a whole number, 0 to 8"); ok = false
+              elseif e < 0 or e > 8 then add(ep, "range", ep .. " must be 0 to 8", {min = 0, max = 8}); ok = false
+              else out.worms[i] = e end
+            end
+            out.anyWorms = out.worms[1] + out.worms[2] + out.worms[3] + out.worms[4] > 0
+          end
+        else
+          add(path, "type", path .. " must be a number 1 to 8 or an array of up to 4 numbers"); ok = false
+        end
+      elseif k == "spawns" then
+        if v ~= "safe" and v ~= "engine" then
+          add(path, "enum", path .. " must be one of safe, engine", {allowed = {"safe", "engine"}}); ok = false
+        else out.spawns = v end
+      else
+        add(path, "unknown_field", "'" .. k .. "' is not a teams field (worms, spawns)"); ok = false
+      end
+    end
+    return ok and out or nil
+  end
+
+  -- the core's teams::Plan (src/rules/teams_plan.cpp): counts (0 = the lobby's, else 1, held to 1..8), the cap of 16
+  -- (the largest team drops, ties to the highest team, never below 1)
+  local function plan(w, lobby, n)
+    local counts, requested, total, clamped = {}, {}, 0, false
+    for i = 1, n do
+      local c = (w[i] or 0) > 0 and w[i] or ((lobby and isInt(lobby[i])) and lobby[i] or 0)
+      c = c < 1 and 1 or c > 8 and 8 or c
+      requested[i], counts[i], total = c, c, total + c
+    end
     while total > 16 do
-      local at = 1
-      for i = 1, n do if c[i] >= c[at] and c[i] > 1 then at = i end end
-      c[at] = c[at] - 1
+      local big = 1
+      for i = 2, n do if counts[i] >= counts[big] then big = i end end
+      if counts[big] <= 1 then break end
+      counts[big] = counts[big] - 1
       total = total - 1
       clamped = true
     end
-    return {counts = c, requested = req, clamped = clamped, total = total}
+    return {counts = counts, requested = requested, clamped = clamped, total = total}
+  end
+
+  -- teamPlan(docOrTeams, nTeams[, lobbyCounts]) -> plan | nil, "invalid", problems (the core's RulesTeamPlan)
+  function api.teamPlan(a, n, lobby)
+    if type(n) ~= "number" or n ~= math.floor(n) then error("bad argument #2 (number has no integer representation)") end
+    if n < 1 or n > 4 then error("nTeams must be 1 to 4") end
+    local t = a
+    if type(a) == "table" and (a.teams ~= nil) then t = a.teams
+    elseif type(a) == "table" and (a.mode ~= nil or a.format ~= nil) then t = {} end
+    local problems = {}
+    local spec = parseTeams(t, problems)
+    if not spec then return nil, "invalid", problems end
+    return plan(spec.worms, lobby, n)
   end
 
   function api.registry() return copy(registry) end
@@ -231,7 +290,8 @@ function M.install(mock, wum)
         if not seen[p] then seen[p] = true; keys[#keys + 1] = p end
       end
     end
-    table.sort(keys)
+    local function order(p) return p == "teams.spawns" and "teams.worms.9" or p end
+    table.sort(keys, function(x, y) return order(x) < order(y) end)
     local list = {}
     if b and a.mode ~= b.mode then
       list[#list + 1] = {kind = "mode", path = "mode", key = "mode", from = a.mode, to = b.mode}
@@ -270,30 +330,9 @@ function M.install(mock, wum)
       end
     end
     if doc.teams ~= nil then
-      local t = doc.teams
-      if type(t) ~= "table" then
-        problems[#problems + 1] = {path = "teams", code = "type", message = "must be an object"}
-      else
-        for k, v in pairs(t) do
-          if k == "worms" then
-            if type(v) == "number" then
-              if v < 1 or v > 8 then problems[#problems + 1] = {path = "teams.worms", code = "range", message = "out of range", min = 1, max = 8} end
-            elseif type(v) == "table" and #v >= 1 and #v <= 4 then
-              for i, x in ipairs(v) do
-                if type(x) ~= "number" or x < 0 or x > 8 then
-                  problems[#problems + 1] = {path = "teams.worms[" .. i .. "]", code = "range", message = "out of range", min = 0, max = 8}
-                end
-              end
-            else
-              problems[#problems + 1] = {path = "teams.worms", code = "type", message = "a number or a list of up to 4"}
-            end
-          elseif k == "spawns" then
-            if v ~= "safe" and v ~= "engine" then problems[#problems + 1] = {path = "teams.spawns", code = "enum", message = "safe or engine"} end
-          else
-            problems[#problems + 1] = {path = "teams." .. tostring(k), code = "unknown_field", message = "unknown field"}
-          end
-        end
-      end
+      local tp = {}
+      parseTeams(doc.teams, tp)
+      for _, p in ipairs(tp) do problems[#problems + 1] = p end
     end
     local LIM = {ammo = {-1, 99}, delay = {0, 20}, crate = {0, 100}}
     for k, t in pairs(doc.weapons or {}) do
@@ -324,6 +363,15 @@ function M.install(mock, wum)
     for path, v in pairs(flat(doc)) do
       local k = path:match("^scheme%.(.+)$")
       if k then out.scheme[k] = v end
+    end
+    -- the teams member of the resolved form: {spawns, worms = 4-array (left out when no entry is set)}; absent when it
+    -- changes nothing (engine spawns and no counts)
+    if doc.teams ~= nil then
+      local spec = parseTeams(doc.teams, {})
+      if spec and not (spec.spawns == "engine" and not spec.anyWorms) then
+        out.teams = {spawns = spec.spawns}
+        if spec.anyWorms then out.teams.worms = {spec.worms[1], spec.worms[2], spec.worms[3], spec.worms[4]} end
+      end
     end
     return out, "0123456789abcdef"
   end

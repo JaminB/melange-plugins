@@ -134,7 +134,7 @@ do
   nd.teams.worms = {4, 9, 0, 0}
   nd.scheme = {TurnTime = 30000}
   local valid, problems = wum.rules.validate(nd)
-  check(valid == false and problems[1].path == "teams.worms[2]", "the mock flags teams.worms[2]")
+  check(valid == false and problems[1].path == "teams.worms[1]", "the mock flags teams.worms[1] (0-based, as the core)")
   -- the core reports a teams problem during a keep-rebase: only the member's bad part goes, the rest stays
   nd.teams = {worms = {4, 9, 0, 0}, spawns = "safe"}
   nd.scheme = {TurnTime = 30000}
@@ -205,6 +205,217 @@ do
   for _, t in ipairs(ns.SHELL.tabList()) do check(t.id ~= "teams", "no Teams tab without teamPlan") end
   check(#ns.SHELL.tabList() == 5, "five tabs")
   H.noErrors(mock, "gate")
+end
+
+-- 7. adversarial: rapid clicks are one undo step, undo and redo restore the exact document
+do
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"} end)
+  openTab(mock, ns)
+  local before = ns.U.copy(ns.ST.doc())
+  local d = ns.ST.undoDepth()
+  for _ = 1, 4 do H.press(mock, "teams.t2.inc") end
+  for _ = 1, 3 do H.press(mock, "teams.t2.dec") end
+  check(ns.ST.undoDepth() == d + 1, "seven quick clicks up and down on one row: one step, depth " .. ns.ST.undoDepth())
+  check(ns.ST.doc().teams.worms[2] == 1, "the row ends at 1")
+  check(ns.ST.undo() and ns.ST.doc().teams == nil, "one undo is back to no member")
+  check(ns.U.copy(ns.ST.doc()).teams == before.teams, "the document is what it was")
+  check(ns.ST.redo() and ns.ST.doc().teams.worms[2] == 1, "redo brings the end state")
+  mock.frames(120)
+  -- the all-teams row and a team row are different steps even when quick
+  H.press(mock, "teams.all.inc")
+  H.press(mock, "teams.t1.inc")
+  check(ns.ST.undoDepth() == d + 3, "all-teams then a team row: two steps")
+  H.press(mock, "teams.safe.1")
+  check(ns.ST.undoDepth() == d + 4 and ns.ST.doc().teams.spawns == "engine", "the switch is a step")
+  H.noErrors(mock, "merge")
+end
+
+-- 8. adversarial: the core refuses (a 9, a fraction, a bad switch): the document, the core draft and the undo stack stay,
+--    and the status line says why
+do
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = {3, 0, 0, 0}, spawns = "safe"}}
+  end)
+  openTab(mock, ns)
+  local base = ns.U.copy(ns.ST.doc())
+  local rev, writes, depth = mock.rules.rev, mock.rules.writes, ns.ST.undoDepth()
+  for _, bad in ipairs{{worms = 9, spawns = "safe"}, {worms = 4.5, spawns = "safe"}, {worms = {1, 2, 3, 4, 5}}, {worms = {-1}},
+    {worms = 3, spawns = "fast"}, {worms = 3, extra = true}} do
+    local nd = ns.U.copy(base)
+    nd.teams = bad
+    local ok, why, problems = ns.ST.commit(nd, "bad")
+    check(ok == false and why == "invalid" and type(problems) == "table" and problems[1].path:find("^teams"), "refused: " .. require("mock_rules").dump(bad))
+    check(ns.ST.doc().teams.worms[1] == 3 and ns.ST.undoDepth() == depth, "the working document and the undo stack are unchanged")
+    check(mock.rules.draft.teams.worms[1] == 3 and mock.rules.rev == rev and mock.rules.writes == writes, "the core draft is unchanged")
+    local st = ns.ST.statusLine()
+    check(st and st.kind == "error" and tostring(st.text):find("teams", 1, true), "the status line names the problem: " .. tostring(st and st.text))
+  end
+  -- the UI cannot send a 9 at all: the stepper stops, and the setters clamp
+  mock.frames(120)
+  for _ = 1, 10 do mock.frames(120); H.press(mock, "teams.all.inc") end
+  check(ns.ST.doc().teams.worms == 8, "the all-teams stepper stops at 8")
+  check(ns.ST.TEAMS.setAll(99) and ns.ST.doc().teams.worms == 8, "setAll clamps 99 to 8")
+  mock.frames(120)
+  check(ns.ST.TEAMS.setTeam(2, -5) and ns.ST.doc().teams.worms[2] == 0, "setTeam clamps below to lobby")
+  mock.frames(120)
+  check(ns.ST.TEAMS.setTeam(2, 9.4) and ns.ST.doc().teams.worms[2] == 8, "setTeam clamps 9.4 to 8")
+  check(ns.ST.statusLine() == nil, "a good change clears the error")
+  -- the draft changed behind the plugin's back: the write is refused or applied on the new base, never half-applied
+  local ext = ns.U.copy(mock.rules.draft)
+  ext.teams = {worms = 2, spawns = "safe"}
+  mock.rules.external(ext, "mcp")
+  local ok = ns.ST.TEAMS.setAll(6)
+  check(ok == false or ns.ST.doc().teams.worms == 6, "a stale write is refused or applied on the new base")
+  H.noErrors(mock, "refusal")
+end
+
+-- 9. adversarial: the member survives a mode switch and a built-in preset; a core problem at an entry path (0-based,
+--    "teams.worms[0]") prunes only the counts
+do
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = {2, 3, 4, 5}, spawns = "engine"}}
+  end)
+  for _, id in ipairs{"kanly/kanly", "sandtide/sandworms", "vanilla/FE.Scheme.Pro", "vanilla/FE.Scheme.Standard"} do
+    for _, how in ipairs{"keep", "reset"} do
+      check(ns.ST.rebase(id, how), "rebase " .. id .. " " .. how)
+      local t = ns.ST.doc().teams
+      check(t and t.worms and t.worms[4] == 5 and t.spawns == "engine", "teams survive " .. id .. " " .. how)
+      mock.frames(120)
+    end
+  end
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and ns.ST.loadBuiltin("quick") and ns.ST.doc().teams.worms[3] == 4, "built-in preset keeps teams")
+  check(ns.ST.resetToMode() and ns.ST.doc().teams.spawns == "engine", "reset to the mode keeps teams")
+  local nd = ns.U.copy(ns.ST.doc())
+  nd.teams = {worms = {9, 3, 0, 0}, spawns = "engine"}
+  nd.scheme = {TurnTime = 30000}
+  local valid, probs = wum.rules.validate(nd)
+  check(valid == false and probs[1].path == "teams.worms[0]", "the core names entry 0")
+  mock.rules.external(nd, "test")
+  ns.ST.sync()
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "keep"), "keep-rebase over a bad entry 0")
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms == nil and ns.ST.doc().teams.spawns == "engine", "the counts go, the switch stays")
+  nd = ns.U.copy(ns.ST.doc())
+  nd.teams = {worms = "lots", spawns = "engine"}
+  mock.rules.external(nd, "test")
+  ns.ST.sync()
+  check(ns.ST.rebase("vanilla/FE.Scheme.Standard", "keep"), "keep-rebase over a string worms")
+  check(ns.ST.doc().teams == nil or ns.ST.doc().teams.worms == nil, "the bad counts are gone")
+  H.noErrors(mock, "survive 2")
+end
+
+-- 10. the lobby changes under the open tab: members join and leave
+do
+  local function mem(...)
+    local out = {}
+    for i, n in ipairs{...} do out[i] = {id = i, name = n, owner = i == 1, ack = "ok", me = i == 1, self = i == 1, host = i == 1} end
+    return out
+  end
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 8}}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = doc
+    local ms = mem("b", "a")
+    m.rules.lobby(true, doc, ms)
+    m.setLobby{members = ms, isHost = true, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local function line(text) scrollTo(mock, -10); local r = H.drawn(mock, text); scrollTo(mock, 10); return r end
+  local function setMembers(ms)
+    mock.rules.lobby(true, doc, ms)
+    mock.setLobby{members = ms, isHost = true, owner = "1"}
+    mock.frames(30)
+  end
+  check(line("With 2 teams: 8/8 (16 worms)") and not H.drawn(mock, "With 3 teams"), "two members: a 2-team preview")
+  setMembers(mem("d", "c", "b", "a"))
+  check(line("With 4 teams: 4/4/4/4"), "four join: the preview follows")
+  local order = {}
+  for _, c in ipairs(mock.drawOf("hudText")) do
+    local n = type(c.args[3]) == "string" and c.args[3]:match("^predicted: (.+)$")
+    if n then order[#order + 1] = n end
+  end
+  check(table.concat(order, ",") == "a,b,c,d", "predicted names re-sorted: " .. table.concat(order, ","))
+  check(not H.drawn(mock, "no player here"), "nobody is missing any more")
+  setMembers(mem("f", "e", "d", "c", "b", "a"))
+  check(line("With 4 teams: 4/4/4/4"), "six members: capped at four teams")
+  setMembers(mem("solo"))
+  check(line("With 1 teams: 8 (8 worms)") or line("With 1 team: 8 (8 worms)"), "one member: one team of 8")
+  check(H.drawn(mock, "no player here"), "teams 2 to 4 have nobody")
+  setMembers({{id = 1, owner = true}, {id = 2, name = 7}, {id = 3, name = "Zed"}})
+  H.noErrors(mock, "odd names")
+  mock.setLobby(nil)
+  mock.rules.lobbyTable = {inLobby = false}
+  mock.frames(30)
+  check(line("With 3 teams: 6/5/5") and line("With 2 teams: 8/8"), "no lobby: the 2, 3 and 4 preview")
+  check(not H.drawn(mock, "predicted:") and not H.drawn(mock, "no player here"), "no predicted names outside a lobby")
+  H.noErrors(mock, "lobby changes")
+end
+
+-- 11. the hit regions at layout scales 0.64 (80 % of the 0.8 floor), 1.5 and 1.3: inside the panel, not overlapping,
+--     and a click lands
+for _, case in ipairs{{{1440, 810}, 80, "small"}, {{2880, 1620}, 100, "1.5"}, {{1920, 1080}, 130, "1.3"}} do
+  local win, ui, name = case[1], case[2], case[3]
+  local wum, mock, ns = H.load(function(w, m)
+    m.window = win
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+    w.config.set("uiScale", ui)
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local sc = ns.SHELL.scale()
+  local px0, py0, px1, py1 = ns.SHELL.rect(sc)
+  local regs = {}
+  for _, r in ipairs(mock.regions()) do
+    if type(r.id) == "string" and r.id:find("^teams%.") and r.id ~= "teams.body" then regs[#regs + 1] = r end
+  end
+  check(#regs >= 4, name .. " (scale " .. sc .. "): teams controls exist: " .. #regs)
+  for i, r in ipairs(regs) do
+    check(r.x0 >= px0 - 1 and r.x1 <= px1 + 1 and r.y0 >= py0 - 1 and r.y1 <= py1 + 1, name .. ": " .. r.id .. " inside the panel")
+    check(r.x1 > r.x0 and r.y1 > r.y0, name .. ": " .. r.id .. " has an area")
+    for j = i + 1, #regs do
+      local o = regs[j]
+      check(not (r.x0 < o.x1 and o.x0 < r.x1 and r.y0 < o.y1 and o.y0 < r.y1), name .. ": " .. r.id .. " and " .. o.id .. " do not overlap")
+    end
+  end
+  check(H.press(mock, "teams.all.inc") and ns.ST.doc().teams and ns.ST.doc().teams.worms == 4, name .. ": the + button works")
+  mock.frames(120)
+  check(H.press(mock, "teams.safe.1") and ns.ST.doc().teams.spawns == "engine", name .. ": the switch works")
+  H.noErrors(mock, "scale " .. name)
+end
+
+-- 12. the search box: "worms" finds the tab's rows; other words trim them
+do
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 5}}
+  end)
+  openTab(mock, ns)
+  local function ids(q)
+    local items = ns.ST.TEAMS.items(q)
+    local out = {}
+    for _, it in ipairs(items) do if it.kind == "row" then out[#out + 1] = it.id end end
+    return table.concat(out, ",")
+  end
+  check(ids("") == "teams.all,teams.safe,teams.t1,teams.t2,teams.t3,teams.t4", "no query: every row")
+  check(ids("worms") == ids(""), "'worms' finds every row")
+  check(ids("safe") == "teams.safe", "'safe' finds Safe spawns only: " .. ids("safe"))
+  check(ids("team 3") == "teams.t3", "'team 3' finds the third team: " .. ids("team 3"))
+  check(ids("nothing here") == "", "no match, no rows")
+  ns.SHELL.setQuery("worms")
+  mock.frame()
+  check(H.drawn(mock, "All teams") and H.drawn(mock, "Team 4 (start order)"), "drawn with the query 'worms'")
+  ns.SHELL.setQuery("WORMS ")
+  mock.frame()
+  check(H.drawn(mock, "All teams"), "the query is trimmed and case-folded")
+  ns.SHELL.setQuery("safe")
+  mock.frame()
+  check(H.drawn(mock, "Safe spawns") and not H.drawn(mock, "All teams"), "'safe' trims the drawn rows")
+  check(H.region(mock, "teams.safe.1") and not H.region(mock, "teams.t1.inc"), "only the visible rows have regions")
+  ns.SHELL.setQuery("zzz")
+  mock.frame()
+  check(not H.drawn(mock, "All teams") and not H.region(mock, "teams.all.inc"), "no match: no rows, no regions")
+  ns.SHELL.setQuery("")
+  mock.frame()
+  check(H.region(mock, "teams.all.inc"), "cleared: the rows are back")
+  H.noErrors(mock, "search")
 end
 
 H.finish("test_teams")
