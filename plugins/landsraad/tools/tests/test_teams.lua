@@ -1,0 +1,210 @@
+-- The Teams tab (src/86_teams.lua): worms per team (the document's `teams` member), the 16-worm preview, Safe spawns,
+-- Reset to lobby count, undo and merging, the lobby view (dimmed rows, predicted names), the peer's read-only view,
+-- the survival of the member over a mode switch, and the capability gate.
+local H = require("harness")
+local check = H.check
+local FORMAT = "melange-rules-1"
+
+local function openTab(mock, ns)
+  mock.hotkey("F8")
+  mock.frame()
+  ns.SHELL.selectTab("teams")
+  mock.frame()
+end
+
+-- the list scrolls: the preview lines are below the rows
+local function scrollTo(mock, delta)
+  mock.emitNow("melange.input.wheel", {region = "teams.body", delta = delta})
+  mock.frame()
+end
+
+-- 1. the host: the all-teams stepper, a team stepper, lobby (0), safe spawns, reset, undo
+do
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"} end)
+  openTab(mock, ns)
+  local tabs = {}
+  for _, t in ipairs(ns.SHELL.tabList()) do tabs[#tabs + 1] = t.id end
+  check(#tabs == 6 and tabs[3] == "teams", "six tabs with Teams third: " .. table.concat(tabs, ","))
+  check(H.drawn(mock, "TEAMS") and H.drawn(mock, "All teams"), "section and row")
+  for i = 1, 4 do check(H.drawn(mock, "Team " .. i .. " (start order)"), "row for team " .. i) end
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "every team keeps the lobby's count"), "preview without counts")
+  check(H.drawn(mock, "16 worms in all"), "the 16-worm note")
+  scrollTo(mock, 10)
+  check(ns.ST.doc().teams == nil, "no teams member to begin with")
+  -- all teams: nil + goes to 4 (integer form), then 5
+  check(H.press(mock, "teams.all.inc"), "all teams +")
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms == 4, "integer form 4")
+  check(ns.ST.doc().teams.spawns == "safe", "spawns safe by default")
+  check(mock.rules.draft.teams.worms == 4, "the core got it")
+  mock.frame()
+  check(H.press(mock, "teams.all.inc"), "all teams + again")
+  check(ns.ST.doc().teams.worms == 5, "5")
+  for _ = 1, 6 do mock.frames(120); H.press(mock, "teams.all.inc") end
+  check(ns.ST.doc().teams.worms == 8, "max 8")
+  local w0 = mock.rules.writes
+  H.press(mock, "teams.all.inc")
+  check(mock.rules.writes == w0, "no step past 8")
+  -- a team row switches to the array form
+  mock.frames(120)
+  check(H.press(mock, "teams.t2.dec"), "team 2 -")
+  local w = ns.ST.doc().teams.worms
+  check(type(w) == "table" and w[1] == 8 and w[2] == 7 and w[3] == 8 and w[4] == 8, "array form 8/7/8/8")
+  -- down to lobby (0) on team 2
+  for _ = 1, 8 do mock.frames(120); H.press(mock, "teams.t2.dec") end
+  w = ns.ST.doc().teams.worms
+  check(w[2] == 0, "team 2 is lobby (0)")
+  mock.frame()
+  check(H.drawn(mock, "lobby"), "reads lobby")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 3 teams:") and H.drawn(mock, "With 4 teams:") and H.drawn(mock, "With 2 teams:"), "preview for 2, 3, 4")
+  scrollTo(mock, 10)
+  -- 8/8/8 -> 6/5/5
+  mock.frames(120)
+  ns.ST.commit({format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 8, spawns = "safe"}}, "x")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 3 teams: 6/5/5 (asked 8/8/8) - the game holds 16 worms"), "3 teams: 6/5/5")
+  check(H.drawn(mock, "With 4 teams: 4/4/4/4"), "4 teams: 4/4/4/4")
+  check(H.drawn(mock, "With 2 teams: 8/8 (16 worms)"), "2 teams: 8/8 unchanged")
+  scrollTo(mock, 10)
+  -- safe spawns off keeps the counts
+  check(H.press(mock, "teams.safe.1"), "Safe spawns off")
+  check(ns.ST.doc().teams.spawns == "engine" and ns.ST.doc().teams.worms == 8, "engine spawns, counts kept")
+  mock.frames(120)
+  check(H.press(mock, "teams.safe.2"), "Safe spawns on")
+  check(ns.ST.doc().teams.spawns == "safe", "safe again")
+  -- reset keeps {spawns = safe}
+  check(H.press(mock, "teams.reset"), "Reset to lobby count")
+  local t = ns.ST.doc().teams
+  check(t and t.worms == nil and t.spawns == "safe", "counts gone, Safe spawns on stays")
+  mock.frame()
+  check(not H.region(mock, "teams.reset"), "no reset button without counts")
+  -- safe off + reset: the member goes
+  ns.ST.commit({format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = {3, 0, 0, 0}, spawns = "engine"}}, "x")
+  mock.frame()
+  check(H.press(mock, "teams.reset"), "Reset again")
+  check(ns.ST.doc().teams == nil, "engine spawns and no counts: the member is dropped")
+  ns.ST.undo()
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms[1] == 3, "undo brings the counts back")
+  H.noErrors(mock, "host")
+end
+
+-- 2. merge: quick clicks on one row are one undo step, another row is another
+do
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"} end)
+  openTab(mock, ns)
+  local d = ns.ST.undoDepth()
+  H.press(mock, "teams.t1.inc")
+  H.press(mock, "teams.t1.inc")
+  check(ns.ST.undoDepth() == d + 1, "quick clicks join one step")
+  H.press(mock, "teams.t3.inc")
+  check(ns.ST.undoDepth() == d + 2, "another row, another step")
+  local w = ns.ST.doc().teams.worms
+  check(w[1] == 2 and w[3] == 1, "values: " .. tostring(w[1]) .. "," .. tostring(w[3]))
+end
+
+-- 3. survives a mode switch, a reset to the mode and a built-in preset; the texts and counts of the new kind
+do
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = {4, 4, 0, 0}, spawns = "safe"}}
+  end)
+  check(ns.ST.doc().teams ~= nil, "loaded with teams")
+  check(ns.ST.rebase("kanly/kanly", "reset"), "rebase reset")
+  check(ns.ST.doc().mode == "kanly/kanly" and ns.ST.doc().teams.worms[1] == 4, "reset-rebase keeps teams")
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "keep"), "rebase keep")
+  check(ns.ST.doc().teams.worms[2] == 4, "keep-rebase keeps teams")
+  check(ns.ST.resetToMode(), "reset to mode")
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms[1] == 4, "reset to the mode keeps teams")
+  check(ns.ST.rebase("sandtide/sandworms", "reset"), "to Sandworms")
+  check(ns.ST.loadBuiltin("quick"), "built-in preset")
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms[2] == 4, "loadBuiltin keeps teams")
+  local list = ns.ST.changes(ns.ST.doc())
+  local nteams = 0
+  for _, c in ipairs(list) do if c.kind == "teams" then nteams = nteams + 1 end end
+  check(nteams >= 3, "diff has teams changes: " .. nteams)
+  check(ns.ST.TAB_OF.teams == "teams", "TAB_OF.teams")
+  check(ns.SHELL.tabCounts(list).teams == nteams, "the tab counts them")
+  check(ns.ST.labelText({kind = "teams", key = "worms.2"}) == "Team 2 worms", "label")
+  check(ns.ST.valueText({kind = "teams", key = "worms.2"}, 6) == "6" and ns.ST.valueText({kind = "teams", key = "worms.2"}, nil) == "lobby", "value")
+  check(ns.ST.labelText({kind = "teams", key = "spawns"}) == "Safe spawns" and ns.ST.valueText({kind = "teams", key = "spawns"}, "safe") == "On", "spawns text")
+  local _, counts = ns.ST.condense(list)
+  check(ns.ST.countsText(counts):find("team setting", 1, true), "countsText names team settings")
+  -- prune (through a keep-rebase): a problem at a teams path drops that member only
+  local nd = ns.U.copy(ns.ST.doc())
+  nd.teams.worms = {4, 9, 0, 0}
+  nd.scheme = {TurnTime = 30000}
+  local valid, problems = wum.rules.validate(nd)
+  check(valid == false and problems[1].path == "teams.worms[2]", "the mock flags teams.worms[2]")
+  -- the core reports a teams problem during a keep-rebase: only the member's bad part goes, the rest stays
+  nd.teams = {worms = {4, 9, 0, 0}, spawns = "safe"}
+  nd.scheme = {TurnTime = 30000}
+  mock.rules.external(nd, "test")
+  ns.ST.sync()
+  check(ns.ST.rebase("vanilla/FE.Scheme.Standard", "keep"), "keep-rebase with a bad teams path")
+  check(ns.ST.doc().teams and ns.ST.doc().teams.worms == nil and ns.ST.doc().teams.spawns == "safe", "worms pruned, spawns kept")
+  check(ns.ST.doc().scheme and ns.ST.doc().scheme.TurnTime == 30000, "the scheme is untouched")
+  H.noErrors(mock, "survive")
+end
+
+-- 4. the lobby: dimmed rows, predicted names in UTF-16 order, the preview for the known team count
+do
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 8}}
+  local members = {{id = 1, name = "zed", owner = true, ack = "ok", host = true}, {id = 2, name = "Abe", self = true, me = true, ack = "ok"},
+    {id = 3, name = "mia", ack = "ok"}}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = doc
+    m.rules.lobby(true, doc, members)
+    m.setLobby{members = members, isHost = true, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local order = {}
+  for _, c in ipairs(mock.drawOf("hudText")) do
+    local n = type(c.args[3]) == "string" and c.args[3]:match("^predicted: (.+)$")
+    if n then order[#order + 1] = n end
+  end
+  check(order[1] == "Abe" and order[2] == "mia" and order[3] == "zed", "start order " .. table.concat(order, ","))
+  check(H.drawn(mock, "no player here"), "team 4 has nobody")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 3 teams: 6/5/5") and not H.drawn(mock, "With 4 teams"), "preview for the three of the lobby")
+  scrollTo(mock, 10)
+  local function colOf(text)
+    for _, c in ipairs(mock.drawOf("hudText")) do if c.args[3] == text then return c.args[4] end end
+  end
+  check(colOf("Team 4 (start order)") ~= colOf("Team 1 (start order)"), "row 4 is dimmed")
+  check(ns.ST.TEAMS.nameLess("a", "b") and not ns.ST.TEAMS.nameLess("b", "a"), "nameLess")
+  check(ns.ST.TEAMS.nameLess("\u{1F600}", "\u{FF5E}"), "supplementary sorts by its surrogates")
+  H.noErrors(mock, "lobby")
+end
+
+-- 5. a peer sees the host's member, read-only
+do
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = {6, 5, 0, 0}, spawns = "engine"}}
+  local members = {{id = 1, name = "Host", owner = true, ack = "ok"}, {id = 2, name = "Peer", self = true, ack = "ok"}}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.lobby(false, doc, members)
+    m.setLobby{members = members, isHost = false, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  check(ns.ST.readonly(), "a peer")
+  check(H.drawn(mock, "read-only"), "the section says read-only")
+  local w0 = mock.rules.writes
+  H.press(mock, "teams.t1.inc")
+  H.press(mock, "teams.all.dec")
+  H.press(mock, "teams.safe.2")
+  check(mock.rules.writes == w0 and ns.ST.view().teams.spawns == "engine", "no write from a peer")
+  local ok, why = ns.ST.TEAMS.setAll(3)
+  check(ok == false and why == "readonly", "setAll refused")
+  H.noErrors(mock, "peer")
+end
+
+-- 6. the gate: no teamPlan, no tab
+do
+  local wum, mock, ns = H.load(function(w, m) w.rules.teamPlan = nil end)
+  for _, t in ipairs(ns.SHELL.tabList()) do check(t.id ~= "teams", "no Teams tab without teamPlan") end
+  check(#ns.SHELL.tabList() == 5, "five tabs")
+  H.noErrors(mock, "gate")
+end
+
+H.finish("test_teams")

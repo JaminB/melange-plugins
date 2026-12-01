@@ -68,7 +68,7 @@ do
     check(text:find('"key": "' .. key .. '"', 1, true), "spice.json declares " .. key)
   end
   check(text:find('"rules": "edit"', 1, true) and text:find('"modSettings": true', 1, true), "permissions rules and modSettings")
-  check(text:find('"range": ">=0.18.0"', 1, true), "melange >=0.18.0")
+  check(text:find('"range": ">=0.19.0"', 1, true), "melange >=0.19.0")
   check(text:find('"kind": "client-only"', 1, true), "client-only")
 end
 

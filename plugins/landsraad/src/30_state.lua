@@ -292,12 +292,26 @@ do
 
   ---------------------------------------------------------------- modes and presets
 
+  -- The worms-per-team member is not the mode's: a new blank document on another mode keeps the working one's.
+  local function carryTeams(nd)
+    if doc and type(doc.teams) == "table" then nd.teams = U.copy(doc.teams) end
+    return nd
+  end
+
   -- Removes the value a problem path names ("weapons.Bazooka.ammo") and the tables it leaves empty. false when the
   -- path is not an override (the mode itself, say).
   local function prune(d, path)
     if type(path) ~= "string" then return false end
     local keys = {}
     for k in path:gmatch("[^%.]+") do keys[#keys + 1] = k end
+    if keys[1] == "teams" and type(d.teams) == "table" then
+      -- a teams problem ("teams.worms[2]", "teams.spawns") drops that member; the member itself when nothing is named
+      local k = keys[2] and keys[2]:gsub("%[%d+%]$", "") or nil
+      if k and d.teams[k] == nil then return false end
+      if k then d.teams[k] = nil else d.teams = nil end
+      if d.teams and next(d.teams) == nil then d.teams = nil end
+      return true
+    end
     if #keys < 2 or (keys[1] ~= "scheme" and keys[1] ~= "weapons" and keys[1] ~= "mods") then return false end
     local chain, t = {d}, d
     for i = 1, #keys - 1 do
@@ -341,7 +355,7 @@ do
       if not ok then return false, why end
       return true, dropped
     end
-    nd = blank(id)
+    nd = carryTeams(blank(id))
     local ok, why = ST.commit(nd, "mode")
     ST.preset = nil
     if not ok then return false, why end
@@ -364,7 +378,7 @@ do
 
   function ST.resetToMode()
     if ST.readonly() then return false end
-    local ok = ST.commit(blank(ST.modeId()), "reset")
+    local ok = ST.commit(carryTeams(blank(ST.modeId())), "reset")
     if ok then ST.preset = nil end
     return ok
   end
@@ -386,7 +400,7 @@ do
     local m = ST.mode(ST.modeId())
     for _, p in ipairs(m and m.presets or {}) do
       if p.id == presetId then
-        local nd = blank(m.id, p.label)
+        local nd = carryTeams(blank(m.id, p.label))
         -- a preset sets the mode's settings and game style fields (spice.md): a key that is not one of the mod's
         -- settings but is a scheme field goes under scheme
         if type(p.values) == "table" then
@@ -477,6 +491,10 @@ do
   end
 
   function ST.valueText(c, v)
+    if c.kind == "teams" then
+      if c.key == "spawns" then return v == "safe" and "On" or "Off" end
+      return type(v) == "number" and tostring(v) or "lobby"
+    end
     if v == nil then return "-" end
     if type(v) == "boolean" then return v and "On" or "Off" end
     if c.kind == "mode" then
@@ -521,6 +539,9 @@ do
     elseif c.kind == "setting" then
       local s = ST.setting(c.mod, c.key)
       return s and s.label or tostring(c.key)
+    elseif c.kind == "teams" then
+      local n = tostring(c.key):match("^worms%.(%d)$")
+      return n and ("Team " .. n .. " worms") or "Safe spawns"
     end
     return tostring(c.key)
   end
@@ -535,7 +556,7 @@ do
   end
 
   -- The tab a kind of change is shown on.
-  ST.TAB_OF = {mode = "rules", scheme = "rules", weapon = "weapons", setting = "mode"}
+  ST.TAB_OF = {mode = "rules", scheme = "rules", weapon = "weapons", setting = "mode", teams = "teams"}
 
   -- Keep the status line from outliving its news.
   function ST.statusLine()

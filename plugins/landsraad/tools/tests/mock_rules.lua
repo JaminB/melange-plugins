@@ -142,6 +142,44 @@ function M.install(mock, wum)
     {id = "idle", name = "Idle mod", version = "1.0.0", enabled = false, match = {}, player = {{key = "x", type = "bool", default = "true"}}},
   }}
 
+  -- the four counts of a teams member (0 = the lobby's own)
+  local function teamWorms(t)
+    local out = {0, 0, 0, 0}
+    if type(t) == "table" then
+      if type(t.worms) == "number" then
+        for i = 1, 4 do out[i] = t.worms end
+      elseif type(t.worms) == "table" then
+        for i = 1, 4 do out[i] = t.worms[i] or 0 end
+      end
+    end
+    return out
+  end
+
+  registry.teams = {maxPerTeam = 8, maxTotal = 16, maxTeams = 4, spawns = {"safe", "engine"}}
+
+  -- the core's teams::Plan: counts (0 = the lobby's, else 1), the cap of 16 (largest drops, ties to the highest team)
+  function api.teamPlan(a, n, lobby)
+    if type(n) ~= "number" or n < 1 or n > 4 then error("nTeams must be 1 to 4") end
+    local t = a
+    if type(a) == "table" and a.format then t = a.teams end
+    local w = teamWorms(t)
+    local req, c, total = {}, {}, 0
+    for i = 1, n do
+      req[i] = w[i] ~= 0 and w[i] or ((lobby and lobby[i]) or 1)
+      c[i] = req[i]
+      total = total + c[i]
+    end
+    local clamped = false
+    while total > 16 do
+      local at = 1
+      for i = 1, n do if c[i] >= c[at] and c[i] > 1 then at = i end end
+      c[at] = c[at] - 1
+      total = total - 1
+      clamped = true
+    end
+    return {counts = c, requested = req, clamped = clamped, total = total}
+  end
+
   function api.registry() return copy(registry) end
   function api.frontendScheme() return mock.rules.frontend or "FE.Scheme.Standard" end
 
@@ -165,6 +203,11 @@ function M.install(mock, wum)
     for mod, t in pairs(doc.mods or {}) do
       for k, v in pairs(t) do out["mods." .. mod .. "." .. k] = v end
     end
+    local w = teamWorms(doc.teams)
+    for i = 1, 4 do
+      if w[i] ~= 0 then out["teams.worms." .. i] = w[i] end
+    end
+    out["teams.spawns"] = type(doc.teams) == "table" and (doc.teams.spawns or "safe") or "engine"
     return out
   end
 
@@ -173,6 +216,7 @@ function M.install(mock, wum)
     local c = {path = path, from = from, to = to}
     if kind == "scheme" then c.kind, c.key = "scheme", a
     elseif kind == "weapons" then c.kind, c.key, c.field = "weapon", a, b
+    elseif kind == "teams" then c.kind, c.key = "teams", (b ~= "" and (a .. "." .. b) or a)
     else c.kind, c.mod, c.key = "setting", a, b end
     return c
   end
@@ -223,6 +267,32 @@ function M.install(mock, wum)
         if type(v) ~= "string" then problems[#problems + 1] = {path = "scheme." .. k, code = "type", message = "must be a string"} end
       elseif type(v) ~= "number" or v < f.min or v > f.max then
         problems[#problems + 1] = {path = "scheme." .. k, code = "range", message = "out of range"}
+      end
+    end
+    if doc.teams ~= nil then
+      local t = doc.teams
+      if type(t) ~= "table" then
+        problems[#problems + 1] = {path = "teams", code = "type", message = "must be an object"}
+      else
+        for k, v in pairs(t) do
+          if k == "worms" then
+            if type(v) == "number" then
+              if v < 1 or v > 8 then problems[#problems + 1] = {path = "teams.worms", code = "range", message = "out of range", min = 1, max = 8} end
+            elseif type(v) == "table" and #v >= 1 and #v <= 4 then
+              for i, x in ipairs(v) do
+                if type(x) ~= "number" or x < 0 or x > 8 then
+                  problems[#problems + 1] = {path = "teams.worms[" .. i .. "]", code = "range", message = "out of range", min = 0, max = 8}
+                end
+              end
+            else
+              problems[#problems + 1] = {path = "teams.worms", code = "type", message = "a number or a list of up to 4"}
+            end
+          elseif k == "spawns" then
+            if v ~= "safe" and v ~= "engine" then problems[#problems + 1] = {path = "teams.spawns", code = "enum", message = "safe or engine"} end
+          else
+            problems[#problems + 1] = {path = "teams." .. tostring(k), code = "unknown_field", message = "unknown field"}
+          end
+        end
       end
     end
     local LIM = {ammo = {-1, 99}, delay = {0, 20}, crate = {0, 100}}

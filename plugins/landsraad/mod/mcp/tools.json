@@ -11,12 +11,12 @@
     {
       "name": "get_schema",
       "title": "Rules document schema",
-      "description": "The JSON Schema of the rules document (melange-rules-1) for this machine. Without 'section' it lists the sections (mode, scheme, weapons, mods, ...). With 'section' it returns that section's schema; a large one is paged by property, so read 'pages' and ask for 'page' 2, 3, ... until done.",
+      "description": "The JSON Schema of the rules document (melange-rules-1) for this machine. Without 'section' it lists the sections (mode, scheme, weapons, mods, teams, ...). With 'section' it returns that section's schema; a large one is paged by property, so read 'pages' and ask for 'page' 2, 3, ... until done.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "section": {"type": "string", "maxLength": 40, "description": "A top-level key of the document: mode, scheme, weapons, mods, name, note."},
+          "section": {"type": "string", "maxLength": 40, "description": "A top-level key of the document: mode, scheme, weapons, mods, teams, name, note."},
           "page": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Page of a large section, from 1."}
         }
       },
