@@ -24,7 +24,7 @@ Only the host (or an offline player) can change anything; a guest gets `not-host
 - `mode`: from `list_catalog kind=modes`. It sets the base values; a mode may lock some fields.
 - `scheme`: game style fields (see `get_schema section=scheme`). TurnTime is in milliseconds.
 - `weapons.<Key>`: `ammo` (-1 infinite, 0 absent, up to 99), `delay` (own-team turns the weapon is greyed at the start, 0-20), `crate` (crate weight 0-100). `"*"` is applied first, then named entries.
-- `teams`: worms per team, `{"worms":6,"spawns":"safe"}`. `worms` is 1-8 for every team, or a list of up to 4 (0 = the lobby's count); `spawns` is `safe` (default) or `engine`. At most 16 worms play: 8/8/8 becomes 6/5/5. Team 1 is the first player by name.
+- `teams`: worms per team, `{"worms":6,"spawns":"safe"}`. `worms` is 1-8 for every team, or a list of up to 4 (0 = the lobby's count); `spawns` is `safe` (default) or `engine`. At most 16 worms play: 8/8/8 becomes 6/5/5. Online the game deals which player is team 1 at the start.
 - Paths: `/scheme/WormHealth`, `/weapons/Bazooka/delay`. Use `add` to create a missing object.
 
 ## Timing

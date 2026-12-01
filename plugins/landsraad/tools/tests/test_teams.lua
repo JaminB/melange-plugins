@@ -1,5 +1,5 @@
 -- The Teams tab (src/86_teams.lua): worms per team (the document's `teams` member), the 16-worm preview, Safe spawns,
--- Reset to lobby count, undo and merging, the lobby view (dimmed rows, predicted names), the peer's read-only view,
+-- Reset to lobby count, undo and merging, the lobby view (dimmed rows, plain "Team n" labels), the peer's read-only view,
 -- the survival of the member over a mode switch, and the capability gate.
 local H = require("harness")
 local check = H.check
@@ -26,7 +26,8 @@ do
   for _, t in ipairs(ns.SHELL.tabList()) do tabs[#tabs + 1] = t.id end
   check(#tabs == 6 and tabs[3] == "teams", "six tabs with Teams third: " .. table.concat(tabs, ","))
   check(H.drawn(mock, "TEAMS") and H.drawn(mock, "All teams"), "section and row")
-  for i = 1, 4 do check(H.drawn(mock, "Team " .. i .. " (start order)"), "row for team " .. i) end
+  for i = 1, 4 do check(H.drawn(mock, "Team " .. i), "row for team " .. i) end
+  check(not H.drawn(mock, "(start order)"), "no start-order claim in the label")
   scrollTo(mock, -10)
   check(H.drawn(mock, "every team keeps the lobby's count"), "preview without counts")
   check(H.drawn(mock, "16 worms in all"), "the 16-worm note")
@@ -146,7 +147,8 @@ do
   H.noErrors(mock, "survive")
 end
 
--- 4. the lobby: dimmed rows, predicted names in UTF-16 order, the preview for the known team count
+-- 4. the lobby: dimmed rows, no predicted names (the game deals the start order: gt-lw-net-pair saw it differ from the
+--    name order), the preview for the known team count
 do
   local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 8}}
   local members = {{id = 1, name = "zed", owner = true, ack = "ok", host = true}, {id = 2, name = "Abe", self = true, me = true, ack = "ok"},
@@ -158,12 +160,11 @@ do
   end)
   mock.frames(30)
   openTab(mock, ns)
-  local order = {}
+  local named = false
   for _, c in ipairs(mock.drawOf("hudText")) do
-    local n = type(c.args[3]) == "string" and c.args[3]:match("^predicted: (.+)$")
-    if n then order[#order + 1] = n end
+    if type(c.args[3]) == "string" and (c.args[3]:match("^predicted:") or c.args[3] == "Abe" or c.args[3] == "mia" or c.args[3] == "zed") then named = true end
   end
-  check(order[1] == "Abe" and order[2] == "mia" and order[3] == "zed", "start order " .. table.concat(order, ","))
+  check(not named, "no row names a player")
   check(H.drawn(mock, "no player here"), "team 4 has nobody")
   scrollTo(mock, -10)
   check(H.drawn(mock, "With 3 teams: 6/5/5") and not H.drawn(mock, "With 4 teams"), "preview for the three of the lobby")
@@ -171,9 +172,11 @@ do
   local function colOf(text)
     for _, c in ipairs(mock.drawOf("hudText")) do if c.args[3] == text then return c.args[4] end end
   end
-  check(colOf("Team 4 (start order)") ~= colOf("Team 1 (start order)"), "row 4 is dimmed")
-  check(ns.ST.TEAMS.nameLess("a", "b") and not ns.ST.TEAMS.nameLess("b", "a"), "nameLess")
-  check(ns.ST.TEAMS.nameLess("\u{1F600}", "\u{FF5E}"), "supplementary sorts by its surrogates")
+  check(colOf("Team 4") ~= colOf("Team 1"), "row 4 is dimmed")
+  check(ns.ST.TEAMS.memberCount() == 3, "three members")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "Online, the game deals which player is team 1"), "the deal note in a lobby")
+  scrollTo(mock, 10)
   H.noErrors(mock, "lobby")
 end
 
@@ -328,12 +331,7 @@ do
   check(line("With 2 teams: 8/8 (16 worms)") and not H.drawn(mock, "With 3 teams"), "two members: a 2-team preview")
   setMembers(mem("d", "c", "b", "a"))
   check(line("With 4 teams: 4/4/4/4"), "four join: the preview follows")
-  local order = {}
-  for _, c in ipairs(mock.drawOf("hudText")) do
-    local n = type(c.args[3]) == "string" and c.args[3]:match("^predicted: (.+)$")
-    if n then order[#order + 1] = n end
-  end
-  check(table.concat(order, ",") == "a,b,c,d", "predicted names re-sorted: " .. table.concat(order, ","))
+  check(not H.drawn(mock, "predicted:") and ns.ST.TEAMS.memberCount() == 4, "four members, no predicted names")
   check(not H.drawn(mock, "no player here"), "nobody is missing any more")
   setMembers(mem("f", "e", "d", "c", "b", "a"))
   check(line("With 4 teams: 4/4/4/4"), "six members: capped at four teams")
@@ -346,7 +344,7 @@ do
   mock.rules.lobbyTable = {inLobby = false}
   mock.frames(30)
   check(line("With 3 teams: 6/5/5") and line("With 2 teams: 8/8"), "no lobby: the 2, 3 and 4 preview")
-  check(not H.drawn(mock, "predicted:") and not H.drawn(mock, "no player here"), "no predicted names outside a lobby")
+  check(not H.drawn(mock, "no player here") and not H.drawn(mock, "Online, the game deals"), "no lobby rows or note outside a lobby")
   H.noErrors(mock, "lobby changes")
 end
 
@@ -401,7 +399,7 @@ do
   check(ids("nothing here") == "", "no match, no rows")
   ns.SHELL.setQuery("worms")
   mock.frame()
-  check(H.drawn(mock, "All teams") and H.drawn(mock, "Team 4 (start order)"), "drawn with the query 'worms'")
+  check(H.drawn(mock, "All teams") and H.drawn(mock, "Team 4"), "drawn with the query 'worms'")
   ns.SHELL.setQuery("WORMS ")
   mock.frame()
   check(H.drawn(mock, "All teams"), "the query is trimmed and case-folded")

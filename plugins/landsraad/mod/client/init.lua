@@ -7380,41 +7380,14 @@ do
 
   ---------------------------------------------------------------- the lobby
 
-  -- UTF-16 code unit order, as the game sorts the names: a code point above the BMP sorts by its surrogate pair.
-  local function units(s)
-    local out = {}
-    for _, cp in utf8.codes(s, true) do
-      if cp >= 0x10000 then
-        cp = cp - 0x10000
-        out[#out + 1] = 0xD800 + (cp >> 10)
-        out[#out + 1] = 0xDC00 + (cp & 0x3FF)
-      else
-        out[#out + 1] = cp
-      end
-    end
-    return out
-  end
-
-  local function nameLess(a, b)
-    local ok, ua = pcall(units, a)
-    local ok2, ub = pcall(units, b)
-    if not (ok and ok2) then return a < b end
-    for i = 1, math.min(#ua, #ub) do
-      if ua[i] ~= ub[i] then return ua[i] < ub[i] end
-    end
-    return #ua < #ub
-  end
-  TEAMS.nameLess = nameLess
-
-  -- The member names of the lobby in start order, or nil outside one.
-  function TEAMS.names()
+  -- How many players the lobby has (each plays one team), or nil outside one. Which player becomes team 1 is not
+  -- known here: the game deals the start order when the match starts, and a LocalNet game test (gt-lw-net-pair,
+  -- 2026-12-01) saw it differ from the member names' order, so the rows say "Team n" and name nobody.
+  function TEAMS.memberCount()
     if type(wum.lobby) ~= "table" or type(wum.lobby.state) ~= "function" then return nil end
     local ok, st = pcall(wum.lobby.state)
     if not ok or type(st) ~= "table" or type(st.members) ~= "table" then return nil end
-    local names = {}
-    for _, m in ipairs(st.members) do names[#names + 1] = tostring(m.name or "") end
-    table.sort(names, nameLess)
-    return names
+    return #st.members
   end
 
   ---------------------------------------------------------------- the preview
@@ -7448,10 +7421,10 @@ do
 
   -- The preview lines: for the teams of the lobby when it is known, else for 2, 3 and 4.
   function TEAMS.preview(doc)
-    local names = TEAMS.names()
+    local count = TEAMS.memberCount()
     local lines = {}
     local list = {2, 3, 4}
-    if names and #names >= 1 then list = {U.clamp(#names, 1, MAXT)} end
+    if count and count >= 1 then list = {U.clamp(count, 1, MAXT)} end
     for _, n in ipairs(list) do lines[#lines + 1] = TEAMS.previewLine(doc, n) end
     return lines
   end
@@ -7473,21 +7446,21 @@ do
     items[#items + 1] = {kind = "section", title = "TEAMS", reset = TEAMS.hasWorms(doc),
       sub = ST.readonly() and "(the host decides: read-only)" or "(the host decides)"}
     local arr, all = TEAMS.worms(doc)
-    local names = TEAMS.names()
+    local count = TEAMS.memberCount()
     row{id = "teams.all", label = "All teams", help = "The same number of worms in every team (1 to 8).", all = all, arr = arr}
     row{id = "teams.safe", label = "Safe spawns", safe = true,
       help = "Every worm starts on solid ground, away from water and from the others."}
     for i = 1, MAXT do
-      local pred
-      if names then pred = names[i] and ("predicted: " .. names[i]) or "no player here" end
-      row{id = "teams.t" .. i, team = i, label = "Team " .. i .. " (start order)", help = pred or "0 keeps the lobby's own count.",
-        dim = names ~= nil and i > #names, value = arr[i], arr = arr}
+      local empty = count ~= nil and i > count
+      row{id = "teams.t" .. i, team = i, label = "Team " .. i, help = empty and "no player here" or "0 keeps the lobby's own count.",
+        dim = empty, value = arr[i], arr = arr}
     end
     if visible(q, "preview", "worms", "teams", "16") then
       for _, l in ipairs(TEAMS.preview(doc)) do
         if l then items[#items + 1] = {kind = "note", text = l} end
       end
       items[#items + 1] = {kind = "note", text = "The game holds 16 worms in all; a bigger total is cut down, the largest team first."}
+      if count then items[#items + 1] = {kind = "note", text = "Online, the game deals which player is team 1 when the match starts."} end
     end
     local n = 0
     for _, it in ipairs(items) do if it.kind == "row" then n = n + 1 end end

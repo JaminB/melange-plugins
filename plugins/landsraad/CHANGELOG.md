@@ -1,6 +1,6 @@
 ## 1.1.0
 
-- Teams tab: worms per team. An All teams stepper (1 to 8) or one stepper per team (1 to 8, or "lobby" for the lobby's own count), a Safe spawns switch, and Reset to lobby count. Team 1 is the first player by name; in a lobby each row says who that is. A match holds 16 worms in all: a bigger total is cut down, the largest team first (8/8/8 plays as 6/5/5), and the preview line shows it.
+- Teams tab: worms per team. An All teams stepper (1 to 8) or one stepper per team (1 to 8, or "lobby" for the lobby's own count), a Safe spawns switch, and Reset to lobby count. Online the game deals which player is team 1 when the match starts, so the rows say Team 1 to Team 4 and name nobody; in a lobby the rows without a player are dimmed. A match holds 16 worms in all: a bigger total is cut down, the largest team first (8/8/8 plays as 6/5/5), and the preview line shows it.
 - In a lobby only the host edits it; everyone else sees it read-only, with a toast when the host changes it. Undo, presets and the AI tab cover it too.
 - Needs Melange 0.19.0 or later. Melange 0.18 refuses presets that carry teams.
 
