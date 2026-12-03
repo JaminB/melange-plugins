@@ -3,7 +3,7 @@
 -- from src/*.lua (name order); edit the fragments, not this file. Every fragment is one do ... end block that fills one
 -- of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, CFG, SKIN, W, ST, LOBBY, SHELL, WPN, MAIN, AI = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-local VERSION = "1.1.0"
+local VERSION = "1.2.0"
 
 if not (wum and wum.input and wum.draw and wum.draw.hudNine and wum.peer and wum.rules) then
   wum.log.warn("Landsraad needs Melange 0.19.0 or later; not started")
@@ -732,6 +732,7 @@ do
   function ST.valueText(c, v)
     if c.kind == "teams" then
       if c.key == "spawns" then return v == "safe" and "On" or "Off" end
+      if c.key == "slots" then return v == 32 and "32" or "16" end
       return type(v) == "number" and tostring(v) or "lobby"
     end
     if v == nil then return "-" end
@@ -779,6 +780,7 @@ do
       local s = ST.setting(c.mod, c.key)
       return s and s.label or tostring(c.key)
     elseif c.kind == "teams" then
+      if c.key == "slots" then return "Worm limit" end
       local n = tostring(c.key):match("^worms%.(%d)$")
       return n and ("Team " .. n .. " worms") or "Safe spawns"
     end
@@ -6394,7 +6396,7 @@ do
 
   local SYSTEM = "The host typed this request in the Landsraad panel and reads your answer there. Build the proposal "
     .. "with the landsraad_ tools, validate it, then call landsraad_propose with a short title and a summary of what "
-    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all). "
+    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all; on Melange 0.20 a total above 16 sets slots 32, up to 32 in all). "
     .. "Never claim the rules are applied: the host accepts or rejects them."
 
   local box = W.newText("ai.prompt", "")
@@ -7285,9 +7287,11 @@ do
 end
 
 -- ==== src/86_teams.lua ====
--- teams tab (86_teams): worms per team (1..8, at most 16 in a match) and the safe-spawn switch. The host edits the
--- document's `teams` member ({worms = 8 | {a, b, c, d}, spawns = "safe" | "engine"}); a peer sees it read-only. The
--- core clamps and solves; the preview line here asks the core's own wum.rules.teamPlan, so it cannot drift.
+-- teams tab (86_teams): worms per team (1..8, at most 16 in a match, 32 on a core that offers it) and the safe-spawn
+-- switch. The host edits the document's `teams` member ({worms = 8 | {a, b, c, d}, spawns = "safe" | "engine",
+-- slots = 32}); a peer sees it read-only. The core clamps and solves; the preview line here asks the core's own
+-- wum.rules.teamPlan, so it cannot drift. `slots` is never typed in: TEAMS.wantSlots writes 32 when the counts need
+-- it (TEAMS.AUTO_SLOTS, one switch) and only when wum.rules.registry().teams.maxSlots >= 32.
 -- Registered only when the core has wum.rules.teamPlan (Melange 0.19).
 do
   local C = SKIN.C
@@ -7297,6 +7301,36 @@ do
 
   local scroll = 0
   local MAXW, MAXT = 8, 4
+
+  ---------------------------------------------------------------- the 32-worm capability
+
+  -- false: the host never writes `slots`; the member holds only what the user typed (a tester's toggle)
+  TEAMS.AUTO_SLOTS = true
+
+  -- true when the core can hold 32 worms (Melange 0.20: registry().teams.maxSlots). A 0.19 core has no such key.
+  function TEAMS.cap32()
+    if type(wum.rules) ~= "table" or type(wum.rules.registry) ~= "function" then return false end
+    local ok, reg = pcall(wum.rules.registry)
+    local t = ok and type(reg) == "table" and reg.teams or nil
+    return type(t) == "table" and type(t.maxSlots) == "number" and t.maxSlots >= 32
+  end
+
+  -- The teams that could start: the lobby's, else 4.
+  local function teamsToStart()
+    local n = TEAMS.memberCount()
+    return n and n >= 1 and math.min(n, MAXT) or MAXT
+  end
+
+  -- 32 when the requested counts (0 = the lobby's own, not counted) of the teams that could start exceed 16 and the
+  -- core can hold 32; else nil, which removes the key.
+  function TEAMS.wantSlots(worms)
+    if not (TEAMS.AUTO_SLOTS and TEAMS.cap32()) then return nil end
+    local total = 0
+    for i = 1, teamsToStart() do
+      total = total + (type(worms) == "number" and worms or (type(worms) == "table" and U.num(worms[i]) or 0))
+    end
+    return total > 16 and 32 or nil
+  end
 
   ---------------------------------------------------------------- the member
 
@@ -7325,7 +7359,10 @@ do
     local any = false
     for i = 1, MAXT do any = any or (type(worms) == "table" and (worms[i] or 0) > 0) or (type(worms) == "number") end
     local t = {}
-    if any then t.worms = worms end
+    if any then
+      t.worms = worms
+      t.slots = TEAMS.wantSlots(worms)
+    end
     if spawns == "engine" then
       t.spawns = "engine"
       if not any then t = nil end
@@ -7392,6 +7429,11 @@ do
 
   ---------------------------------------------------------------- the preview
 
+  -- the worm ceiling a plan or a member means: the plan's own cap, else what the member asks (a 0.19 core says nothing: 16)
+  local function capOf(plan)
+    return type(plan) == "table" and type(plan.cap) == "number" and plan.cap or 16
+  end
+
   local function planOf(teams, n)
     if type(wum.rules.teamPlan) ~= "function" then return nil end
     local ok, plan = pcall(wum.rules.teamPlan, teams, n)
@@ -7399,7 +7441,8 @@ do
     return nil
   end
 
-  -- "With 3 teams: 6/5/5 (asked 8/8/8) - the game holds 16 worms" for n teams.
+  -- "With 3 teams: 6/5/5 (asked 8/8/8) - the game holds 16 worms" for n teams; "With 4 teams: 8/8/8/8 - 32 worms (every
+  -- player needs Melange 0.20)" when the member asks for 32.
   function TEAMS.previewLine(doc, n)
     local t = type(doc.teams) == "table" and doc.teams or nil
     if not (t and t.worms ~= nil) then
@@ -7414,7 +7457,10 @@ do
       asked[i] = arr[i] == 0 and "lobby" or tostring(arr[i])
     end
     if plan.clamped then
-      return string.format("With %d teams: %s (asked %s) - the game holds 16 worms.", n, table.concat(got, "/"), table.concat(asked, "/"))
+      return string.format("With %d teams: %s (asked %s) - the game holds %d worms.", n, table.concat(got, "/"), table.concat(asked, "/"), capOf(plan))
+    end
+    if capOf(plan) > 16 then
+      return string.format("With %d teams: %s - %d worms (every player needs Melange 0.20).", n, table.concat(got, "/"), U.num(plan.total) or 0)
     end
     return string.format("With %d teams: %s (%d worms).", n, table.concat(got, "/"), U.num(plan.total) or 0)
   end
@@ -7455,11 +7501,15 @@ do
       row{id = "teams.t" .. i, team = i, label = "Team " .. i, help = empty and "no player here" or "0 keeps the lobby's own count.",
         dim = empty, value = arr[i], arr = arr}
     end
-    if visible(q, "preview", "worms", "teams", "16") then
+    if visible(q, "preview", "worms", "teams", "16", "32") then
       for _, l in ipairs(TEAMS.preview(doc)) do
         if l then items[#items + 1] = {kind = "note", text = l} end
       end
-      items[#items + 1] = {kind = "note", text = "The game holds 16 worms in all; a bigger total is cut down, the largest team first."}
+      local cap = (type(doc.teams) == "table" and doc.teams.slots == 32 and TEAMS.cap32()) and 32 or 16
+      items[#items + 1] = {kind = "note", text = string.format("The game holds up to %d worms; a bigger total is cut down, the largest team first.", cap)}
+      if count and type(doc.teams) == "table" and doc.teams.slots == 32 then
+        items[#items + 1] = {kind = "note", text = "Players on Melange 0.19 or older can't start this match."}
+      end
       if count then items[#items + 1] = {kind = "note", text = "Online, the game deals which player is team 1 when the match starts."} end
     end
     local n = 0

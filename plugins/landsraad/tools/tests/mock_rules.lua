@@ -10,6 +10,8 @@
 --   writes                    how many setDraft calls were accepted
 --   external(doc, source)     a change behind the plugin's back: bumps rev and emits melange.rules
 --   presets                   slug -> {name, doc}
+--   maxSlots                  the worm ceiling the registry reports (32 = Melange 0.20; 16 = a 0.19 core, whose registry
+--                             has no maxSlots and whose teams member refuses `slots`); default 32
 -- The registry: vanilla Standard and Pro, kanly (declared, locks Wins), sandtide/sandworms (declared, mod sandtide,
 -- locks SuddenDeath, one preset).
 local M = {}
@@ -156,6 +158,12 @@ function M.install(mock, wum)
   end
 
   registry.teams = {maxPerTeam = 8, maxTotal = 16, maxTeams = 4, spawns = {"safe", "engine"}}
+  -- a 0.19 core's teams member has no slots (the registry has neither maxSlots nor slots)
+  local function teamsRegistry()
+    local t = copy(registry.teams)
+    if (r.maxSlots or 32) >= 32 then t.maxSlots, t.slots = 32, {16, 32} end
+    return t
+  end
 
   -- ParseTeams of the core (src/rules/doc.cpp), problems 0-based in the entry paths ("teams.worms[1]" is the 2nd entry).
   -- A Lua table cannot tell [] from {}: an empty one is read as the empty array, one with other keys as an object.
@@ -166,11 +174,12 @@ function M.install(mock, wum)
       for k, v in pairs(extra or {}) do p[k] = v end
       problems[#problems + 1] = p
     end
-    if type(t) ~= "table" then add("teams", "type", "teams must be an object (worms, spawns)"); return nil end
+    if type(t) ~= "table" then add("teams", "type", "teams must be an object (worms, spawns, slots)"); return nil end
     for k in pairs(t) do
-      if type(k) == "number" then add("teams", "type", "teams must be an object (worms, spawns)"); return nil end
+      if type(k) == "number" then add("teams", "type", "teams must be an object (worms, spawns, slots)"); return nil end
     end
-    local out, ok = {worms = {0, 0, 0, 0}, spawns = "safe", anyWorms = false}, true
+    local out, ok = {worms = {0, 0, 0, 0}, spawns = "safe", anyWorms = false, slots = 16}, true
+    local w32 = (r.maxSlots or 32) >= 32
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
     table.sort(keys)
@@ -199,8 +208,12 @@ function M.install(mock, wum)
         if v ~= "safe" and v ~= "engine" then
           add(path, "enum", path .. " must be one of safe, engine", {allowed = {"safe", "engine"}}); ok = false
         else out.spawns = v end
+      elseif k == "slots" and w32 then
+        if v ~= 16 and v ~= 32 then
+          add(path, "enum", path .. " must be one of 16, 32", {allowed = {"16", "32"}}); ok = false
+        else out.slots = v end
       else
-        add(path, "unknown_field", "'" .. k .. "' is not a teams field (worms, spawns)"); ok = false
+        add(path, "unknown_field", "'" .. k .. "' is not a teams field (" .. (w32 and "worms, spawns, slots" or "worms, spawns") .. ")"); ok = false
       end
     end
     return ok and out or nil
@@ -208,14 +221,15 @@ function M.install(mock, wum)
 
   -- the core's teams::Plan (src/rules/teams_plan.cpp): counts (0 = the lobby's, else 1, held to 1..8), the cap of 16
   -- (the largest team drops, ties to the highest team, never below 1)
-  local function plan(w, lobby, n)
+  local function plan(w, lobby, n, slots)
     local counts, requested, total, clamped = {}, {}, 0, false
+    local cap = slots == 32 and 32 or 16
     for i = 1, n do
       local c = (w[i] or 0) > 0 and w[i] or ((lobby and isInt(lobby[i])) and lobby[i] or 0)
       c = c < 1 and 1 or c > 8 and 8 or c
       requested[i], counts[i], total = c, c, total + c
     end
-    while total > 16 do
+    while total > cap do
       local big = 1
       for i = 2, n do if counts[i] >= counts[big] then big = i end end
       if counts[big] <= 1 then break end
@@ -223,7 +237,7 @@ function M.install(mock, wum)
       total = total - 1
       clamped = true
     end
-    return {counts = counts, requested = requested, clamped = clamped, total = total}
+    return {counts = counts, requested = requested, clamped = clamped, total = total, cap = (r.maxSlots or 32) >= 32 and cap or nil}
   end
 
   -- teamPlan(docOrTeams, nTeams[, lobbyCounts]) -> plan | nil, "invalid", problems (the core's RulesTeamPlan)
@@ -236,10 +250,14 @@ function M.install(mock, wum)
     local problems = {}
     local spec = parseTeams(t, problems)
     if not spec then return nil, "invalid", problems end
-    return plan(spec.worms, lobby, n)
+    return plan(spec.worms, lobby, n, spec.slots)
   end
 
-  function api.registry() return copy(registry) end
+  function api.registry()
+    local out = copy(registry)
+    out.teams = teamsRegistry()
+    return out
+  end
   function api.frontendScheme() return mock.rules.frontend or "FE.Scheme.Standard" end
 
   local function modeOf(id)
@@ -266,6 +284,7 @@ function M.install(mock, wum)
     for i = 1, 4 do
       if w[i] ~= 0 then out["teams.worms." .. i] = w[i] end
     end
+    if type(doc.teams) == "table" and doc.teams.slots == 32 then out["teams.slots"] = 32 end
     out["teams.spawns"] = type(doc.teams) == "table" and (doc.teams.spawns or "safe") or "engine"
     return out
   end
@@ -370,6 +389,7 @@ function M.install(mock, wum)
       local spec = parseTeams(doc.teams, {})
       if spec and not (spec.spawns == "engine" and not spec.anyWorms) then
         out.teams = {spawns = spec.spawns}
+        if spec.slots == 32 then out.teams.slots = 32 end
         if spec.anyWorms then out.teams.worms = {spec.worms[1], spec.worms[2], spec.worms[3], spec.worms[4]} end
       end
     end

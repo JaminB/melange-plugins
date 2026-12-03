@@ -18,7 +18,7 @@ do
 
   local SYSTEM = "The host typed this request in the Landsraad panel and reads your answer there. Build the proposal "
     .. "with the landsraad_ tools, validate it, then call landsraad_propose with a short title and a summary of what "
-    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all). "
+    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all; on Melange 0.20 a total above 16 sets slots 32, up to 32 in all). "
     .. "Never claim the rules are applied: the host accepts or rejects them."
 
   local box = W.newText("ai.prompt", "")

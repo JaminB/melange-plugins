@@ -30,7 +30,7 @@ do
   check(not H.drawn(mock, "(start order)"), "no start-order claim in the label")
   scrollTo(mock, -10)
   check(H.drawn(mock, "every team keeps the lobby's count"), "preview without counts")
-  check(H.drawn(mock, "16 worms in all"), "the 16-worm note")
+  check(H.drawn(mock, "holds up to 16 worms"), "the 16-worm note")
   scrollTo(mock, 10)
   check(ns.ST.doc().teams == nil, "no teams member to begin with")
   -- all teams: nil + goes to 4 (integer form), then 5
@@ -417,3 +417,95 @@ do
 end
 
 H.finish("test_teams")
+
+-- 9. 32 worms (Melange 0.20): the key is written by the host when the counts need it, never on a 16-only core, removed
+--    again when they no longer do, and a peer only reads it
+do
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"} end)
+  openTab(mock, ns)
+  local T = ns.ST.TEAMS
+  check(T.cap32(), "the mock core holds 32")
+  check(T.setAll(4) and ns.ST.doc().teams.slots == nil, "4x4 = 16: no key")
+  check(T.setAll(8) and ns.ST.doc().teams.slots == 32, "4x8 = 32: the key is written")
+  check(mock.rules.draft.teams.slots == 32, "the core got slots 32")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 4 teams: 8/8/8/8 - 32 worms (every player needs Melange 0.20)"), "preview 32 on a 32 core")
+  check(H.drawn(mock, "holds up to 32 worms"), "the note says 32")
+  check(not H.drawn(mock, "Players on Melange 0.19"), "no 0.19 warning outside a lobby")
+  scrollTo(mock, 10)
+  T.setAll(2)
+  check(ns.ST.doc().teams.slots == nil and mock.rules.draft.teams.slots == nil, "2x4... 8 worms: the key is removed")
+  T.setAll(8)
+  check(ns.ST.doc().teams.slots == 32, "key back")
+  T.setAll(4)
+  check(ns.ST.doc().teams.slots == nil, "counts down to 16: the key is removed")
+  -- an explicit list: 8/8/1/0 = 17 needs it; 8/8/0/0 = 16 does not
+  T.setTeam(1, 8); T.setTeam(2, 8); T.setTeam(3, 0); T.setTeam(4, 0)
+  check(ns.ST.doc().teams.slots == nil, "8/8/0/0 = 16: no key")
+  T.setTeam(3, 1)
+  check(ns.ST.doc().teams.slots == 32, "8/8/1/0 = 17: key")
+  check(ns.ST.labelText({kind = "teams", key = "slots"}) == "Worm limit" and ns.ST.valueText({kind = "teams", key = "slots"}, 32) == "32"
+    and ns.ST.valueText({kind = "teams", key = "slots"}, nil) == "16", "label and value of slots")
+  T.AUTO_SLOTS = false
+  T.setAll(8)
+  check(ns.ST.doc().teams.slots == nil, "the auto switch off: never written")
+  H.noErrors(mock, "32 core")
+end
+
+-- 10. a 16-only core: no key, and 4x8 previews as 4/4/4/4
+do
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.maxSlots = 16
+    m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+  end)
+  openTab(mock, ns)
+  local T = ns.ST.TEAMS
+  check(not T.cap32(), "a 16 core")
+  check(T.setAll(8) and ns.ST.doc().teams.slots == nil and mock.rules.draft.teams.slots == nil, "no slots on a 16 core")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 4 teams: 4/4/4/4 (asked 8/8/8/8) - the game holds 16 worms"), "4x8 cut to 4/4/4/4")
+  check(H.drawn(mock, "holds up to 16 worms") and not H.drawn(mock, "Melange 0.20"), "16 texts only")
+  H.noErrors(mock, "16 core")
+end
+
+-- 11. the lobby: n teams decides the key (3 teams of 5 = 15 stays 16; 4 of 5 = 20 needs 32) and the warning shows
+do
+  local members = {{id = 1, name = "zed", owner = true, ack = "ok", host = true}, {id = 2, name = "Abe", self = true, me = true, ack = "ok"},
+    {id = 3, name = "mia", ack = "ok"}}
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = doc
+    m.rules.lobby(true, doc, members)
+    m.setLobby{members = members, isHost = true, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local T = ns.ST.TEAMS
+  T.setAll(5)
+  check(ns.ST.doc().teams.slots == nil, "3 teams of 5 = 15: no key")
+  T.setAll(6)
+  check(ns.ST.doc().teams.slots == 32, "3 teams of 6 = 18: key")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "Players on Melange 0.19 or older can't start this match"), "the lobby warning")
+  check(H.drawn(mock, "With 3 teams: 6/6/6 - 18 worms (every player needs Melange 0.20)"), "preview of the lobby")
+  H.noErrors(mock, "lobby 32")
+end
+
+-- 12. a peer reads slots 32 and writes nothing
+do
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {worms = 8, spawns = "safe", slots = 32}}
+  local members = {{id = 1, name = "Host", owner = true, ack = "ok"}, {id = 2, name = "Peer", self = true, ack = "ok"}}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.lobby(false, doc, members)
+    m.setLobby{members = members, isHost = false, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local w0 = mock.rules.writes
+  H.press(mock, "teams.t1.dec")
+  check(mock.rules.writes == w0 and ns.ST.view().teams.slots == 32, "a peer writes nothing, the key stays")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "Players on Melange 0.19 or older can't start this match"), "the peer sees the warning")
+  H.noErrors(mock, "peer 32")
+end
+

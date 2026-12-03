@@ -493,6 +493,7 @@ do
   function ST.valueText(c, v)
     if c.kind == "teams" then
       if c.key == "spawns" then return v == "safe" and "On" or "Off" end
+      if c.key == "slots" then return v == 32 and "32" or "16" end
       return type(v) == "number" and tostring(v) or "lobby"
     end
     if v == nil then return "-" end
@@ -540,6 +541,7 @@ do
       local s = ST.setting(c.mod, c.key)
       return s and s.label or tostring(c.key)
     elseif c.kind == "teams" then
+      if c.key == "slots" then return "Worm limit" end
       local n = tostring(c.key):match("^worms%.(%d)$")
       return n and ("Team " .. n .. " worms") or "Safe spawns"
     end
