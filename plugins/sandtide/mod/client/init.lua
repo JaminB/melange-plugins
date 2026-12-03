@@ -5,7 +5,8 @@
 -- other top-level local (init.lua's main chunk may hold at most 200) and subscribes to nothing unless Petrify.install is
 -- called.
 --
--- API (slot is the worm slot 0..15 (0..31 on a 32-worm core), as wum.game.worms() and wum.sim.worm() number them):
+-- API (slot is the worm slot 0..15, as wum.game.worms() and wum.sim.worm() number them; a 32-worm core's slots 16..31
+-- are refused: setWorm returns false, so those worms get no sand coat):
 --   Petrify.setWorm(slot, level[, seed[, dissolve[, linger]]])
 --       level    0..1, how far the cast has crept from the tail up to the waist (0 clears the slot). The caller animates it
 --                (the creep over the tour) and holds it at 1 for the rest of the match.
