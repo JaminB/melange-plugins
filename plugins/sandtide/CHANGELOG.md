@@ -1,3 +1,8 @@
+## 1.1.1
+
+- Worms 17-32 get the sand curse and freed state when the core plays 32 worms (Melange 0.20). Their sand coat is not drawn
+  (the petrify shader covers 16 worms); on a 16-worm core nothing changes.
+
 ## 1.1.0
 
 Sandtide's chess clock, and breaking out. Needs Melange 0.18.0 or later and Kindjal 1.3.1 or later.
