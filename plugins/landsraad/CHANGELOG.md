@@ -1,6 +1,6 @@
 ## 1.2.0
 
-- Up to 32 worms on Melange 0.20.0: 4 teams of 8 now play, offline and online. The Teams tab turns the core's `slots` 32 on by itself when the counts of the teams that could start add up to more than 16, and turns it off again when they no longer do, so a small set-up still plays with Melange 0.19 players. The preview reads the core's own plan ("With 4 teams: 8/8/8/8 - 32 worms (every player needs Melange 0.20)"), and a lobby warns that players on Melange 0.19 or older can't start such a match.
+- Up to 32 worms on Melange 0.20.0: 4 teams of 8 now play, offline and online. The Teams tab turns the core's `slots` 32 on by itself when the counts of the teams that could start add up to more than 16 (a team left at the lobby's count counts as 6, the most it can bring), and turns it off again when they no longer do, so a small set-up still plays with Melange 0.19 players. In a lobby the host checks it again when players join or leave and when a start is held; every player then agrees again. The preview reads the core's own plan ("With 4 teams: 8/8/8/8 - 32 worms (every player needs Melange 0.20)"), and a lobby warns that players on Melange 0.19 or older can't start such a match.
 - On Melange 0.19 nothing changes: the match still holds 16 worms and 8/8/8/8 plays as 4/4/4/4. Worm lighting and some mode skins (Sunstone, Bloodsand, Kindjal) are not drawn for worms past the 16th.
 - Still needs Melange 0.19.0 or later.
 

@@ -167,7 +167,9 @@ do
   check(not named, "no row names a player")
   check(H.drawn(mock, "no player here"), "team 4 has nobody")
   scrollTo(mock, -10)
-  check(H.drawn(mock, "With 3 teams: 6/5/5") and not H.drawn(mock, "With 4 teams"), "preview for the three of the lobby")
+  -- the host's own check on entering: 3 teams of 8 = 24 needs 32, written with no undo step
+  check(H.drawn(mock, "With 3 teams: 8/8/8 - 24 worms") and not H.drawn(mock, "With 4 teams"), "preview for the three of the lobby")
+  check(ns.ST.doc().teams.slots == 32 and ns.ST.undoDepth() == 0, "slots 32 for 3x8, no undo step")
   scrollTo(mock, 10)
   local function colOf(text)
     for _, c in ipairs(mock.drawOf("hudText")) do if c.args[3] == text then return c.args[4] end end
@@ -330,11 +332,12 @@ do
   end
   check(line("With 2 teams: 8/8 (16 worms)") and not H.drawn(mock, "With 3 teams"), "two members: a 2-team preview")
   setMembers(mem("d", "c", "b", "a"))
-  check(line("With 4 teams: 4/4/4/4"), "four join: the preview follows")
+  check(line("With 4 teams: 8/8/8/8 - 32 worms"), "four join: the preview follows (slots 32 written by the host)")
+  check(ns.ST.doc().teams.slots == 32 and mock.rules.draft.teams.slots == 32, "four join: slots 32")
   check(not H.drawn(mock, "predicted:") and ns.ST.TEAMS.memberCount() == 4, "four members, no predicted names")
   check(not H.drawn(mock, "no player here"), "nobody is missing any more")
   setMembers(mem("f", "e", "d", "c", "b", "a"))
-  check(line("With 4 teams: 4/4/4/4"), "six members: capped at four teams")
+  check(line("With 4 teams: 8/8/8/8 - 32 worms"), "six members: capped at four teams")
   setMembers(mem("solo"))
   check(line("With 1 teams: 8 (8 worms)") or line("With 1 team: 8 (8 worms)"), "one member: one team of 8")
   check(H.drawn(mock, "no player here"), "teams 2 to 4 have nobody")
@@ -343,7 +346,7 @@ do
   mock.setLobby(nil)
   mock.rules.lobbyTable = {inLobby = false}
   mock.frames(30)
-  check(line("With 3 teams: 6/5/5") and line("With 2 teams: 8/8"), "no lobby: the 2, 3 and 4 preview")
+  check(line("With 3 teams: 8/8/8 - 24 worms") and line("With 2 teams: 8/8"), "no lobby: the 2, 3 and 4 preview")
   check(not H.drawn(mock, "no player here") and not H.drawn(mock, "Online, the game deals"), "no lobby rows or note outside a lobby")
   H.noErrors(mock, "lobby changes")
 end
@@ -416,8 +419,6 @@ do
   H.noErrors(mock, "search")
 end
 
-H.finish("test_teams")
-
 -- 9. 32 worms (Melange 0.20): the key is written by the host when the counts need it, never on a 16-only core, removed
 --    again when they no longer do, and a peer only reads it
 do
@@ -439,11 +440,16 @@ do
   check(ns.ST.doc().teams.slots == 32, "key back")
   T.setAll(4)
   check(ns.ST.doc().teams.slots == nil, "counts down to 16: the key is removed")
-  -- an explicit list: 8/8/1/0 = 17 needs it; 8/8/0/0 = 16 does not
+  -- an explicit list: a lobby team (0) counts as 6, the worst case: 8/8/0/0 = 28 needs it; 4/4/0/0 = 20 too;
+  -- 2/2/0/0 = 16 does not; 8/8/1/1 = 18 does
   T.setTeam(1, 8); T.setTeam(2, 8); T.setTeam(3, 0); T.setTeam(4, 0)
-  check(ns.ST.doc().teams.slots == nil, "8/8/0/0 = 16: no key")
-  T.setTeam(3, 1)
-  check(ns.ST.doc().teams.slots == 32, "8/8/1/0 = 17: key")
+  check(ns.ST.doc().teams.slots == 32, "8/8/0/0 = 8+8+6+6 = 28: key")
+  T.setTeam(1, 2); T.setTeam(2, 2)
+  check(ns.ST.doc().teams.slots == nil, "2/2/0/0 = 2+2+6+6 = 16: no key")
+  T.setTeam(1, 3)
+  check(ns.ST.doc().teams.slots == 32, "3/2/0/0 = 17: key")
+  T.setTeam(1, 8); T.setTeam(2, 8); T.setTeam(3, 1); T.setTeam(4, 1)
+  check(ns.ST.doc().teams.slots == 32, "8/8/1/1 = 18: key")
   check(ns.ST.labelText({kind = "teams", key = "slots"}) == "Worm limit" and ns.ST.valueText({kind = "teams", key = "slots"}, 32) == "32"
     and ns.ST.valueText({kind = "teams", key = "slots"}, nil) == "16", "label and value of slots")
   T.AUTO_SLOTS = false
@@ -509,3 +515,102 @@ do
   H.noErrors(mock, "peer 32")
 end
 
+-- 13. the host keeps slots right for the lobby (owner decision 2026-12-03): recomputed when players join or leave and
+--     when a start is held, through ST.amend (no undo step), and a lobby team counts as 6
+do
+  local function mem(n)
+    local out = {}
+    for i = 1, n do out[i] = {id = i, name = "p" .. i, owner = i == 1, ack = "ok", me = i == 1, self = i == 1, host = i == 1} end
+    return out
+  end
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+  local wum, mock, ns = H.load(function(w, m)
+    m.rules.draft = doc
+    m.rules.lobby(true, doc, mem(3))
+    m.setLobby{members = mem(3), isHost = true, owner = "1"}
+  end)
+  mock.frames(30)
+  openTab(mock, ns)
+  local T = ns.ST.TEAMS
+  local function setMembers(n)
+    mock.rules.lobby(true, mock.rules.draft, mem(n))
+    mock.setLobby{members = mem(n), isHost = true, owner = "1"}
+    mock.frames(30)
+  end
+  T.setAll(5)
+  check(ns.ST.doc().teams.worms == 5 and ns.ST.doc().teams.slots == nil, "3 teams of 5 = 15: no key")
+  local depth, w0 = ns.ST.undoDepth(), mock.rules.writes
+  setMembers(4)
+  check(ns.ST.doc().teams.slots == 32 and mock.rules.draft.teams.slots == 32, "a 4th player joins: 20 = slots 32 in the draft")
+  check(mock.rules.writes == w0 + 1, "one write for the join")
+  check(ns.ST.undoDepth() == depth and ns.ST.redoDepth() == 0, "no undo entry for the recompute")
+  check(ns.ST.doc().teams.worms == 5, "the counts are untouched")
+  mock.frames(30)
+  check(mock.rules.writes == w0 + 1, "no more writes while nothing changes")
+  setMembers(3)
+  check(ns.ST.doc().teams.slots == nil and mock.rules.draft.teams.slots == nil, "back to 3 players: the key goes")
+  check(ns.ST.undoDepth() == depth, "still no undo entry")
+  -- undo goes to the step before the last edit, then the host's check fixes the key for the lobby again
+  setMembers(4)
+  T.setAll(4)
+  check(ns.ST.doc().teams.slots == nil, "4x4 = 16 in a 4-lobby: no key")
+  check(ns.ST.undo(), "undo the 4")
+  mock.frames(30)
+  check(ns.ST.doc().teams.worms == 5 and ns.ST.doc().teams.slots == 32, "undo to 4x5 = 20 in a 4-lobby: the key is back")
+  -- a start that the core holds asks again: a draft changed behind the panel's back (no lobby event) is corrected
+  local nd = ns.U.copy(ns.ST.doc()); nd.teams.slots = nil
+  mock.rules.external(nd, "test")
+  mock.frames(30)
+  check(ns.ST.doc().teams.slots == nil, "an external write is not corrected by itself")
+  mock.rules.lobbyTable.heldFrames = 3
+  mock.frames(30)
+  check(ns.ST.doc().teams.slots == 32 and mock.rules.draft.teams.slots == 32, "a held start: the key is written again")
+  -- 0 as 6: 8/8/0/0 in a 4-lobby = 28
+  T.setAll(4)
+  T.setTeam(1, 8); T.setTeam(2, 8); T.setTeam(3, 0); T.setTeam(4, 0)
+  check(ns.ST.doc().teams.slots == 32, "8/8/0/0 with 4 players = 8+8+6+6 = 28: slots 32")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 4 teams: 8/8/lobby/lobby - up to 28 worms (every player needs Melange 0.20)"), "preview: up to 28")
+  check(H.drawn(mock, "A team at lobby counts as 6 worms here"), "the lobby note")
+  scrollTo(mock, 10)
+  setMembers(2)
+  check(ns.ST.doc().teams.slots == nil, "8/8 with 2 players = 16: no key")
+  scrollTo(mock, -10)
+  check(H.drawn(mock, "With 2 teams: 8/8 (16 worms)") and not H.drawn(mock, "A team at lobby counts"), "2 players: no lobby team counted")
+  scrollTo(mock, 10)
+  -- a peer never corrects
+  mock.setLobby{members = mem(4), isHost = false, owner = "2"}
+  mock.rules.lobbyTable.owner = false
+  local w1 = mock.rules.writes
+  mock.frames(30)
+  check(mock.rules.writes == w1, "a peer writes nothing")
+  H.noErrors(mock, "recompute")
+end
+
+-- 14. an offline draft (4 teams assumed) taken into a 2-player lobby: 5 each = 20 had the key, 10 drops it
+do
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = doc end)
+  openTab(mock, ns)
+  local T = ns.ST.TEAMS
+  T.setAll(5)
+  check(ns.ST.doc().teams.slots == 32, "offline 4x5 = 20: key")
+  local depth = ns.ST.undoDepth()
+  local ms = {{id = 1, name = "h", owner = true, ack = "ok", me = true, self = true}, {id = 2, name = "j", ack = "ok"}}
+  mock.rules.lobby(true, mock.rules.draft, ms)
+  mock.setLobby{members = ms, isHost = true, owner = "1"}
+  mock.frames(30)
+  check(ns.ST.doc().teams.slots == nil and mock.rules.draft.teams.slots == nil, "a 2-player lobby: 10 drops the key")
+  check(ns.ST.undoDepth() == depth, "no undo entry")
+  -- the switch off: never corrected
+  T.AUTO_SLOTS = false
+  local w0 = mock.rules.writes
+  local ms4 = {ms[1], ms[2], {id = 3, name = "k", ack = "ok"}, {id = 4, name = "l", ack = "ok"}}
+  mock.rules.lobby(true, mock.rules.draft, ms4)
+  mock.setLobby{members = ms4, isHost = true, owner = "1"}
+  mock.frames(30)
+  check(mock.rules.writes == w0, "AUTO_SLOTS off: no recompute")
+  H.noErrors(mock, "offline to lobby")
+end
+
+H.finish("test_teams")

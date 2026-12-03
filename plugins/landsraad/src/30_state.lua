@@ -266,6 +266,19 @@ do
     return true
   end
 
+  -- Writes nd as the draft with no undo step of its own and no merge: a correction the panel makes by itself (the
+  -- Teams tab's `slots` when the lobby's team count changes). Undo still goes back to the step before. The core
+  -- publishes it like any edit, so the peers ack it again. Returns true, or false and a reason.
+  function ST.amend(nd, label)
+    if ST.readonly() then return false, "readonly" end
+    ST.doc()
+    local ok, why, problems = write(nd, true)
+    if not ok then return false, why, problems end
+    doc = U.copy(nd)
+    U.emit("state.changed", "amend", label)
+    return true
+  end
+
   function ST.undoDepth() return #undo end
   function ST.redoDepth() return #redo end
   function ST.undoLabel() return undo[#undo] and undo[#undo].label or nil end

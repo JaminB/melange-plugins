@@ -14,7 +14,7 @@ are applied by Melange, not by this plugin: Landsraad edits a draft and turns "U
 | --- | --- |
 | Rules | The scheme fields in groups, with steppers, exact values, Reset and the locks a mode sets. |
 | Weapons | A grid like the in-game weapon panel: Ammo and Delay per weapon, crate weights, filters, bulk actions. |
-| Teams | Worms per team (1 to 8). A match holds 16 worms, or 32 on Melange 0.20 (4 teams of 8; Landsraad turns that on by itself, and every player then needs 0.20); a bigger total is cut down, the largest team first (8/8/8 plays as 6/5/5 on 16) and the Safe spawns switch. In a lobby the rows without a player are dimmed (the game deals which player is team 1 when the match starts). |
+| Teams | Worms per team (1 to 8). A match holds 16 worms, or 32 on Melange 0.20 (4 teams of 8; Landsraad turns that on by itself when the teams that can start add up to more than 16, a team left at the lobby's count counting as 6, and checks again when players join or leave; every player then needs 0.20); a bigger total is cut down, the largest team first (8/8/8 plays as 6/5/5 on 16) and the Safe spawns switch. In a lobby the rows without a player are dimmed (the game deals which player is team 1 when the match starts). |
 | Mode | The match settings a mode declares (the host decides) and your own settings for other mods. |
 | Presets | Load, save, rename, duplicate, delete and paste rule presets. |
 | AI | Ask Claude for a proposal (or start from one of the ideas on the empty tab); Accept, Reject, Refine or Undo it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. |
