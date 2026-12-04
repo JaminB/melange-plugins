@@ -159,8 +159,26 @@ function F.install(wum, opts)
         elseif type(v) ~= "number" or (f == "delay" and (v < 0 or v > 20)) then bad("weapons." .. k .. "." .. f, "range", "bad") end
       end
     end
+    if doc.teams ~= nil then
+      local t = doc.teams
+      if type(t) ~= "table" then bad("teams", "type", "must be an object") else
+        for k, v in pairs(t) do
+          if k == "worms" then
+            if type(v) == "number" then
+              if v < 1 or v > 8 then bad("teams.worms", "range", "out of range") end
+            elseif type(v) == "table" and #v >= 1 and #v <= 4 then
+              for i, x in ipairs(v) do
+                if type(x) ~= "number" or x < 0 or x > 8 then bad("teams.worms[" .. i .. "]", "range", "out of range") end
+              end
+            else bad("teams.worms", "type", "a number or a list of up to 4") end
+          elseif k == "spawns" then
+            if v ~= "safe" and v ~= "engine" then bad("teams.spawns", "enum", "safe or engine") end
+          else bad("teams." .. tostring(k), "unknown_field", "unknown field") end
+        end
+      end
+    end
     for k in pairs(doc) do
-      if not ({format = 1, mode = 1, scheme = 1, weapons = 1, mods = 1, name = 1, note = 1})[k] then bad(k, "unknown_field", "unknown key") end
+      if not ({format = 1, mode = 1, scheme = 1, weapons = 1, mods = 1, teams = 1, name = 1, note = 1})[k] then bad(k, "unknown_field", "unknown key") end
     end
     if #problems > 0 then return false, problems end
     local weapons = {}
@@ -262,6 +280,7 @@ function F.install(wum, opts)
       properties = {
         format = {const = "melange-rules-1"}, mode = {type = "string", description = "mode id"},
         scheme = {type = "object", properties = scheme}, weapons = {type = "object", description = "weapons"},
+        teams = {type = "object", description = "worms per team"},
       }})
   end
   local function slug(name) return (name:lower():gsub("[^%w]+", "-"):gsub("^-", ""):gsub("-$", "")) end

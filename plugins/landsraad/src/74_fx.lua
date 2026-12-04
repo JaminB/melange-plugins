@@ -145,7 +145,7 @@ do
   function ST.condense(list, minGroup)
     minGroup = minGroup or 3
     local rows, groups, order = {}, {}, {}
-    local counts = {mode = 0, scheme = 0, weapon = 0, setting = 0}
+    local counts = {mode = 0, scheme = 0, weapon = 0, setting = 0, teams = 0}
     local weapons = {}
     for _, c in ipairs(type(list) == "table" and list or {}) do
       if c.kind == "weapon" then
@@ -203,6 +203,7 @@ do
     add(counts.scheme, "rule", "rules")
     add(counts.weapon, "weapon", "weapons")
     add(counts.setting, "mode setting", "mode settings")
+    add(counts.teams or 0, "team setting", "team settings")
     return table.concat(parts, ", ")
   end
 

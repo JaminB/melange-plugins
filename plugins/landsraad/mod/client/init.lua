@@ -3,10 +3,10 @@
 -- from src/*.lua (name order); edit the fragments, not this file. Every fragment is one do ... end block that fills one
 -- of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, CFG, SKIN, W, ST, LOBBY, SHELL, WPN, MAIN, AI = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-local VERSION = "1.0.0"
+local VERSION = "1.2.0"
 
 if not (wum and wum.input and wum.draw and wum.draw.hudNine and wum.peer and wum.rules) then
-  wum.log.warn("Landsraad needs Melange 0.18.0 or later; not started")
+  wum.log.warn("Landsraad needs Melange 0.19.0 or later; not started")
   return
 end
 
@@ -505,6 +505,19 @@ do
     return true
   end
 
+  -- Writes nd as the draft with no undo step of its own and no merge: a correction the panel makes by itself (the
+  -- Teams tab's `slots` when the lobby's team count changes). Undo still goes back to the step before. The core
+  -- publishes it like any edit, so the peers ack it again. Returns true, or false and a reason.
+  function ST.amend(nd, label)
+    if ST.readonly() then return false, "readonly" end
+    ST.doc()
+    local ok, why, problems = write(nd, true)
+    if not ok then return false, why, problems end
+    doc = U.copy(nd)
+    U.emit("state.changed", "amend", label)
+    return true
+  end
+
   function ST.undoDepth() return #undo end
   function ST.redoDepth() return #redo end
   function ST.undoLabel() return undo[#undo] and undo[#undo].label or nil end
@@ -531,12 +544,26 @@ do
 
   ---------------------------------------------------------------- modes and presets
 
+  -- The worms-per-team member is not the mode's: a new blank document on another mode keeps the working one's.
+  local function carryTeams(nd)
+    if doc and type(doc.teams) == "table" then nd.teams = U.copy(doc.teams) end
+    return nd
+  end
+
   -- Removes the value a problem path names ("weapons.Bazooka.ammo") and the tables it leaves empty. false when the
   -- path is not an override (the mode itself, say).
   local function prune(d, path)
     if type(path) ~= "string" then return false end
     local keys = {}
     for k in path:gmatch("[^%.]+") do keys[#keys + 1] = k end
+    if keys[1] == "teams" and type(d.teams) == "table" then
+      -- a teams problem ("teams.worms[2]", "teams.spawns") drops that member; the member itself when nothing is named
+      local k = keys[2] and keys[2]:gsub("%[%d+%]$", "") or nil
+      if k and d.teams[k] == nil then return false end
+      if k then d.teams[k] = nil else d.teams = nil end
+      if d.teams and next(d.teams) == nil then d.teams = nil end
+      return true
+    end
     if #keys < 2 or (keys[1] ~= "scheme" and keys[1] ~= "weapons" and keys[1] ~= "mods") then return false end
     local chain, t = {d}, d
     for i = 1, #keys - 1 do
@@ -580,7 +607,7 @@ do
       if not ok then return false, why end
       return true, dropped
     end
-    nd = blank(id)
+    nd = carryTeams(blank(id))
     local ok, why = ST.commit(nd, "mode")
     ST.preset = nil
     if not ok then return false, why end
@@ -603,7 +630,7 @@ do
 
   function ST.resetToMode()
     if ST.readonly() then return false end
-    local ok = ST.commit(blank(ST.modeId()), "reset")
+    local ok = ST.commit(carryTeams(blank(ST.modeId())), "reset")
     if ok then ST.preset = nil end
     return ok
   end
@@ -625,7 +652,7 @@ do
     local m = ST.mode(ST.modeId())
     for _, p in ipairs(m and m.presets or {}) do
       if p.id == presetId then
-        local nd = blank(m.id, p.label)
+        local nd = carryTeams(blank(m.id, p.label))
         -- a preset sets the mode's settings and game style fields (spice.md): a key that is not one of the mod's
         -- settings but is a scheme field goes under scheme
         if type(p.values) == "table" then
@@ -716,6 +743,11 @@ do
   end
 
   function ST.valueText(c, v)
+    if c.kind == "teams" then
+      if c.key == "spawns" then return v == "safe" and "On" or "Off" end
+      if c.key == "slots" then return v == 32 and "32" or "16" end
+      return type(v) == "number" and tostring(v) or "lobby"
+    end
     if v == nil then return "-" end
     if type(v) == "boolean" then return v and "On" or "Off" end
     if c.kind == "mode" then
@@ -760,6 +792,10 @@ do
     elseif c.kind == "setting" then
       local s = ST.setting(c.mod, c.key)
       return s and s.label or tostring(c.key)
+    elseif c.kind == "teams" then
+      if c.key == "slots" then return "Worm limit" end
+      local n = tostring(c.key):match("^worms%.(%d)$")
+      return n and ("Team " .. n .. " worms") or "Safe spawns"
     end
     return tostring(c.key)
   end
@@ -774,7 +810,7 @@ do
   end
 
   -- The tab a kind of change is shown on.
-  ST.TAB_OF = {mode = "rules", scheme = "rules", weapon = "weapons", setting = "mode"}
+  ST.TAB_OF = {mode = "rules", scheme = "rules", weapon = "weapons", setting = "mode", teams = "teams"}
 
   -- Keep the status line from outliving its news.
   function ST.statusLine()
@@ -2874,7 +2910,7 @@ do
   function ST.condense(list, minGroup)
     minGroup = minGroup or 3
     local rows, groups, order = {}, {}, {}
-    local counts = {mode = 0, scheme = 0, weapon = 0, setting = 0}
+    local counts = {mode = 0, scheme = 0, weapon = 0, setting = 0, teams = 0}
     local weapons = {}
     for _, c in ipairs(type(list) == "table" and list or {}) do
       if c.kind == "weapon" then
@@ -2932,6 +2968,7 @@ do
     add(counts.scheme, "rule", "rules")
     add(counts.weapon, "weapon", "weapons")
     add(counts.setting, "mode setting", "mode settings")
+    add(counts.teams or 0, "team setting", "team settings")
     return table.concat(parts, ", ")
   end
 
@@ -5683,6 +5720,8 @@ do
     return dir, mult
   end
 
+  MODE.stepper = stepper
+
   -- Segmented buttons ending at x1 (an enum or a bool). items = {{label, value}}. Returns the picked value, or nil;
   -- false when the items do not fit in `room`.
   local function segmented(id, x1, y0, y1, items, current, enabled, s, room)
@@ -5704,6 +5743,8 @@ do
     end
     return pick, true
   end
+
+  MODE.segmented = segmented
 
   local function popoverPick(id, x1, y0, y1, items, current, enabled, s, w)
     local shown = items[1] and items[1][1] or "?"
@@ -6368,7 +6409,8 @@ do
 
   local SYSTEM = "The host typed this request in the Landsraad panel and reads your answer there. Build the proposal "
     .. "with the landsraad_ tools, validate it, then call landsraad_propose with a short title and a summary of what "
-    .. "changed and why. Never claim the rules are applied: the host accepts or rejects them."
+    .. "changed and why. Worms per team are the teams member of the document (worms 1-8 per team, at most 16 in all; on Melange 0.20 a total above 16, a 0 team counted as 6, needs teams.slots 32 in the document, which you must write yourself, up to 32 in all). "
+    .. "Never claim the rules are applied: the host accepts or rejects them."
 
   local box = W.newText("ai.prompt", "")
   box.maxChars = MAX_PROMPT
@@ -6379,6 +6421,7 @@ do
     "Melee weapons only for 3 turns, then airstrikes",
     "A fast match: 20 second turns and worms with 50 health",
     "Sheep, bananas and holy hand grenades only, with no limit",
+    "2 teams of 8",
   }
 
   local S = {
@@ -7253,6 +7296,399 @@ do
     if st == "drafting" then return "The host is drafting rules with Claude..." end
     if st == "proposed" then return "The host has a proposal from Claude and is deciding on it." end
     return nil
+  end
+end
+
+-- ==== src/86_teams.lua ====
+-- teams tab (86_teams): worms per team (1..8, at most 16 in a match, 32 on a core that offers it) and the safe-spawn
+-- switch. The host edits the document's `teams` member ({worms = 8 | {a, b, c, d}, spawns = "safe" | "engine",
+-- slots = 32}); a peer sees it read-only. The core clamps and solves; the preview line here asks the core's own
+-- wum.rules.teamPlan, so it cannot drift. `slots` is never typed in: TEAMS.wantSlots writes 32 when the counts need
+-- it (TEAMS.AUTO_SLOTS, one switch) and only when wum.rules.registry().teams.maxSlots >= 32. The host checks it again
+-- (TEAMS.recheck, no undo step) when the lobby's player count changes, the draft moves by a commit or an undo, and a
+-- start is held, so a draft made for 4 teams cannot carry a stale key into a smaller lobby (or miss one in a bigger).
+-- Registered only when the core has wum.rules.teamPlan (Melange 0.19).
+do
+  local C = SKIN.C
+  local TEAMS = {}
+  ST.TEAMS = TEAMS
+  local MODE = ST.MODE
+
+  local scroll = 0
+  local MAXW, MAXT = 8, 4
+
+  ---------------------------------------------------------------- the 32-worm capability
+
+  -- false: the host never writes `slots`; the member holds only what the user typed (a tester's toggle)
+  TEAMS.AUTO_SLOTS = true
+
+  -- true when the core can hold 32 worms (Melange 0.20: registry().teams.maxSlots). A 0.19 core has no such key.
+  function TEAMS.cap32()
+    if type(wum.rules) ~= "table" or type(wum.rules.registry) ~= "function" then return false end
+    local ok, reg = pcall(wum.rules.registry)
+    local t = ok and type(reg) == "table" and reg.teams or nil
+    return type(t) == "table" and type(t.maxSlots) == "number" and t.maxSlots >= 32
+  end
+
+  -- The teams that could start: the lobby's, else 4.
+  local function teamsToStart()
+    local n = TEAMS.memberCount()
+    return n and n >= 1 and math.min(n, MAXT) or MAXT
+  end
+
+  -- A team left at 0 (the lobby's own count) is counted as this: the most a player's own team can hold (the worst case).
+  TEAMS.LOBBY_WORST = 6
+
+  -- The worst-case total of the first n teams: the requested counts, a lobby team (0) as TEAMS.LOBBY_WORST.
+  function TEAMS.worstTotal(worms, n)
+    local total = 0
+    for i = 1, n do
+      local c = type(worms) == "number" and worms or (type(worms) == "table" and U.num(worms[i]) or 0)
+      if c < 1 then c = TEAMS.LOBBY_WORST end
+      total = total + math.min(c, MAXW)
+    end
+    return total
+  end
+
+  -- 32 when the counts of the teams that could start (a lobby team counted as 6) exceed 16 and the core can hold 32;
+  -- else nil, which removes the key.
+  function TEAMS.wantSlots(worms)
+    if not (TEAMS.AUTO_SLOTS and TEAMS.cap32()) then return nil end
+    return TEAMS.worstTotal(worms, teamsToStart()) > 16 and 32 or nil
+  end
+
+  ---------------------------------------------------------------- the member
+
+  -- The counts of a document as {a, b, c, d} (0 = the lobby's own), and the integer when the all-teams form is used.
+  function TEAMS.worms(doc)
+    local out, all = {0, 0, 0, 0}, nil
+    local t = type(doc) == "table" and doc.teams
+    local w = type(t) == "table" and t.worms
+    if type(w) == "number" then
+      all = w
+      for i = 1, MAXT do out[i] = w end
+    elseif type(w) == "table" then
+      for i = 1, MAXT do out[i] = U.num(w[i]) or 0 end
+    end
+    return out, all
+  end
+
+  -- Safe spawns are on whenever the member is there and does not say "engine".
+  function TEAMS.safe(doc)
+    local t = type(doc) == "table" and doc.teams
+    return type(t) == "table" and t.spawns ~= "engine"
+  end
+
+  -- Makes the member canonical: counts that are all 0 are dropped; a member that would change nothing goes.
+  local function settle(nd, worms, spawns)
+    local any = false
+    for i = 1, MAXT do any = any or (type(worms) == "table" and (worms[i] or 0) > 0) or (type(worms) == "number") end
+    local t = {}
+    if any then
+      t.worms = worms
+      t.slots = TEAMS.wantSlots(worms)
+    end
+    if spawns == "engine" then
+      t.spawns = "engine"
+      if not any then t = nil end
+    else
+      t.spawns = "safe"
+    end
+    nd.teams = t
+    return nd
+  end
+
+  local function write(label, key, worms, spawns)
+    if ST.readonly() then return false, "readonly" end
+    local nd = U.copy(ST.doc())
+    settle(nd, worms, spawns)
+    return ST.commit(nd, label, "teams:" .. key)
+  end
+
+  -- a member that is new comes with Safe spawns on (the core's default); an existing one keeps its own
+  local function spawnsOf(doc)
+    if type(doc.teams) ~= "table" or TEAMS.safe(doc) then return "safe" end
+    return "engine"
+  end
+
+  function TEAMS.setAll(n)
+    n = U.clamp(math.floor(n + 0.5), 1, MAXW)
+    return write("All teams worms", "all", n, spawnsOf(ST.doc()))
+  end
+
+  function TEAMS.setTeam(i, n)
+    local doc = ST.doc()
+    local arr = TEAMS.worms(doc)
+    arr[i] = U.clamp(math.floor(n + 0.5), 0, MAXW)
+    return write("Team " .. i .. " worms", tostring(i), arr, spawnsOf(doc))
+  end
+
+  function TEAMS.setSafe(on)
+    local doc = ST.doc()
+    local t = type(doc.teams) == "table" and doc.teams or {}
+    return write("Safe spawns", "spawns", t.worms, on and "safe" or "engine")
+  end
+
+  -- Back to the lobby's own counts. The member goes when nothing but a switch would remain; Safe spawns on keeps it.
+  function TEAMS.reset()
+    local doc = ST.doc()
+    return write("Worms to the lobby count", "reset", nil, spawnsOf(doc))
+  end
+
+  function TEAMS.hasWorms(doc)
+    local t = type(doc) == "table" and doc.teams
+    return type(t) == "table" and t.worms ~= nil
+  end
+
+  -- The host's own correction of `slots` for the lobby as it is now: the same rule as an edit, applied to the real team
+  -- count. Written through ST.amend (no undo step, no merge), so the core publishes it and every peer acks again.
+  -- Returns true when it wrote, false when nothing needed to change (or it could not write: a peer, no lobby).
+  function TEAMS.recheck()
+    if not TEAMS.AUTO_SLOTS or not LOBBY.isOwner() or ST.readonly() then return false end
+    local doc = ST.doc()
+    local t = type(doc.teams) == "table" and doc.teams or nil
+    if not (t and t.worms ~= nil) then return false end
+    local want = TEAMS.wantSlots(t.worms)
+    if t.slots == want then return false end
+    local nd = U.copy(doc)
+    nd.teams.slots = want
+    local ok = ST.amend(nd, "Worm limit for the lobby")
+    if ok then U.log("info", "teams", "slots", tostring(want), "for", tostring(TEAMS.memberCount()), "players") end
+    return ok == true
+  end
+
+  ---------------------------------------------------------------- the lobby
+
+  -- How many players the lobby has (each plays one team), or nil outside one. Which player becomes team 1 is not
+  -- known here: the game deals the start order when the match starts, and a LocalNet game test (gt-lw-net-pair,
+  -- 2026-12-01) saw it differ from the member names' order, so the rows say "Team n" and name nobody.
+  function TEAMS.memberCount()
+    if type(wum.lobby) ~= "table" or type(wum.lobby.state) ~= "function" then return nil end
+    local ok, st = pcall(wum.lobby.state)
+    if not ok or type(st) ~= "table" or type(st.members) ~= "table" then return nil end
+    return #st.members
+  end
+
+  ---------------------------------------------------------------- the preview
+
+  -- the worm ceiling a plan or a member means: the plan's own cap, else what the member asks (a 0.19 core says nothing: 16)
+  local function capOf(plan)
+    return type(plan) == "table" and type(plan.cap) == "number" and plan.cap or 16
+  end
+
+  local function planOf(teams, n, lobby)
+    if type(wum.rules.teamPlan) ~= "function" then return nil end
+    local ok, plan = pcall(wum.rules.teamPlan, teams, n, lobby)
+    if ok and type(plan) == "table" and type(plan.counts) == "table" then return plan end
+    return nil
+  end
+
+  -- true when one of the first n teams is left at the lobby's own count (0)
+  local function anyLobby(arr, n)
+    for i = 1, n do if arr[i] == 0 then return true end end
+    return false
+  end
+
+  -- "With 3 teams: 6/5/5 (asked 8/8/8) - the game holds 16 worms" for n teams; "With 4 teams: 8/8/8/8 - 32 worms (every
+  -- player needs Melange 0.20)" when the member asks for 32. A lobby team (0) is planned as TEAMS.LOBBY_WORST, the
+  -- worst case wantSlots counts too, so the total reads "up to 28 worms".
+  function TEAMS.previewLine(doc, n)
+    local t = type(doc.teams) == "table" and doc.teams or nil
+    if not (t and t.worms ~= nil) then
+      return string.format("With %d teams: every team keeps the lobby's count.", n)
+    end
+    local arr = TEAMS.worms(doc)
+    local worst = anyLobby(arr, n)
+    local W6 = TEAMS.LOBBY_WORST
+    local plan = planOf(t, n, worst and {W6, W6, W6, W6} or nil)
+    if not plan then return nil end
+    local got, asked = {}, {}
+    for i = 1, n do
+      got[i] = arr[i] == 0 and "lobby" or tostring(plan.counts[i])
+      asked[i] = arr[i] == 0 and "lobby" or tostring(arr[i])
+    end
+    local total = (worst and "up to " or "") .. tostring(U.num(plan.total) or 0)
+    if plan.clamped then
+      return string.format("With %d teams: %s (asked %s) - the game holds %d worms.", n, table.concat(got, "/"), table.concat(asked, "/"), capOf(plan))
+    end
+    if capOf(plan) > 16 then
+      return string.format("With %d teams: %s - %s worms (every player needs Melange 0.20).", n, table.concat(got, "/"), total)
+    end
+    return string.format("With %d teams: %s (%s worms).", n, table.concat(got, "/"), total)
+  end
+
+  -- The preview lines: for the teams of the lobby when it is known, else for 2, 3 and 4.
+  function TEAMS.preview(doc)
+    local count = TEAMS.memberCount()
+    local lines = {}
+    local list = {2, 3, 4}
+    if count and count >= 1 then list = {U.clamp(count, 1, MAXT)} end
+    for _, n in ipairs(list) do lines[#lines + 1] = TEAMS.previewLine(doc, n) end
+    return lines
+  end
+
+  ---------------------------------------------------------------- the list
+
+  local function visible(q, ...) return SHELL.matches(q, ...) end
+
+  -- {kind = "section"|"row"|"note"|"reset", ...}
+  function TEAMS.items(q)
+    local doc = ST.view() or {}
+    local items = {}
+    local function row(r)
+      if visible(q, r.label, r.help, "team", "worms", "spawns") then
+        r.kind = "row"
+        items[#items + 1] = r
+      end
+    end
+    items[#items + 1] = {kind = "section", title = "TEAMS", reset = TEAMS.hasWorms(doc),
+      sub = ST.readonly() and "(the host decides: read-only)" or "(the host decides)"}
+    local arr, all = TEAMS.worms(doc)
+    local count = TEAMS.memberCount()
+    row{id = "teams.all", label = "All teams", help = "The same number of worms in every team (1 to 8).", all = all, arr = arr}
+    row{id = "teams.safe", label = "Safe spawns", safe = true,
+      help = "Every worm starts on solid ground, away from water and from the others."}
+    for i = 1, MAXT do
+      local empty = count ~= nil and i > count
+      row{id = "teams.t" .. i, team = i, label = "Team " .. i, help = empty and "no player here" or "0 keeps the lobby's own count.",
+        dim = empty, value = arr[i], arr = arr}
+    end
+    if visible(q, "preview", "worms", "teams", "16", "32") then
+      for _, l in ipairs(TEAMS.preview(doc)) do
+        if l then items[#items + 1] = {kind = "note", text = l} end
+      end
+      if TEAMS.hasWorms(doc) and anyLobby(arr, count and U.clamp(count, 1, MAXT) or MAXT) then
+        items[#items + 1] = {kind = "note", text = string.format("A team at lobby counts as %d worms here, the most it can bring.", TEAMS.LOBBY_WORST)}
+      end
+      local cap = (type(doc.teams) == "table" and doc.teams.slots == 32 and TEAMS.cap32()) and 32 or 16
+      items[#items + 1] = {kind = "note", text = string.format("The game holds up to %d worms; a bigger total is cut down, the largest team first.", cap)}
+      if count and type(doc.teams) == "table" and doc.teams.slots == 32 then
+        items[#items + 1] = {kind = "note", text = "Players on Melange 0.19 or older can't start this match."}
+      end
+      if count then items[#items + 1] = {kind = "note", text = "Online, the game deals which player is team 1 when the match starts."} end
+    end
+    local n = 0
+    for _, it in ipairs(items) do if it.kind == "row" then n = n + 1 end end
+    return items, n
+  end
+
+  local HEIGHTS = {section = 52, row = 58, note = 34}
+
+  local function numText(v) return v == 0 and "lobby" or tostring(v) end
+
+  local function drawRow(it, x0, y0, x1, y1, sc, ro, doc, idx)
+    local enabled = not ro
+    if idx % 2 == 0 then SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.black, 0.12) end
+    local pad = 22 * sc
+    local labelW = (x1 - x0) * 0.46
+    local col = (it.dim or not enabled) and C.offText or C.cream
+    local tx = x0 + pad + 24 * sc
+    SKIN.text(tx, y0 + 6 * sc, it.label, 19 * sc, col, {maxWidth = labelW})
+    if it.help then SKIN.text(tx, y0 + 31 * sc, it.help, 14 * sc, C.offText, {maxWidth = labelW}) end
+    local cx1 = x1 - pad
+    local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
+    local fx = SHELL.fx
+    if it.safe then
+      local on = TEAMS.safe(doc)
+      fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(it.id, on))
+      local v = MODE.segmented(it.id, cx1, cy0, cy1, {{"Off", false}, {"On", true}}, on, enabled, sc, (x1 - x0) * 0.42)
+      if v ~= nil and v ~= on then TEAMS.setSafe(v) end
+    elseif it.all ~= nil or it.id == "teams.all" then
+      local cur = it.all
+      fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(it.id, cur))
+      local dir, mult = MODE.stepper(it.id, cx1, cy0, cy1, cur and tostring(cur) or "-", cur == nil or cur > 1,
+        cur == nil or cur < MAXW, enabled, sc)
+      if dir ~= 0 then TEAMS.setAll(cur and (cur + dir * mult) or 4) end
+    else
+      local cur = it.value
+      local gold = cur ~= 0
+      if gold then
+        SKIN.rect(x0 + 8 * sc, y0, x0 + 13 * sc, y1 - 2 * sc, C.seek)
+      end
+      fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(it.id, cur))
+      local dir, mult = MODE.stepper(it.id, cx1, cy0, cy1, numText(cur), cur > 0, cur < MAXW, enabled, sc)
+      if dir ~= 0 then TEAMS.setTeam(it.team, cur + dir * mult) end
+    end
+  end
+
+  local function draw(x0, y0, x1, y1, ctx)
+    local sc = SKIN.s
+    local items = TEAMS.items(ctx.query)
+    local ro = ctx.readonly
+    local doc = ST.view() or {}
+    local pad = 10 * sc
+    local rid = "teams.body"
+    W.region(rid, x0, y0, x1, y1, "arrow")
+    local total = pad
+    for _, it in ipairs(items) do total = total + HEIGHTS[it.kind] * sc end
+    local maxScroll = math.max(0, total - (y1 - y0) + pad)
+    scroll = U.clamp(scroll - W.wheel(rid) * 58 * sc, 0, maxScroll)
+    local y, n = y0 + pad - scroll, 0
+    for _, it in ipairs(items) do
+      local h = HEIGHTS[it.kind] * sc
+      if y + h > y0 and y < y1 then
+        if it.kind == "section" then
+          SKIN.text(x0 + 22 * sc, y + 8 * sc, it.title, 24 * sc, C.title, {kind = "display", vcenter = h - 8 * sc})
+          local tw = SKIN.measure(it.title, 24 * sc, "display")
+          SKIN.text(x0 + 22 * sc + tw + 14 * sc, y + 8 * sc, it.sub, 17 * sc, C.gold, {vcenter = h - 8 * sc})
+          SKIN.rect(x0 + 18 * sc, y + h - 4 * sc, x1 - 18 * sc, y + h - 3 * sc, C.light2, 0.8)
+          if it.reset then
+            if W.button("teams.reset", x1 - 300 * sc, y + 6 * sc, x1 - 22 * sc, y + h - 8 * sc, "Reset to lobby count",
+              {size = 17 * sc, enabled = not ro}) then
+              TEAMS.reset()
+            end
+          end
+        elseif it.kind == "note" then
+          SKIN.text(x0 + 46 * sc, y, it.text, 18 * sc, C.gold, {vcenter = h, maxWidth = x1 - x0 - 72 * sc})
+        else
+          n = n + 1
+          drawRow(it, x0, y, x1, y + h, sc, ro, doc, n)
+        end
+      end
+      y = y + h
+    end
+  end
+
+  local function count(q)
+    local _, n = TEAMS.items(q)
+    return n
+  end
+
+  ---------------------------------------------------------------- the host keeps `slots` right for the lobby
+
+  -- TEAMS.recheck runs when one of these moves: owner, player count, start attempts held (the core counts them), or
+  -- the draft itself through a commit or an undo (an amend is our own write: it does not ask again).
+  local seen, dirty = nil, true
+
+  local function signature()
+    local st = LOBBY.state()
+    return string.format("%s|%s|%s", tostring(LOBBY.isOwner()), tostring(TEAMS.memberCount()),
+      tostring(type(st) == "table" and st.heldFrames or 0))
+  end
+
+  function TEAMS.watch()
+    if not LOBBY.isOwner() then
+      seen = nil
+      return
+    end
+    local sig = signature()
+    if sig == seen and not dirty then return end
+    seen, dirty = sig, false
+    TEAMS.recheck()
+  end
+
+  if type(wum.rules) == "table" and type(wum.rules.teamPlan) == "function" then
+    SHELL.setTab("teams", {label = "Teams", order = 25, draw = draw, count = count})
+    U.on("state.changed", function(kind) if kind == "commit" or kind == "undo" then dirty = true end end)
+    local function poke() dirty = true end
+    for _, e in ipairs{"melange.lobby.members", "melange.lobby.enter", "melange.lobby.owner"} do
+      wum.events.on(e, U.guard("teams." .. e, function()
+        poke()
+        if LOBBY.poll then LOBBY.poll() end
+        TEAMS.watch()
+      end))
+    end
+    wum.timers.every(0.25, U.guard("teams.watch", TEAMS.watch))
   end
 end
 

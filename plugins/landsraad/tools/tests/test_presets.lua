@@ -216,4 +216,26 @@ do
   H.noErrors(mock, "peer")
 end
 
+-- 8. a preset with teams saves and loads back
+do
+  local wum, mock, ns = setup(function(w, m)
+    m.rules.draft = {format = FORMAT, mode = "sandtide/sandworms", teams = {worms = {8, 8}, spawns = "safe"}}
+  end)
+  H.press(mock, "presets.name")
+  typeText(mock, "ld-test-t")
+  H.press(mock, "presets.saveas")
+  local saved = mock.rules.presets["ld-test-t"]
+  H.check(saved and saved.doc.teams and saved.doc.teams.worms[1] == 8 and saved.doc.teams.worms[2] == 8
+    and saved.doc.teams.spawns == "safe", "Save as keeps the teams member")
+  ns.ST.commit({format = FORMAT, mode = "sandtide/sandworms"}, "clear")
+  mock.frame()
+  H.check(ns.ST.view().teams == nil, "the teams are gone")
+  mock.frame()
+  H.press(mock, "presets.r.ld-test-t.load")
+  mock.frame()
+  local t = ns.ST.view().teams
+  H.check(t and t.worms[1] == 8 and t.worms[2] == 8 and t.spawns == "safe", "Load brings the teams back")
+  H.noErrors(mock, "teams preset")
+end
+
 H.finish("test_presets")
