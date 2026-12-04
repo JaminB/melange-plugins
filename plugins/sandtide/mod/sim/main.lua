@@ -367,9 +367,12 @@ local function breakLine()
         b.y, b.z, b.yaw, b.hp0)
 end
 
+-- Worm slots the core plays (32 on Melange 0.20+, 16 before: no wum.sim.slots).
+local function SLOTS() return (wum.sim.slots and wum.sim.slots()) or 16 end
+
 local function sendState()
     local freed = {}
-    for slot = 0, 15 do
+    for slot = 0, SLOTS() - 1 do
         local f = S.freed[slot]
         if f then table.insert(freed, string.format("%d:%d:%d", slot, f.walk or 0, f.jump or 0)) end
     end

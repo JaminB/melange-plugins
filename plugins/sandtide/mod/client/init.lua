@@ -5,7 +5,8 @@
 -- other top-level local (init.lua's main chunk may hold at most 200) and subscribes to nothing unless Petrify.install is
 -- called.
 --
--- API (slot is the worm slot 0..15, as wum.game.worms() and wum.sim.worm() number them):
+-- API (slot is the worm slot 0..15, as wum.game.worms() and wum.sim.worm() number them; a 32-worm core's slots 16..31
+-- are refused: setWorm returns false, so those worms get no sand coat):
 --   Petrify.setWorm(slot, level[, seed[, dissolve[, linger]]])
 --       level    0..1, how far the cast has crept from the tail up to the waist (0 clears the slot). The caller animates it
 --                (the creep over the tour) and holds it at 1 for the rest of the match.
@@ -286,6 +287,9 @@ local CFG = { tour = true, fx = "dramatic", scale = 1, vol = 0.6, at = -1, blood
               fxk = { shake = 1, parts = 1, petrify = 1 } }
 local TX = { cache = {}, fail = {} }
 local AU = { h = {}, fail = {}, loops = {}, ok = nil }
+-- Worm slots the core plays (32 on Melange 0.20+, 16 before: no wum.game.slots).
+local function GSLOTS() return (wum.game.slots and wum.game.slots()) or 16 end
+
 local G = { inMatch = false, w = nil, byslot = {}, tick = 0, m = nil, now = 0, dt = 0, last = nil, frame = 0,
             sw = 1920, sh = 1080, cam = nil, gcam = nil }
 local L = { have = false }   -- Sandtide.Line
@@ -551,7 +555,7 @@ function MSG.curse(p)
     if f[1] and f[1] ~= "" then
         for _, s in ipairs(U.split(f[1], ",")) do
             local n = math.tointeger(tonumber(s))
-            if n and n >= 0 and n < 16 then slots[#slots + 1] = n end
+            if n and n >= 0 and n < GSLOTS() then slots[#slots + 1] = n end
         end
     end
     local t = U.split(f[4] or "", ",")
@@ -1112,7 +1116,7 @@ function MSG.state(p)
         elseif key == "cursed" then
             for _, e in ipairs(U.split(val, ",")) do
                 local slot = math.tointeger(tonumber(e))
-                if slot and slot >= 0 and slot < 16 then cursed[slot] = true end
+                if slot and slot >= 0 and slot < GSLOTS() then cursed[slot] = true end
             end
         elseif key == "brk" then
             TM.brk = (val ~= "-" and val ~= "") and val or nil
@@ -5170,7 +5174,7 @@ function SANDTIDE_TOUR(csv)
     local slots = {}
     for _, s in ipairs(U.split(tostring(csv or ""), ",")) do
         local n = math.tointeger(tonumber(s))
-        if n and n >= 0 and n < 16 then slots[#slots + 1] = n end
+        if n and n >= 0 and n < GSLOTS() then slots[#slots + 1] = n end
     end
     if #slots == 0 then
         DIR.reset(); CU.reset(); C = nil
