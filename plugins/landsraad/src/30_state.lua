@@ -266,6 +266,19 @@ do
     return true
   end
 
+  -- Writes nd as the draft with no undo step of its own and no merge: a correction the panel makes by itself (the
+  -- Teams tab's `slots` when the lobby's team count changes). Undo still goes back to the step before. The core
+  -- publishes it like any edit, so the peers ack it again. Returns true, or false and a reason.
+  function ST.amend(nd, label)
+    if ST.readonly() then return false, "readonly" end
+    ST.doc()
+    local ok, why, problems = write(nd, true)
+    if not ok then return false, why, problems end
+    doc = U.copy(nd)
+    U.emit("state.changed", "amend", label)
+    return true
+  end
+
   function ST.undoDepth() return #undo end
   function ST.redoDepth() return #redo end
   function ST.undoLabel() return undo[#undo] and undo[#undo].label or nil end
@@ -493,6 +506,7 @@ do
   function ST.valueText(c, v)
     if c.kind == "teams" then
       if c.key == "spawns" then return v == "safe" and "On" or "Off" end
+      if c.key == "slots" then return v == 32 and "32" or "16" end
       return type(v) == "number" and tostring(v) or "lobby"
     end
     if v == nil then return "-" end
@@ -540,6 +554,7 @@ do
       local s = ST.setting(c.mod, c.key)
       return s and s.label or tostring(c.key)
     elseif c.kind == "teams" then
+      if c.key == "slots" then return "Worm limit" end
       local n = tostring(c.key):match("^worms%.(%d)$")
       return n and ("Team " .. n .. " worms") or "Safe spawns"
     end

@@ -2,7 +2,7 @@
 -- from src/*.lua (name order); edit the fragments, not this file. Every fragment is one do ... end block that fills one
 -- of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, CFG, SKIN, W, ST, LOBBY, SHELL, WPN, MAIN, AI = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-local VERSION = "1.1.0"
+local VERSION = "1.2.0"
 
 if not (wum and wum.input and wum.draw and wum.draw.hudNine and wum.peer and wum.rules) then
   wum.log.warn("Landsraad needs Melange 0.19.0 or later; not started")
