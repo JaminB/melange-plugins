@@ -261,6 +261,8 @@ do
     return dir, mult
   end
 
+  MODE.stepper = stepper
+
   -- Segmented buttons ending at x1 (an enum or a bool). items = {{label, value}}. Returns the picked value, or nil;
   -- false when the items do not fit in `room`.
   local function segmented(id, x1, y0, y1, items, current, enabled, s, room)
@@ -282,6 +284,8 @@ do
     end
     return pick, true
   end
+
+  MODE.segmented = segmented
 
   local function popoverPick(id, x1, y0, y1, items, current, enabled, s, w)
     local shown = items[1] and items[1][1] or "?"

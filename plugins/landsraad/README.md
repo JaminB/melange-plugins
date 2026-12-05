@@ -2,7 +2,7 @@
 
 The lobby rules panel for Worms Ultimate Mayhem. Pick a mode and edit the scheme, the weapons and the mode's own
 settings in a themed in-game panel, in local game set-up and in network lobbies. Peers see the host's rules read-only.
-Needs Melange 0.18.0 or later.
+Needs Melange 0.19.0 or later.
 
 **F8** opens the panel in the main menu, in game set-up and in lobbies; **Esc** (or F8 again, or the close button)
 closes it. While it is open the panel holds the keyboard, so no key reaches the menu underneath. The rules themselves
@@ -14,6 +14,7 @@ are applied by Melange, not by this plugin: Landsraad edits a draft and turns "U
 | --- | --- |
 | Rules | The scheme fields in groups, with steppers, exact values, Reset and the locks a mode sets. |
 | Weapons | A grid like the in-game weapon panel: Ammo and Delay per weapon, crate weights, filters, bulk actions. |
+| Teams | Worms per team (1 to 8). A match holds 16 worms, or 32 on Melange 0.20 (4 teams of 8; Landsraad turns that on by itself when the teams that can start add up to more than 16, a team left at the lobby's count counting as 6, and checks again when players join or leave; every player then needs 0.20); a bigger total is cut down, the largest team first (8/8/8 plays as 6/5/5 on 16) and the Safe spawns switch. In a lobby the rows without a player are dimmed (the game deals which player is team 1 when the match starts). |
 | Mode | The match settings a mode declares (the host decides) and your own settings for other mods. |
 | Presets | Load, save, rename, duplicate, delete and paste rule presets. |
 | AI | Ask Claude for a proposal (or start from one of the ideas on the empty tab); Accept, Reject, Refine or Undo it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. |

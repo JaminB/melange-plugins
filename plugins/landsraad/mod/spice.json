@@ -1,7 +1,7 @@
 {
   "spiceVersion": 1,
   "id": "landsraad",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "name": "Landsraad",
   "authors": [
     "Melange"
@@ -10,7 +10,7 @@
   "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/landsraad",
   "kind": "client-only",
   "melange": {
-    "range": ">=0.18.0"
+    "range": ">=0.19.0"
   },
   "permissions": {
     "unsafe": false,

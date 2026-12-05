@@ -10,6 +10,8 @@
 --   writes                    how many setDraft calls were accepted
 --   external(doc, source)     a change behind the plugin's back: bumps rev and emits melange.rules
 --   presets                   slug -> {name, doc}
+--   maxSlots                  the worm ceiling the registry reports (32 = Melange 0.20; 16 = a 0.19 core, whose registry
+--                             has no maxSlots and whose teams member refuses `slots`); default 32
 -- The registry: vanilla Standard and Pro, kanly (declared, locks Wins), sandtide/sandworms (declared, mod sandtide,
 -- locks SuddenDeath, one preset).
 local M = {}
@@ -142,7 +144,120 @@ function M.install(mock, wum)
     {id = "idle", name = "Idle mod", version = "1.0.0", enabled = false, match = {}, player = {{key = "x", type = "bool", default = "true"}}},
   }}
 
-  function api.registry() return copy(registry) end
+  -- the four counts of a teams member (0 = the lobby's own)
+  local function teamWorms(t)
+    local out = {0, 0, 0, 0}
+    if type(t) == "table" then
+      if type(t.worms) == "number" then
+        for i = 1, 4 do out[i] = t.worms end
+      elseif type(t.worms) == "table" then
+        for i = 1, 4 do out[i] = t.worms[i] or 0 end
+      end
+    end
+    return out
+  end
+
+  registry.teams = {maxPerTeam = 8, maxTotal = 16, maxTeams = 4, spawns = {"safe", "engine"}}
+  -- a 0.19 core's teams member has no slots (the registry has neither maxSlots nor slots)
+  local function teamsRegistry()
+    local t = copy(registry.teams)
+    if (r.maxSlots or 32) >= 32 then t.maxSlots, t.slots = 32, {16, 32} end
+    return t
+  end
+
+  -- ParseTeams of the core (src/rules/doc.cpp), problems 0-based in the entry paths ("teams.worms[1]" is the 2nd entry).
+  -- A Lua table cannot tell [] from {}: an empty one is read as the empty array, one with other keys as an object.
+  local function isInt(v) return type(v) == "number" and v == math.floor(v) and v == v end
+  local function parseTeams(t, problems)
+    local function add(path, code, message, extra)
+      local p = {path = path, code = code, message = message}
+      for k, v in pairs(extra or {}) do p[k] = v end
+      problems[#problems + 1] = p
+    end
+    if type(t) ~= "table" then add("teams", "type", "teams must be an object (worms, spawns, slots)"); return nil end
+    for k in pairs(t) do
+      if type(k) == "number" then add("teams", "type", "teams must be an object (worms, spawns, slots)"); return nil end
+    end
+    local out, ok = {worms = {0, 0, 0, 0}, spawns = "safe", anyWorms = false, slots = 16}, true
+    local w32 = (r.maxSlots or 32) >= 32
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      local v, path = t[k], "teams." .. k
+      if k == "worms" then
+        if isInt(v) then
+          if v < 1 or v > 8 then add(path, "range", path .. " must be 1 to 8", {min = 1, max = 8}); ok = false
+          else for i = 1, 4 do out.worms[i] = v end; out.anyWorms = true end
+        elseif type(v) == "table" then
+          if #v < 1 or #v > 4 then
+            add(path, "range", path .. " must have 1 to 4 entries", {min = 1, max = 4}); ok = false
+          else
+            for i = 1, #v do
+              local e, ep = v[i], path .. "[" .. (i - 1) .. "]"
+              if not isInt(e) then add(ep, "type", ep .. " must be a whole number, 0 to 8"); ok = false
+              elseif e < 0 or e > 8 then add(ep, "range", ep .. " must be 0 to 8", {min = 0, max = 8}); ok = false
+              else out.worms[i] = e end
+            end
+            out.anyWorms = out.worms[1] + out.worms[2] + out.worms[3] + out.worms[4] > 0
+          end
+        else
+          add(path, "type", path .. " must be a number 1 to 8 or an array of up to 4 numbers"); ok = false
+        end
+      elseif k == "spawns" then
+        if v ~= "safe" and v ~= "engine" then
+          add(path, "enum", path .. " must be one of safe, engine", {allowed = {"safe", "engine"}}); ok = false
+        else out.spawns = v end
+      elseif k == "slots" and w32 then
+        if v ~= 16 and v ~= 32 then
+          add(path, "enum", path .. " must be one of 16, 32", {allowed = {"16", "32"}}); ok = false
+        else out.slots = v end
+      else
+        add(path, "unknown_field", "'" .. k .. "' is not a teams field (" .. (w32 and "worms, spawns, slots" or "worms, spawns") .. ")"); ok = false
+      end
+    end
+    return ok and out or nil
+  end
+
+  -- the core's teams::Plan (src/rules/teams_plan.cpp): counts (0 = the lobby's, else 1, held to 1..8), the cap of 16
+  -- (the largest team drops, ties to the highest team, never below 1)
+  local function plan(w, lobby, n, slots)
+    local counts, requested, total, clamped = {}, {}, 0, false
+    local cap = slots == 32 and 32 or 16
+    for i = 1, n do
+      local c = (w[i] or 0) > 0 and w[i] or ((lobby and isInt(lobby[i])) and lobby[i] or 0)
+      c = c < 1 and 1 or c > 8 and 8 or c
+      requested[i], counts[i], total = c, c, total + c
+    end
+    while total > cap do
+      local big = 1
+      for i = 2, n do if counts[i] >= counts[big] then big = i end end
+      if counts[big] <= 1 then break end
+      counts[big] = counts[big] - 1
+      total = total - 1
+      clamped = true
+    end
+    return {counts = counts, requested = requested, clamped = clamped, total = total, cap = (r.maxSlots or 32) >= 32 and cap or nil}
+  end
+
+  -- teamPlan(docOrTeams, nTeams[, lobbyCounts]) -> plan | nil, "invalid", problems (the core's RulesTeamPlan)
+  function api.teamPlan(a, n, lobby)
+    if type(n) ~= "number" or n ~= math.floor(n) then error("bad argument #2 (number has no integer representation)") end
+    if n < 1 or n > 4 then error("nTeams must be 1 to 4") end
+    local t = a
+    if type(a) == "table" and (a.teams ~= nil) then t = a.teams
+    elseif type(a) == "table" and (a.mode ~= nil or a.format ~= nil) then t = {} end
+    local problems = {}
+    local spec = parseTeams(t, problems)
+    if not spec then return nil, "invalid", problems end
+    return plan(spec.worms, lobby, n, spec.slots)
+  end
+
+  function api.registry()
+    local out = copy(registry)
+    out.teams = teamsRegistry()
+    return out
+  end
   function api.frontendScheme() return mock.rules.frontend or "FE.Scheme.Standard" end
 
   local function modeOf(id)
@@ -165,6 +280,12 @@ function M.install(mock, wum)
     for mod, t in pairs(doc.mods or {}) do
       for k, v in pairs(t) do out["mods." .. mod .. "." .. k] = v end
     end
+    local w = teamWorms(doc.teams)
+    for i = 1, 4 do
+      if w[i] ~= 0 then out["teams.worms." .. i] = w[i] end
+    end
+    if type(doc.teams) == "table" and doc.teams.slots == 32 then out["teams.slots"] = 32 end
+    out["teams.spawns"] = type(doc.teams) == "table" and (doc.teams.spawns or "safe") or "engine"
     return out
   end
 
@@ -173,6 +294,7 @@ function M.install(mock, wum)
     local c = {path = path, from = from, to = to}
     if kind == "scheme" then c.kind, c.key = "scheme", a
     elseif kind == "weapons" then c.kind, c.key, c.field = "weapon", a, b
+    elseif kind == "teams" then c.kind, c.key = "teams", (b ~= "" and (a .. "." .. b) or a)
     else c.kind, c.mod, c.key = "setting", a, b end
     return c
   end
@@ -187,7 +309,8 @@ function M.install(mock, wum)
         if not seen[p] then seen[p] = true; keys[#keys + 1] = p end
       end
     end
-    table.sort(keys)
+    local function order(p) return p == "teams.spawns" and "teams.worms.9" or p end
+    table.sort(keys, function(x, y) return order(x) < order(y) end)
     local list = {}
     if b and a.mode ~= b.mode then
       list[#list + 1] = {kind = "mode", path = "mode", key = "mode", from = a.mode, to = b.mode}
@@ -225,6 +348,11 @@ function M.install(mock, wum)
         problems[#problems + 1] = {path = "scheme." .. k, code = "range", message = "out of range"}
       end
     end
+    if doc.teams ~= nil then
+      local tp = {}
+      parseTeams(doc.teams, tp)
+      for _, p in ipairs(tp) do problems[#problems + 1] = p end
+    end
     local LIM = {ammo = {-1, 99}, delay = {0, 20}, crate = {0, 100}}
     for k, t in pairs(doc.weapons or {}) do
       for f, v in pairs(t) do
@@ -254,6 +382,16 @@ function M.install(mock, wum)
     for path, v in pairs(flat(doc)) do
       local k = path:match("^scheme%.(.+)$")
       if k then out.scheme[k] = v end
+    end
+    -- the teams member of the resolved form: {spawns, worms = 4-array (left out when no entry is set)}; absent when it
+    -- changes nothing (engine spawns and no counts)
+    if doc.teams ~= nil then
+      local spec = parseTeams(doc.teams, {})
+      if spec and not (spec.spawns == "engine" and not spec.anyWorms) then
+        out.teams = {spawns = spec.spawns}
+        if spec.slots == 32 then out.teams.slots = 32 end
+        if spec.anyWorms then out.teams.worms = {spec.worms[1], spec.worms[2], spec.worms[3], spec.worms[4]} end
+      end
     end
     return out, "0123456789abcdef"
   end
@@ -394,7 +532,9 @@ function M.install(mock, wum)
   -- a lobby as wum.rules.lobby() reports it; the hash follows the document so a change moves it
   function r.lobby(owner, doc, members)
     local _, n = api.diff(doc)
-    local h = string.format("%016x", #M.dump(doc) * 7919 + n)
+    local dumped, sum = M.dump(doc), 0
+    for i = 1, #dumped do sum = (sum * 31 + dumped:byte(i)) % 1000000007 end
+    local h = string.format("%016x", sum * 7919 + n)
     r.lobbyTable = {inLobby = true, owner = owner, hash16 = h, mode = doc.mode, modeTitle = (modeOf(doc.mode) or {}).title,
       changes = n, doc = copy(doc), members = copy(members or {}), holding = false, status = ""}
   end

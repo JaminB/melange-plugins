@@ -169,6 +169,33 @@ do
   H.noErrors(mock, "peer")
 end
 
+-- 3b. a peer: the host's change of one team's worms is a toast, and the Teams tab is read-only
+do
+  local doc = {format = FORMAT, mode = "sandtide/sandworms", teams = {worms = {4, 4}, spawns = "safe"}}
+  local wum, mock, ns = H.load(function(w, m) m.rules.lobby(false, doc, MEMBERS) end)
+  mock.frames(30)
+  check(ns.LOBBY.isPeer(), "a peer")
+  mock.rules.lobby(false, {format = FORMAT, mode = "sandtide/sandworms", teams = {worms = {4, 6}, spawns = "safe"}}, MEMBERS)
+  local seen
+  for _ = 1, 150 do
+    mock.frame()
+    for _, t in ipairs(ns.MAIN.toasts()) do
+      if t.text:find("Host changed", 1, true) then seen = t end
+    end
+    if seen then break end
+  end
+  check(seen and seen.text == "Host changed Team 2 worms: 4 to 6", "toast text: " .. tostring(seen and seen.text) .. " n=" .. #ns.MAIN.toasts())
+  local w0 = mock.rules.writes
+  mock.hotkey("F8")
+  mock.frame()
+  ns.SHELL.selectTab("teams")
+  mock.frame()
+  H.press(mock, "teams.t2.inc")
+  H.press(mock, "teams.all.inc")
+  check(mock.rules.writes == w0 and ns.ST.view().teams.worms[2] == 6, "the peer cannot change the teams")
+  H.noErrors(mock, "peer teams")
+end
+
 -- 4. the pill shows the state: a member that has not agreed, a held start; no toast when peerToast is off
 do
   local doc = {format = FORMAT, mode = "kanly/kanly"}
