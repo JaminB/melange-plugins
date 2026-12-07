@@ -285,6 +285,9 @@ do
 
   ---------------------------------------------------------------- the list
 
+  -- Moves the list by px (a wheel does the same; a test without a mouse uses it); drawing keeps it in range.
+  function TEAMS.scrollBy(px) scroll = scroll + px end
+
   local function visible(q, ...) return SHELL.matches(q, ...) end
 
   -- {kind = "section"|"row"|"note"|"reset", ...}
