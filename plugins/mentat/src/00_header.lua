@@ -3,6 +3,7 @@
 -- one of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, LEVELS, PERSONAS, CATALOG, MAIN = {}, {}, {}, {}, {}
 local ADAPT, KNOW, LEARN = {}, {}, {}
+local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -12,5 +13,6 @@ end
 -- Tests read the namespaces through this hook; the real game never defines it.
 if wum._mentatTest then
   wum._mentatTest.ns = {U = U, LEVELS = LEVELS, PERSONAS = PERSONAS, CATALOG = CATALOG, MAIN = MAIN,
-    ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN}
+    ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN,
+    PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER}
 end

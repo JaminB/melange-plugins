@@ -4,6 +4,7 @@
 -- one of the namespace tables below, so the chunk keeps far fewer than 200 top-level locals.
 local U, LEVELS, PERSONAS, CATALOG, MAIN = {}, {}, {}, {}, {}
 local ADAPT, KNOW, LEARN = {}, {}, {}
+local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -13,7 +14,8 @@ end
 -- Tests read the namespaces through this hook; the real game never defines it.
 if wum._mentatTest then
   wum._mentatTest.ns = {U = U, LEVELS = LEVELS, PERSONAS = PERSONAS, CATALOG = CATALOG, MAIN = MAIN,
-    ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN}
+    ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN,
+    PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER}
 end
 
 -- ==== mod/client/levels.lua ====
@@ -669,6 +671,545 @@ do
   U.on("melange.match.end", ADAPT.reset)
 end
 
+-- ==== src/50_phys.lua ====
+-- PHYS: the engine's physics constants, one world snapshot per decision, and weapon descriptors read from the live
+-- containers. Units: world units, milliseconds. Addresses are in WormsMayhem.exe #1077. Evidence and fits: docs/physics-lab.md.
+do
+  PHYS.K = {
+    eye = 15,              -- Worm.EyeLevelOffset: launches and gun rays start this far over the worm
+    chargeMs = 1500,       -- Tweaks.MaxPowerUpTime
+    slice = 40,            -- land queries per frame of a search
+    step = 20,             -- sim tick
+    seaBelow = 5,          -- a payload sinks at Water.Level - 5
+    slide = 60,            -- steps of 40 ms a landed worm's slide is followed for
+    slideFrom = 0.2,       -- a worm landing slower than this along the land stops where it is
+    drown = 7,             -- a worm drowns at Water.Level - 7 (observed: alive at -6.9, drowned at -7.2)
+    minBounce = 0.03,      -- Bounce.MinSpeed: a payload slower than this after a bounce rests (0x57ef80)
+    wormBlast = 10,        -- an explosion reaches a worm this much farther (0x5ae4f0)
+    falloff = 1.2,         -- damage = min(R, (R - d) * 1.2) / R * magnitude
+    wormHit = 10,          -- a worm's collider: a sphere of this radius, wormUp over its position (fitted to bounces off worms)
+    wormUp = 7.2,
+    perturb = 0.15,        -- knockback: the spread of each random try, and of its strength
+    tries = 4,
+    fallSpeed = 0.3,       -- a landing faster than this along the normal hurts
+    gunPush = 2,           -- a bullet's impulse comes from this far in front of the worm
+    meleeSweep = 10,
+    poison = 10,           -- per turn
+    cloudRadius = 50,
+  }
+  local K = PHYS.K
+
+  function PHYS.v(x, y, z) return {x = x, y = y, z = z} end
+  function PHYS.dist(a, b)
+    local x, y, z = a.x - b.x, a.y - b.y, a.z - b.z
+    return math.sqrt(x * x + y * y + z * z)
+  end
+  function PHYS.dir(yaw, pitch)
+    local c = math.cos(pitch)
+    return {x = c * math.sin(yaw), y = math.sin(pitch), z = c * math.cos(yaw)}
+  end
+  function PHYS.norm(x, y, z)
+    local l = math.sqrt(x * x + y * y + z * z)
+    if l < 1e-9 then return {x = 0, y = 1, z = 0}, 0 end
+    return {x = x / l, y = y / l, z = z / l}, l
+  end
+  function PHYS.at(p, v, a, t)
+    local h = t * t / 2
+    return {x = p.x + v.x * t + a.x * h, y = p.y + v.y * t + a.y * h, z = p.z + v.z * t + a.z * h}
+  end
+  -- The i-th point of a fixed low-discrepancy sequence in 0..1 (base 2, 3, 5): the solver's only "randomness", so a plan
+  -- depends on nothing but the snapshot.
+  function PHYS.halton(i, base)
+    local f, r = 1, 0
+    while i > 0 do
+      f = f / base
+      r = r + f * (i % base)
+      i = i // base
+    end
+    return r
+  end
+
+  -- The game style's Assisted Shot: the engine bends every human-flagged team's launch (a Mentat team's too) toward enemies,
+  -- trying +-angle in steps of angle / n (0x583d40; the values are the AssistedShot.* containers').
+  PHYS.ASSIST = {["AssistedShot.Beginner"] = {angle = 0.06, n = 2}, ["AssistedShot.Intermediate"] = {angle = 0.04, n = 1},
+    ["AssistedShot.Pro"] = {angle = 0.015, n = 1}}
+  function PHYS.assist()
+    local R = wum.rules
+    local ok, doc = pcall(function() return R and R.match and R.resolve and R.match() and R.resolve((R.match())) end)
+    local level = ok and doc and doc.scheme and doc.scheme.AssistedShotLevel
+    return PHYS.ASSIST[level] or PHYS.ASSIST["AssistedShot.Intermediate"]   -- the Standard style's
+  end
+
+  -- A world: the numbers of one decision plus the land queries. Both queries wait a frame (yield "budget") when the
+  -- frame's shared budget is used up and the caller runs in a coroutine; `work` counts them, the planner's work units.
+  function PHYS.world()
+    local G = wum.game
+    local m = G.match()
+    if not m then return nil, "not in a match" end
+    local wind = m.wind or {speed = 0, dir = 0}
+    local w = {work = 0, water = m.waterLevel or 0, gravity = (G.var("Gravity") or -0.00025) * (G.var("Low.Gravity.Multiplier") or 1),
+      slow = (G.var("Gravity.Slow") or -0.00015) * (G.var("Low.Gravity.Multiplier") or 1),
+      fallRatio = G.var("Worm.FallDamageRatio") or 100,
+      wind = {x = wind.speed * math.cos(wind.dir), z = wind.speed * math.sin(wind.dir)}, worms = {}}
+    w.wormGravity = w.gravity
+    w.assist = PHYS.assist()
+    local side = {}
+    for _, t in ipairs(G.teams() or {}) do side[t.slot] = t.alliance end
+    w.mines, w.drums = {}, {}
+    for _, e in ipairs(G.entities and G.entities({"mine", "barrel"}) or {}) do
+      local l = e.kind == "mine" and w.mines or w.drums
+      if e.pos then l[#l + 1] = PHYS.v(e.pos.x, e.pos.y, e.pos.z) end
+    end
+    for _, r in ipairs(G.worms() or {}) do
+      if r.alive then
+        w.worms[#w.worms + 1] = {slot = r.slot, team = r.team, side = side[r.team] or r.team, health = r.health, pos = PHYS.v(r.pos.x, r.pos.y, r.pos.z),
+          yaw = r.yaw, aim = r.aim}
+      end
+    end
+    -- one query done; every SLICE of them the search gives up the frame, well inside the instruction budget of a call
+    local function did()
+      w.work = w.work + 1
+      if w.work % K.slice == 0 and coroutine.isyieldable() then coroutine.yield("slice") end
+    end
+    local function wait(why)
+      if why ~= "budget" then error("land query: " .. tostring(why), 0) end
+      if not coroutine.isyieldable() then error("land query: budget", 0) end
+      coroutine.yield("budget")
+    end
+    function w.sweep(p, v, a, maxMs)
+      while true do
+        local hit, why = G.sweep(p, v, a, maxMs)
+        if hit or not why then
+          did()
+          return hit
+        end
+        wait(why)
+      end
+    end
+    function w.ray(x0, y0, z0, x1, y1, z1)
+      while true do
+        local t, nx, ny, nz = G.landRay(x0, y0, z0, x1, y1, z1)
+        if type(t) == "number" then
+          did()
+          return t, nx, ny, nz
+        end
+        if not nx then
+          did()
+          return nil
+        end
+        wait(nx)
+      end
+    end
+    return w
+  end
+
+  function PHYS.worm(world, slot)
+    for _, r in ipairs(world.worms) do if r.slot == slot then return r end end
+  end
+
+  -- The outward land normal at p, met along direction d: the engine's own (landRay returns it), else the plane through
+  -- three rays around p.
+  function PHYS.normal(world, p, d)
+    local u = PHYS.norm(d.x, d.y, d.z)
+    local r = 1.5
+    local t, nx, ny, nz = world.ray(p.x - u.x * r, p.y - u.y * r, p.z - u.z * r, p.x + u.x * r, p.y + u.y * r, p.z + u.z * r)
+    if t and nx and nx * u.x + ny * u.y + nz * u.z < 0 then return {x = nx, y = ny, z = nz} end
+    -- two axes across d
+    local ax = math.abs(u.y) < 0.9 and PHYS.norm(-u.z, 0, u.x) or {x = 1, y = 0, z = 0}
+    local bx = PHYS.norm(u.y * ax.z - u.z * ax.y, u.z * ax.x - u.x * ax.z, u.x * ax.y - u.y * ax.x)
+    local q = {}
+    for i = 0, 2 do
+      local c, s = 2 * math.cos(i * 2.0944), 2 * math.sin(i * 2.0944)
+      local ox, oy, oz = p.x + ax.x * c + bx.x * s, p.y + ax.y * c + bx.y * s, p.z + ax.z * c + bx.z * s
+      local h = world.ray(ox - u.x * 8, oy - u.y * 8, oz - u.z * 8, ox + u.x * 8, oy + u.y * 8, oz + u.z * 8)
+      if not h then return {x = 0, y = 1, z = 0} end
+      local k = 16 * h - 8
+      q[i + 1] = {x = ox + u.x * k, y = oy + u.y * k, z = oz + u.z * k}
+    end
+    local ux, uy, uz = q[2].x - q[1].x, q[2].y - q[1].y, q[2].z - q[1].z
+    local vx, vy, vz = q[3].x - q[1].x, q[3].y - q[1].y, q[3].z - q[1].z
+    local n = PHYS.norm(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    if n.x * u.x + n.y * u.y + n.z * u.z > 0 then n = {x = -n.x, y = -n.y, z = -n.z} end
+    return n
+  end
+
+  local GUNS_DEG = math.pi / 180
+
+  -- The descriptor of a weapon container. get(field) reads a field (wum.game.weapon(name):get); hint is the plugin's
+  -- spice.json ai.weapons entry, if any. bomb(name) returns the getter of a bomblet's container.
+  function PHYS.describe(name, get, hint, bomb)
+    local function num(f, d)
+      local x = get(f)
+      return type(x) == "number" and x or d or 0
+    end
+    local function flag(f)
+      local x = get(f)
+      return x == true or (type(x) == "number" and x ~= 0)
+    end
+    local W = {name = name, damage = num("WormDamageMagnitude"), damageRadius = num("WormDamageRadius"),
+      impulse = num("ImpulseMagnitude"), impulseRadius = num("ImpulseRadius"), yOff = num("LogicalLaunchYOffset")}
+    W.aimed = flag("IsAimedWeapon")
+    if get("AccuracyMeter") ~= nil then
+      W.class, W.radius = "melee", num("Radius")
+      -- MeleeType is an enum the read API does not give: 2 the worm itself is the weapon, 1 aimed, 3 pushes, 4 nails
+      W.melee = flag("WormIsWeapon") and 2 or W.aimed and 1 or W.impulse > 0 and 3 or 4
+      W.aimMin, W.aimMax = num("MinAimAngle") * GUNS_DEG, num("MaxAimAngle") * GUNS_DEG
+      return W
+    elseif get("NumberOfBullets") ~= nil then
+      W.class, W.radius, W.shots = "gun", num("BulletRadius"), num("NumberOfBullets", 1)
+      W.range = num("Range", 9999)
+      W.aimMin, W.aimMax = num("MinAimAngle") * GUNS_DEG, num("MaxAimAngle") * GUNS_DEG
+      return W
+    elseif get("MaxWeaponRange") ~= nil then
+      W.class, W.zOff, W.rangeMin, W.rangeMax = "sentry", num("LogicalLaunchZOffset"), num("MinWeaponRange"), num("MaxWeaponRange")
+      W.shotDamage = num("ShotWormDamageMagnitude")
+      return W
+    elseif get("BasePower") == nil then
+      W.class = "other"
+      return W
+    end
+    W.class = "payload"
+    W.radius = num("Radius")
+    W.land = num("LandDamageRadius")
+    W.impulseOffset = num("ImpulseOffset")
+    W.basePower, W.maxPower, W.powered = num("BasePower"), num("MaxPower"), flag("IsPoweredWeapon")
+    W.low, W.windy, W.falls = flag("IsLowGravity"), flag("IsAffectedByWind"), flag("IsAffectedByGravity")
+    W.zOff = num("LogicalLaunchZOffset")
+    W.aimMin, W.aimMax = num("MinAimAngle", -1.57), num("MaxAimAngle", 1.57)
+    W.onLand, W.onWorm = flag("DetonatesOnLandImpact"), flag("DetonatesOnWormImpact")
+    W.onExpiry, W.atRest = flag("DetonatesOnExpiry"), flag("DetonatesAtRest")
+    W.impactDamage = num("WormImpactDamage")
+    W.life, W.rest = num("LifeTime", -1), num("PreDetonationTime")
+    W.adjustableFuse = flag("HasAdjustableFuse")
+    W.tangential, W.parallel = num("TangentialMinBounceDamping"), num("ParallelMinBounceDamping")   -- the high bounce has no input
+    W.arming, W.courtesy = num("ArmingRadius"), num("ArmingCourtesyTime")
+    W.skims, W.skimSpeed, W.skimAngle = flag("SkimsOnWater"), num("MinSpeedForSkim"), num("MaxAngleForSkim")
+    local sd = get("SkimDamping")
+    W.skimDamping = type(sd) == "table" and sd.x and sd or {x = 0.5, y = -0.5, z = 0.5}
+    local n, bn = num("NumBomblets"), get("BombletWeaponName")
+    if n > 0 and type(bn) == "string" and bn ~= "" and bomb then
+      local bg = bomb(bn)
+      if bg then
+        W.bomblets = {n = n, cone = num("BombletMaxConeAngle"), min = num("BombletMinSpeed"), max = num("BombletMaxSpeed"),
+          weapon = PHYS.describe(bn, bg)}
+      end
+    end
+    W.poison = (hint and hint.poison == true) or name == "kWeaponPoisonArrow" or name == "kWeaponGasCanister"
+    if hint and type(hint.extraBursts) == "table" then
+      W.bursts = {}
+      for i, b in ipairs(hint.extraBursts) do W.bursts[i] = {x = b[1], y = b[2], z = b[3]} end
+    end
+    if hint and hint.fuse == "impact" then W.onLand, W.onWorm = true, true end
+    return W
+  end
+
+  function PHYS.weapon(name, hint)
+    local function getter(n)
+      local h = wum.game.weapon(n)
+      return h and function(f)
+        local x = h:get(f)
+        return x
+      end
+    end
+    local g = getter(name)
+    if not g then return nil, "unknown weapon" end
+    return PHYS.describe(name, g, hint, getter)
+  end
+end
+
+-- ==== src/51_ballistics.lua ====
+-- BALL: launches. v = BasePower + MaxPower * power along the aim, power = min(1, hold / 1500 ms) in 20 ms steps, then a
+-- constant acceleration (gravity, and wind where the weapon has it).
+do
+  local K = PHYS.K
+
+  function BALL.accel(world, W)
+    local g = W.falls == false and 0 or W.low and world.slow or world.gravity
+    if W.windy then return {x = world.wind.x, y = g, z = world.wind.z} end
+    return {x = 0, y = g, z = 0}
+  end
+  function BALL.speed(W, power) return W.basePower + W.maxPower * power end
+  function BALL.hold(power) return math.floor(power * K.chargeMs + 0.5) end
+  function BALL.power(holdMs) return math.min(1, math.floor(holdMs / K.step) * K.step / K.chargeMs) end
+
+  function BALL.origin(W, pos, yaw)
+    local z = W.zOff or 0
+    return {x = pos.x + z * math.sin(yaw), y = pos.y + K.eye + (W.yOff or 0), z = pos.z + z * math.cos(yaw)}
+  end
+  function BALL.launch(W, pos, yaw, pitch, power)
+    local d, s = PHYS.dir(yaw, pitch), BALL.speed(W, power)
+    return BALL.origin(W, pos, yaw), {x = d.x * s, y = d.y * s, z = d.z * s}
+  end
+
+  -- When p + v t + a t^2 / 2 falls to the sea; nil when it never does.
+  function BALL.seaTime(world, p, v, a) return BALL.fallTime(p, v, a, world.water - K.seaBelow) end
+  function BALL.fallTime(p, v, a, h)
+    local c, b, q = p.y - h, v.y, a.y / 2
+    if c <= 0 then return 0 end
+    if q == 0 then return b < 0 and -c / b or nil end
+    local disc = b * b - 4 * q * c
+    if disc < 0 then return nil end
+    local t = (-b - math.sqrt(disc)) / (2 * q)
+    return t > 0 and t or nil
+  end
+
+  -- The aims that send a shell of speed s from origin(yaw) through `to`: up to two {yaw, pitch, t}, the flatter first.
+  function BALL.aim(world, W, pos, to, s)
+    local a = BALL.accel(world, W)
+    local aa = a.x * a.x + a.y * a.y + a.z * a.z
+    local out = {}
+    for root = -1, 1, 2 do
+      local yaw = math.atan(to.x - pos.x, to.z - pos.z)
+      local sol
+      for _ = 1, (W.zOff or 0) ~= 0 and 3 or 1 do
+        local o = BALL.origin(W, pos, yaw)
+        local dx, dy, dz = to.x - o.x, to.y - o.y, to.z - o.z
+        local dd = dx * dx + dy * dy + dz * dz
+        local T
+        if aa < 1e-16 then
+          T = root < 0 and dd / (s * s) or nil
+        else
+          local m = dx * a.x + dy * a.y + dz * a.z + s * s
+          local disc = m * m - aa * dd
+          if disc >= 0 then T = 2 * (m + root * math.sqrt(disc)) / aa end
+        end
+        if not T or T <= 0 then sol = nil break end
+        local t = math.sqrt(T)
+        local ux, uy, uz = (dx / t - a.x * t / 2) / s, (dy / t - a.y * t / 2) / s, (dz / t - a.z * t / 2) / s
+        yaw = math.atan(ux, uz)
+        sol = {yaw = yaw, pitch = math.asin(math.max(-1, math.min(1, uy))), t = t}
+      end
+      if sol and sol.pitch >= W.aimMin and sol.pitch <= W.aimMax then out[#out + 1] = sol end
+    end
+    return out
+  end
+end
+
+-- ==== src/52_chain.lua ====
+-- CHAIN: a payload's whole flight: land sweeps, bounces, worm contacts, the sea, the fuse.
+do
+  local K = PHYS.K
+  local MAX_BOUNCES = 60
+
+  -- The first worm the arc comes within `reach` of before tEnd: slot row, time.
+  local function wormOnArc(world, p, v, a, tEnd, reach, skip, skipMs)
+    local bestT, best
+    -- the arc's box: its ends, and its turning point in height (wind bends x and z little; the margin covers it)
+    local e = PHYS.at(p, v, a, tEnd)
+    local m = PHYS.at(p, v, a, tEnd / 2)
+    local x0, x1 = math.min(p.x, e.x, m.x) - reach - 10, math.max(p.x, e.x, m.x) + reach + 10
+    local z0, z1 = math.min(p.z, e.z, m.z) - reach - 10, math.max(p.z, e.z, m.z) + reach + 10
+    local top = a.y < 0 and v.y > 0 and p.y + v.y * math.min(tEnd, -v.y / a.y) or math.max(p.y, e.y)
+    local y0, y1 = math.min(p.y, e.y) - reach - K.wormUp, top + reach
+    for _, w in ipairs(world.worms) do
+      local t, step = 0, 0
+      local q = w.pos
+      if w.slot == skip then t = skipMs or tEnd + 1 end
+      if q.x < x0 or q.x > x1 or q.z < z0 or q.z > z1 or q.y < y0 or q.y > y1 then t = tEnd + 1 end
+      while t <= (bestT or tEnd) do
+        local h = t * t / 2
+        local dx, dy, dz = p.x + v.x * t + a.x * h - w.pos.x, p.y + v.y * t + a.y * h - w.pos.y - K.wormUp, p.z + v.z * t + a.z * h - w.pos.z
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d <= reach then
+          bestT, best = t, w
+          break
+        end
+        -- nothing within d - reach of here: skip ahead by the time the payload needs for that, at its fastest
+        local vx, vy, vz = v.x + a.x * t, v.y + a.y * t, v.z + a.z * t
+        local s = math.sqrt(vx * vx + vy * vy + vz * vz) + 0.1
+        step = math.max(5, (d - reach) / s)
+        t = t + step
+      end
+    end
+    return best, bestT
+  end
+
+  function CHAIN.reflect(W, v, n)
+    local vn = v.x * n.x + v.y * n.y + v.z * n.z
+    local T, P = W.tangential, W.parallel
+    local r
+    if T == 0 and P == 0 then return {x = 0, y = 0, z = 0} end
+    if vn > 0 then   -- already leaving (a corner): thrown straight out
+      local s = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * P
+      r = {x = n.x * s, y = n.y * s, z = n.z * s}
+    else r = {x = T * (v.x - n.x * vn) - P * n.x * vn, y = T * (v.y - n.y * vn) - P * n.y * vn, z = T * (v.z - n.z * vn) - P * n.z * vn} end
+    if r.x * r.x + r.y * r.y + r.z * r.z < K.minBounce * K.minBounce then return {x = 0, y = 0, z = 0} end
+    return r
+  end
+
+  -- Assisted Shot (0x583d40): the velocity the engine really launches with. Every direction of a small grid round the aim
+  -- is scored by the worms within 100 of its first event (land, sea or fuse): enemies for, allies against, weighted by
+  -- health, plus mines behind a worm and oil drums; the best above 0 wins, else the aim stays. fuse in ms or nil.
+  function CHAIN.assist(world, W, p, v, side, fuse)
+    local A = world.assist
+    if not A or not W.powered then return v end
+    local a = BALL.accel(world, W)
+    local life = W.onExpiry and (fuse or W.life > 0 and W.life) or nil
+    local floor = world.water + (W.radius or 0)
+    local function event(q)
+      local sea = BALL.fallTime(p, q, a, world.water - K.seaBelow)
+      local hit = world.sweep(p, q, a, life and math.max(1, math.min(life, sea or life)) or nil)
+      local wet = BALL.fallTime(p, q, a, floor)
+      local t = hit and hit.t or math.huge
+      if wet and wet < t then t, hit = wet, nil end
+      if life and life < t then t, hit = life, nil end
+      if hit then return hit end
+      if t == math.huge then return p end
+      return PHYS.at(p, q, a, t)
+    end
+    local base = event(v)
+    local reach = 130 + 0.2 * PHYS.dist(base, p) + 0.1 * math.abs(base.y - p.y)
+    local near = {}
+    local enemy = false
+    for _, w in ipairs(world.worms) do
+      if w.slot < 16 and PHYS.dist(w.pos, base) < reach then
+        near[#near + 1] = w
+        enemy = enemy or w.side ~= side
+      end
+    end
+    local drums = {}
+    for _, d in ipairs(world.drums or {}) do if PHYS.dist(d, base) < reach then drums[#drums + 1] = d end end
+    if not enemy and #drums == 0 then return v end
+    local function score(e)
+      local s, extra = 0, 0
+      for _, w in ipairs(near) do
+        local d = PHYS.dist(e, w.pos)
+        if d < 100 then
+          local sign = w.side ~= side and 1 or -1
+          s = s + sign * (100 - d) * w.health * 1e-4
+          local u = PHYS.norm(w.pos.x - e.x, w.pos.y - e.y, w.pos.z - e.z)
+          for _, m in ipairs(world.mines or {}) do
+            local x, dm = PHYS.norm(m.x - w.pos.x, m.y - w.pos.y, m.z - w.pos.z)
+            if dm < 200 and x.x * u.x + x.y * u.y + x.z * u.z >= 0.8 then
+              extra = extra + sign * 0.6
+              break
+            end
+          end
+        end
+      end
+      local total, oil = s * 0.6 + extra, 0
+      for _, o in ipairs(drums) do
+        local d = PHYS.dist(o, e)
+        if d < 100 then
+          oil = oil + (100 - d) * 0.01
+          for _, w in ipairs(near) do
+            local dw = PHYS.dist(w.pos, o)
+            if dw < 100 then oil = oil + (w.side ~= side and 1 or -1) * (100 - dw) * w.health * 1e-4 end
+          end
+          total = total + s * 0.6
+        end
+      end
+      return total + oil * 0.2
+    end
+    local best, bestV = 0, v
+    for i = -A.n, A.n do
+      local A1 = A.angle * i / A.n
+      local ca, sa = math.cos(A1), math.sin(A1)
+      for j = -A.n, A.n do
+        local B1 = A.angle * j / A.n
+        local cb, sb = math.cos(B1), math.sin(B1)
+        local q = {x = v.x * ca * cb + v.y * sa - v.z * sb, y = v.y * ca - v.x * sa, z = v.x * sb + v.z * cb}
+        local k = score(event(q))
+        if k > best then best, bestV = k, q end
+      end
+    end
+    return bestV, best
+  end
+
+  -- Flies W from p with velocity v. opt: fuse (ms, overrides LifeTime), shooter (slot not hit at first), from (ms already
+  -- flown). Returns {how, t, pos, slot, segs, bounces}: how = "land" | "worm" (it goes off there), "expiry", "rest" (goes
+  -- off there after W.rest, at t), "lies" (came to rest and never goes off by itself) or "sea".
+  function CHAIN.fly(world, W, p, v, opt)
+    opt = opt or {}
+    local skip, skipMs = opt.shooter, 500
+    local timed = W.onExpiry and (opt.fuse or W.life > 0)
+    local life = timed and (opt.fuse or W.life) or 10000
+    local a = BALL.accel(world, W)
+    local r = {segs = {}, bounces = {}}
+    local t = 0
+    local function done(how, pos, slot)
+      r.how, r.t, r.pos, r.slot = how, t, pos, slot
+      return r
+    end
+    for _ = 1, MAX_BOUNCES do
+      local left = life - t
+      local sea = BALL.seaTime(world, p, v, a)
+      local maxMs = timed and math.min(left, sea or left) or nil
+      if maxMs and maxMs < 1 then
+        t = life
+        return done(sea and sea < left and "sea" or "expiry", p)
+      end
+      local hit = world.sweep(p, v, a, maxMs and math.min(10000, maxMs))
+      local tEnd = hit and hit.t or math.min(left, sea or left)
+      local worm, tw
+      -- the thrower is inside the contact radius at launch: not a hit until the payload has cleared it
+      worm, tw = wormOnArc(world, p, v, a, tEnd, K.wormHit + W.radius, skip, skipMs)
+      skip, skipMs = nil, 0
+      r.segs[#r.segs + 1] = {t0 = t, p = p, v = v, a = a, t1 = t + (worm and tw or tEnd)}
+      if worm and (W.onWorm or not W.onExpiry and not W.atRest) then
+        t = t + tw
+        return done("worm", PHYS.at(p, v, a, tw), worm.slot)
+      end
+      if worm then   -- bounces off it
+        local vh = {x = v.x + a.x * tw, y = v.y + a.y * tw, z = v.z + a.z * tw}
+        t = t + tw
+        p = PHYS.at(p, v, a, tw)
+        local n = PHYS.norm(p.x - worm.pos.x, p.y - worm.pos.y - K.wormUp, p.z - worm.pos.z)
+        v = CHAIN.reflect(W, vh, n)
+        r.bounces[#r.bounces + 1] = {t = t, p = p, n = n, v = v, slot = worm.slot}
+        if v.x == 0 and v.y == 0 and v.z == 0 then break end
+        skip, skipMs = worm.slot, 300
+      elseif not hit then
+        if sea and sea <= left then
+          local vx, vy, vz = v.x + a.x * sea, v.y + a.y * sea, v.z + a.z * sea
+          local s = math.sqrt(vx * vx + vy * vy + vz * vz)
+          t = t + sea
+          p = PHYS.at(p, v, a, sea)
+          if W.skims and s >= W.skimSpeed and vy / s > W.skimAngle then
+            local k = W.skimDamping
+            v = {x = vx * k.x, y = vy * k.y, z = vz * k.z}
+            p.y = world.water - K.seaBelow + 0.5
+          else
+            return done("sea", p)
+          end
+        else
+          t = life
+          return done(W.onExpiry and "expiry" or "lies", PHYS.at(p, v, a, left))
+        end
+      else
+        local vh = {x = v.x + a.x * hit.t, y = v.y + a.y * hit.t, z = v.z + a.z * hit.t}
+        t = t + hit.t
+        p = {x = hit.x, y = hit.y, z = hit.z}
+        if W.onLand or not (W.onExpiry or W.atRest) then return done("land", p) end
+        if hit.t < 1 and #r.bounces > 0 then break end   -- wedged: the engine counts whole ms and rests a payload at 0 (0x576580)
+        local n = PHYS.normal(world, p, vh)
+        v = CHAIN.reflect(W, vh, n)
+        r.bounces[#r.bounces + 1] = {t = t, p = p, n = n, v = v}
+        if v.x == 0 and v.y == 0 and v.z == 0 then break end
+      end
+    end
+    r.restT = t
+    if W.atRest then
+      t = t + W.rest
+      return done("rest", p)
+    end
+    if W.onExpiry then
+      t = life
+      return done("expiry", p)
+    end
+    return done("lies", p)
+  end
+
+  -- Where the payload of a finished chain is at time t.
+  function CHAIN.posAt(r, t)
+    for _, s in ipairs(r.segs) do
+      if t <= s.t1 then return PHYS.at(s.p, s.v, s.a, math.max(0, t - s.t0)) end
+    end
+    return r.pos
+  end
+  CHAIN.wormOnArc = wormOnArc
+end
+
 -- ==== src/52_knowledge.lua ====
 -- knowledge: one item per weapon of the match, built at its first turn (every mod has set its values by then).
 --
@@ -971,6 +1512,166 @@ do
   end)
 end
 
+-- ==== src/53_blast.lua ====
+-- BLAST: what an explosion does: damage (0x5ae4f0), and the push, flown to where the worm lands, slides or drowns.
+do
+  local K = PHYS.K
+
+  function BLAST.damage(W, d)
+    local R = W.damageRadius
+    d = math.max(0, d - K.wormBlast)
+    if d >= R then return 0 end
+    local x = math.min(R, (R - d) * K.falloff) / R * W.damage
+    if x <= 0 then return 0 end
+    return x < 1 and 1 or math.floor(x)
+  end
+
+  -- The push on a worm at pos: unit direction and speed (units per ms), or nil outside the radius.
+  function BLAST.push(W, epi, pos)
+    local R = W.impulseRadius
+    local u, d = PHYS.norm(pos.x - epi.x, pos.y - epi.y - (W.impulseOffset or 0), pos.z - epi.z)
+    if R <= 0 or d >= R then return nil end
+    return u, (R - d) * W.impulse * K.falloff / R
+  end
+
+  -- A worm's sweep after a blast: the land within the crater ({x, y, z, r}) is gone, so inside it only its wall stops one.
+  local function sweep(world, p, v, a, crater)
+    if not crater then return world.sweep(p, v, a) end
+    local rr, t = crater.r * crater.r, 0
+    local q = p
+    while t < 4000 do
+      local x, y, z = q.x - crater.x, q.y - crater.y, q.z - crater.z
+      if x * x + y * y + z * z >= rr then break end
+      t = t + 20
+      q = PHYS.at(p, v, a, t)
+    end
+    if t == 0 then return world.sweep(p, v, a) end
+    local w = {x = v.x + a.x * t, y = v.y + a.y * t, z = v.z + a.z * t}
+    local u = PHYS.norm(w.x, w.y, w.z)
+    local inside = world.ray(q.x, q.y, q.z, q.x + u.x, q.y + u.y, q.z + u.z)
+    if inside and inside <= 0 then return {t = t, x = q.x, y = q.y, z = q.z, wall = true} end
+    local hit = world.sweep(q, w, a)
+    return hit and {t = hit.t + t, x = hit.x, y = hit.y, z = hit.z} or nil
+  end
+
+  -- One flight of a worm from pos at velocity v. Returns {drowned, pos, fall (damage)}. Walls throw it back, shallow or
+  -- fast landings slide.
+  function BLAST.flight(world, pos, v, opt)
+    local a = {x = 0, y = world.wormGravity, z = 0}
+    local p, fall = pos, 0
+    local sea = world.water - K.drown
+    for leg = 1, 6 do
+      -- the worm stands on the land: lift the first leg's start so the sweep does not start inside it
+      local start = leg == 1 and {x = p.x, y = p.y + 0.5, z = p.z} or p
+      local hit = (leg == 1 and opt and opt.first) or sweep(world, start, v, a, opt and opt.crater)
+      if not hit or hit.y < sea then return {drowned = true, pos = p, fall = fall} end
+      local vh = {x = v.x, y = v.y + a.y * hit.t, z = v.z}
+      p = {x = hit.x, y = hit.y, z = hit.z}
+      if hit.wall then   -- the crater's own side: it stays there, or rolls to the bottom
+        return {pos = p, fall = fall}
+      end
+      local n = PHYS.normal(world, p, vh)
+      local vn = vh.x * n.x + vh.y * n.y + vh.z * n.z
+      if n.y < 0.2 then
+        v = {x = vh.x - 1.3 * vn * n.x, y = vh.y - 1.3 * vn * n.y, z = vh.z - 1.3 * vn * n.z}
+        if v.x * v.x + v.y * v.y + v.z * v.z < 1e-4 then v = {x = n.x * 0.01, y = 0, z = n.z * 0.01} end
+        p = {x = p.x + n.x * 0.5, y = p.y + n.y * 0.5, z = p.z + n.z * 0.5}
+      else
+        if vn < -K.fallSpeed then fall = fall + math.floor((-K.fallSpeed - vn) * world.fallRatio) + 1 end
+        v = {x = vh.x - vn * n.x, y = vh.y - vn * n.y, z = vh.z - vn * n.z}
+        local tt = v.x * v.x + v.y * v.y + v.z * v.z
+        if tt < vn * vn then
+          v = {x = v.x * 0.7071, y = v.y * 0.7071, z = v.z * 0.7071}
+          tt = tt / 2
+        end
+        if n.y > 0.6 and tt < K.slideFrom * K.slideFrom then return {pos = p, fall = fall} end
+        local how
+        p, v, how = BLAST.slide(world, p, v, n)
+        if how == "drowned" then return {drowned = true, pos = p, fall = fall} end
+        if how == "stopped" then return {pos = p, fall = fall} end
+      end
+    end
+    return {pos = p, fall = fall}
+  end
+
+  -- Slides along the land in 40 ms steps. Returns pos, velocity, "stopped" | "fell" | "drowned".
+  function BLAST.slide(world, p, v, n)
+    local DT = 40
+    local vx, vz, vy = v.x, v.z, v.y
+    for _ = 1, K.slide do
+      for _ = 1, DT // 20 do
+        vx = (vx - 20 * world.wormGravity * n.y * n.x) * 0.95
+        vz = (vz - 20 * world.wormGravity * n.y * n.z) * 0.95
+      end
+      vy = -(vx * n.x + vz * n.z) / math.max(0.2, n.y)
+      local s2 = vx * vx + vy * vy + vz * vz
+      if n.y > 0.6 and s2 < 0.0036 then return p, v, "stopped" end
+      local q = {x = p.x + vx * DT, y = p.y + vy * DT, z = p.z + vz * DT}
+      if world.ray(p.x, p.y + 6, p.z, q.x, q.y + 6, q.z) then return p, v, "stopped" end   -- a wall or a step
+      local t, nx, ny, nz = world.ray(q.x, q.y + 6, q.z, q.x, q.y - 8, q.z)
+      if not t or t <= 0 then
+        if not t then return q, {x = vx, y = vy, z = vz}, "fell" end
+        return p, v, "stopped"
+      end
+      p = {x = q.x, y = q.y + 6 - 14 * t, z = q.z}
+      n = {x = nx, y = ny, z = nz}
+      if p.y < world.water - K.drown then return p, v, "drowned" end
+    end
+    return p, v, "stopped"
+  end
+
+  -- The outcome of a push: {drown = probability, fall = expected damage, pos = the undisturbed landing}. The engine tries
+  -- up to four random variations of the push and takes the first that comes down on land; when none does it keeps the
+  -- exact push. n variations (default 12) are flown; crater: the hole the blast leaves.
+  function BLAST.knock(world, pos, u, mag, n, exact, crater)
+    local a = {x = 0, y = world.wormGravity, z = 0}
+    local function vel(d, m) return {x = d.x * m, y = d.y * m, z = d.z * m} end
+    local start = {x = pos.x, y = pos.y + 0.5, z = pos.z}
+    local base = BLAST.flight(world, pos, vel(u, mag), {crater = crater})
+    if exact then return {drown = base.drowned and 1 or 0, fall = base.fall, pos = base.pos} end
+    n = n or 12
+    local miss, wet, fall = 0, 0, 0
+    for i = 1, n do
+      local d = PHYS.norm(u.x + (PHYS.halton(i, 2) * 2 - 1) * K.perturb, u.y, u.z + (PHYS.halton(i, 3) * 2 - 1) * K.perturb)
+      local v = vel(d, mag * (1 + (PHYS.halton(i, 5) * 2 - 1) * K.perturb))
+      local hit = sweep(world, start, v, a, crater)
+      if not hit or hit.y < world.water - K.drown then
+        miss = miss + 1
+      else
+        local f = BLAST.flight(world, pos, v, {first = hit, crater = crater})
+        if f.drowned then wet = wet + 1 end
+        fall = fall + f.fall
+      end
+    end
+    local none = (miss / n) ^ K.tries
+    local landed = n - miss
+    local drown = none * (base.drowned and 1 or 0) + (landed > 0 and (1 - none) * wet / landed or 0)
+    return {drown = drown, fall = landed > 0 and fall / landed or 0, pos = base.pos, miss = miss / n}
+  end
+
+  -- The effect on every worm of W going off at epi: rows {slot, damage, drown, fall, poison}. knocks = variations per
+  -- pushed worm (0: no flights, damage only).
+  function BLAST.at(world, W, epi, knocks)
+    local out = {}
+    local crater = (W.land or 0) > 0 and {x = epi.x, y = epi.y, z = epi.z, r = W.land} or nil
+    for _, w in ipairs(world.worms) do
+      local dmg = BLAST.damage(W, PHYS.dist(epi, w.pos))
+      local row = {slot = w.slot, damage = dmg, drown = 0, fall = 0}
+      local u, mag = BLAST.push(W, epi, w.pos)
+      if u then
+        row.push = {x = u.x * mag, y = u.y * mag, z = u.z * mag}
+        if knocks ~= 0 then
+          local k = BLAST.knock(world, w.pos, u, mag, knocks, false, crater)
+          row.drown, row.fall, row.lands = k.drown, k.fall, k.pos
+        end
+      end
+      if W.poison and PHYS.dist(epi, w.pos) < K.cloudRadius then row.poison = K.poison end
+      if dmg > 0 or u or row.poison then out[#out + 1] = row end
+    end
+    return out
+  end
+end
+
 -- ==== src/54_learn.lua ====
 -- learn: how much better or worse a plugin's weapon does than its numbers say. Every machine sees every shot: at each blast the
 -- damage is predicted from the weapon's descriptor and the worms' distances, and at the next turn start (damage is dealt at
@@ -1223,6 +1924,341 @@ do
   end
   function MENTAT_TEST.knowledge() return U.testing() and KNOW.dump() or nil end
   function MENTAT_TEST.learned() return U.testing() and {store = load(), stats = LEARN.stats} or nil end
+end
+
+-- ==== src/54_solver.lua ====
+-- SOLVER: shots by simulation. A family is how an item is used; each has a model:
+--   SOLVER.register(family, {solve = function(world, shooter, W, target, opt) -> {candidate...} end})
+-- mentat-cursor and mentat-walkers register "strike", "homing", "walker" and so on the same way; the planner calls
+-- SOLVER.solve and never needs to know the family. solve runs in a coroutine (land queries may yield "budget").
+--
+--   shooter   {slot, pos, yaw}: where the shot is made from (a stance: the worm need not be there yet)
+--   W         PHYS.weapon(...)
+--   target    {pos, slot}: slot optional
+--   opt       power steps, how many candidates to keep, ... (per family); effort (work units) bounds the search
+--   candidate {family, weapon, yaw, pitch, power, hold (ms), fuse (s), t (ms to the blast), pos (of the blast), how, slot,
+--              miss (blast to target), effects (SOLVER.effects rows), + the family's own fields}
+--             sorted best (smallest miss) first
+do
+  local K = PHYS.K
+  local FAMILIES = {}
+  SOLVER.families = FAMILIES
+
+  function SOLVER.register(family, model)
+    assert(type(model) == "table" and type(model.solve) == "function", "a model has a solve function")
+    FAMILIES[family] = model
+  end
+
+  -- The family of a descriptor; nil when only another task's model (or nothing) can use it.
+  function SOLVER.family(W)
+    if W.family then return W.family end
+    if W.class == "gun" then return "hitscan" end
+    if W.class == "melee" then return "melee" end
+    if W.class == "sentry" then return "sentry" end
+    if W.class ~= "payload" then return nil end
+    if not W.powered then return W.basePower > 0 and W.basePower <= 0.05 and "placed" or nil end
+    if W.onLand then return "parabolic" end
+    if W.onWorm and W.tangential == 0 and W.parallel == 0 then return "parabolic" end   -- an arrow: sticks where it lands
+    return "bounce"
+  end
+
+  local function better(a, b)
+    if a.miss ~= b.miss then return a.miss < b.miss end
+    return (a.t or 0) < (b.t or 0)
+  end
+
+  function SOLVER.solve(world, shooter, W, target, opt)
+    local f = SOLVER.family(W)
+    local m = f and FAMILIES[f]
+    if not m then return nil, "no model for " .. tostring(f or W.class) end
+    local out = m.solve(world, shooter, W, target, opt or {})
+    for _, c in ipairs(out) do c.family, c.weapon = f, W.name end
+    table.sort(out, better)
+    for i = #out, (opt and opt.keep or 12) + 1, -1 do out[i] = nil end
+    if m.refine then
+      local bad
+      for _, c in ipairs(out) do
+        m.refine(world, shooter, W, target, c)
+        bad = bad or c.miss >= 1e6
+      end
+      table.sort(out, better)
+      while bad and #out > 0 and out[#out].miss >= 1e6 do out[#out] = nil end
+    end
+    return out
+  end
+
+  -- The effect of a candidate on every worm: the blast, the plugin's extra bursts, and the bomblets (expected values over
+  -- a fixed spread of throws). Rows {slot, damage, drown, fall, poison}; drowning and falls come from `knocks` flights.
+  function SOLVER.effects(world, W, c, knocks)
+    if c.rows then return c.rows end
+    if not c.pos or c.how == "sea" or c.how == "lies" then return {} end
+    local by, order = {}, {}
+    local function add(rows, share)
+      for _, r in ipairs(rows) do
+        local q = by[r.slot]
+        if not q then
+          q = {slot = r.slot, damage = 0, drown = 0, fall = 0}
+          by[r.slot] = q
+          order[#order + 1] = q
+        end
+        q.damage = q.damage + r.damage * share
+        q.drown = 1 - (1 - q.drown) * (1 - r.drown * share)
+        q.fall = q.fall + r.fall * share
+        q.poison = q.poison or r.poison
+        q.push = q.push or r.push
+      end
+    end
+    if c.how == "mine" then
+      for _, k in ipairs(SOLVER.mineKinds(W)) do add(BLAST.at(world, k, c.pos, knocks), k.share) end
+    else
+      add(BLAST.at(world, W, c.pos, knocks), 1)
+    end
+    for _, b in ipairs(W.bursts or {}) do
+      add(BLAST.at(world, W, {x = c.pos.x + b.x, y = c.pos.y + b.y, z = c.pos.z + b.z}, 0), 1)
+    end
+    if c.slot and W.impactDamage > 0 then
+      add({{slot = c.slot, damage = W.impactDamage, drown = 0, fall = 0, poison = W.poison and K.poison or nil}}, 1)
+    end
+    local B = W.bomblets
+    if B then
+      local N = 8
+      for i = 1, N do
+        local yaw, tilt = PHYS.halton(i, 2) * 2 * math.pi, PHYS.halton(i, 3) * B.cone
+        local s = B.min + (B.max - B.min) * PHYS.halton(i, 5)
+        local d = PHYS.dir(yaw, math.pi / 2 - tilt)
+        local f = CHAIN.fly(world, B.weapon, {x = c.pos.x, y = c.pos.y + 2, z = c.pos.z}, {x = d.x * s, y = d.y * s, z = d.z * s})
+        if f.how == "land" or f.how == "worm" then add(BLAST.at(world, B.weapon, f.pos, 0), B.n / N) end
+      end
+    end
+    for _, q in ipairs(order) do q.damage, q.fall = math.floor(q.damage + 0.5), math.floor(q.fall + 0.5) end
+    table.sort(order, function(a, b) return a.slot < b.slot end)
+    return order
+  end
+
+  local function powers(W, opt)
+    local out = {}
+    local step = opt.powerStep or 100   -- ms of charge between the powers tried
+    for ms = K.step, K.chargeMs, K.step do
+      if ms == K.chargeMs or (ms - K.step) % step == 0 then out[#out + 1] = ms / K.chargeMs end
+    end
+    return out
+  end
+
+  -- Flies an aim as the engine would: through Assisted Shot when `exact` (it costs up to 26 sweeps).
+  local function fly(world, W, shooter, sol, power, fuse, exact)
+    local p, v = BALL.launch(W, shooter.pos, sol.yaw, sol.pitch, power)
+    if exact then
+      local me = PHYS.worm(world, shooter.slot)
+      v = CHAIN.assist(world, W, p, v, shooter.side or me and me.side, fuse)
+    end
+    return CHAIN.fly(world, W, p, v, {shooter = shooter.slot, fuse = fuse})
+  end
+
+  local function body(target)
+    return {x = target.pos.x, y = target.pos.y + (target.slot and K.wormUp or 0), z = target.pos.z}
+  end
+  local function shellMiss(W, f, target)
+    if f.slot and f.slot == target.slot then return 0 end
+    return math.max(0, PHYS.dist(f.pos, target.pos) - K.wormBlast)
+  end
+  -- Flies a candidate again with Assisted Shot, and replaces what it does.
+  local function refine(world, shooter, W, target, c)
+    local f = fly(world, W, shooter, c, c.power, c.fuse and c.fuse * 1000 or nil, true)
+    c.t, c.pos, c.how, c.slot, c.bounces, c.rows = f.t, f.pos, f.how, f.slot, #f.bounces, nil
+    c.miss = (f.how == "sea" or f.how == "lies") and 1e6 or shellMiss(W, f, target)
+  end
+
+  -- parabolic: goes off where it first touches. Every power, both arcs, then the land and the worms in the way.
+  SOLVER.register("parabolic", {solve = function(world, shooter, W, target, opt)
+    local out = {}
+    for _, power in ipairs(powers(W, opt)) do
+      for _, sol in ipairs(BALL.aim(world, W, shooter.pos, body(target), BALL.speed(W, power))) do
+        local f = fly(world, W, shooter, sol, power)
+        if f.how ~= "sea" then
+          out[#out + 1] = {yaw = sol.yaw, pitch = sol.pitch, power = power, hold = BALL.hold(power), t = f.t, pos = f.pos,
+            how = f.how, slot = f.slot, miss = shellMiss(W, f, target)}
+        end
+      end
+    end
+    return out
+  end, refine = refine})
+
+  -- bounce: goes off on its fuse (1-5 s when adjustable), or at rest. Aimed at the target and at points short of it; one
+  -- long flight gives every fuse, and each kept fuse is flown again as itself.
+  local SHORT = {0, 25, 50, 90, 140}
+  SOLVER.register("bounce", {solve = function(world, shooter, W, target, opt)
+    local out = {}
+    local dx, dz = target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z
+    local range = math.sqrt(dx * dx + dz * dz)
+    for _, power in ipairs(powers(W, {powerStep = opt.powerStep or 200})) do
+      for _, short in ipairs(SHORT) do
+        if short < range * 0.8 or short == 0 then
+          local k = range > 1 and short / range or 0
+          local to = {x = target.pos.x - dx * k, y = target.pos.y, z = target.pos.z - dz * k}
+          for _, sol in ipairs(BALL.aim(world, W, shooter.pos, to, BALL.speed(W, power))) do
+            local function add(f, fuse)
+              if f.how ~= "sea" and f.how ~= "lies" then
+                out[#out + 1] = {yaw = sol.yaw, pitch = sol.pitch, power = power, hold = BALL.hold(power), fuse = fuse,
+                  bounce = "low", t = f.t, pos = f.pos, how = f.how, slot = f.slot,
+                  bounces = #f.bounces, miss = shellMiss(W, f, target)}
+              end
+            end
+            if W.adjustableFuse then
+              local f = fly(world, W, shooter, sol, power, 5000)
+              local best, bestD
+              for fuse = 1, 5 do
+                if f.how ~= "sea" or fuse * 1000 < f.t then
+                  local d = PHYS.dist(CHAIN.posAt(f, fuse * 1000), target.pos)
+                  if not best or d < bestD then best, bestD = fuse, d end
+                end
+              end
+              if best and bestD < W.damageRadius + K.wormBlast + 40 then add(fly(world, W, shooter, sol, power, best * 1000), best) end
+            else
+              add(fly(world, W, shooter, sol, power), nil)
+            end
+          end
+        end
+      end
+    end
+    return out
+  end, refine = refine})
+
+  -- hitscan: a straight ray from the eye. `pellets` = shots of the turn that can be spent on this target.
+  SOLVER.register("hitscan", {solve = function(world, shooter, W, target, opt)
+    local o = {x = shooter.pos.x, y = shooter.pos.y + K.eye + W.yOff, z = shooter.pos.z}
+    local u, d = PHYS.norm(target.pos.x - o.x, body(target).y - o.y, target.pos.z - o.z)
+    local pitch = math.asin(u.y)
+    if d > W.range or pitch < W.aimMin or pitch > W.aimMax then return {} end
+    local hitSlot, hitD = target.slot, d
+    for _, w in ipairs(world.worms) do
+      if w.slot ~= shooter.slot and w.slot ~= target.slot then
+        local x, y, z = w.pos.x - o.x, w.pos.y + K.wormUp - o.y, w.pos.z - o.z
+        local along = x * u.x + y * u.y + z * u.z
+        local off2 = x * x + y * y + z * z - along * along
+        if along > 0 and along < hitD and off2 < (K.wormHit + W.radius) ^ 2 then hitSlot, hitD = w.slot, along end
+      end
+    end
+    local reach = math.max(0, hitD - K.wormHit)
+    local t = world.ray(o.x, o.y, o.z, o.x + u.x * reach, o.y + u.y * reach, o.z + u.z * reach)
+    local c = {yaw = math.atan(u.x, u.z), pitch = pitch, t = 0, shots = W.shots, slot = hitSlot}
+    if t then
+      c.how, c.slot = "land", nil
+      c.pos = {x = o.x + u.x * reach * t, y = o.y + u.y * reach * t, z = o.z + u.z * reach * t}
+    elseif hitSlot then
+      local w = PHYS.worm(world, hitSlot)
+      local at = w and w.pos or target.pos
+      c.how, c.pos = "worm", at
+      -- the first hit: full damage, pushed along the ray; later shots hit it again unless it drowns
+      local mag = (W.impulseRadius - K.gunPush) * W.impulse * K.falloff / math.max(1, W.impulseRadius)
+      local k = opt.knocks ~= 0 and BLAST.knock(world, at, u, mag, opt.knocks) or {drown = 0, fall = 0}
+      local later = (W.shots - 1) * (1 - k.drown)
+      if k.pos and later > 0 then
+        local e = k.pos
+        if world.ray(o.x, o.y, o.z, e.x, e.y + 10, e.z) then later = later * 0.3 end   -- it lands out of sight
+      end
+      c.rows = {{slot = hitSlot, damage = math.floor(W.damage * (1 + later) + 0.5), drown = k.drown, fall = math.floor(k.fall + 0.5),
+        push = {x = u.x * mag, y = u.y * mag, z = u.z * mag}}}
+    else
+      c.how, c.pos = "point", target.pos
+      c.rows = {}
+    end
+    c.miss = math.max(0, PHYS.dist(c.pos, target.pos) - (c.how == "worm" and 0 or K.wormHit))
+    return {c}
+  end})
+
+  -- melee: from right beside the target. MELEE: the hit sphere's forward and up offset, the push's pitch and the accuracy
+  -- meter's typical share of the full blow.
+  local MELEE = {
+    [1] = {fwd = 16, up = -8, pitch = 0.83},   -- bat (aimed 45..50 degrees; the push follows the aim)
+    [2] = {fwd = 4, up = 0, pitch = 1.222, sweep = 0},   -- fire punch (hits at 28, misses at 38)
+    [3] = {fwd = 20, up = 0, pitch = 0.524},   -- prod
+    [4] = {fwd = 0, up = 0, pitch = nil},      -- nails: no push
+  }
+  SOLVER.MELEE = MELEE
+  function SOLVER.meleeReach(W) local m = MELEE[W.melee] or MELEE[1]; return m.fwd + W.radius + (m.sweep or K.meleeSweep) + K.wormHit end
+  function SOLVER.meleeHits(W, from, yaw, at)
+    local m = MELEE[W.melee] or MELEE[1]
+    local fx, fz = math.sin(yaw), math.cos(yaw)
+    local cy = from.y + K.eye + W.yOff + m.up
+    local x, y, z = at.x - from.x, at.y + K.wormUp - cy, at.z - from.z
+    local along = x * fx + z * fz
+    local k = math.max(m.fwd, math.min(m.fwd + (m.sweep or K.meleeSweep), along))
+    local ox, oz = x - fx * k, z - fz * k
+    return ox * ox + y * y + oz * oz <= (W.radius + K.wormHit) ^ 2
+  end
+  SOLVER.register("melee", {solve = function(world, shooter, W, target, opt)
+    local yaw = math.atan(target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z)
+    if not SOLVER.meleeHits(W, shooter.pos, yaw, target.pos) then return {} end
+    local m = MELEE[W.melee] or MELEE[1]
+    local c = {yaw = yaw, t = 0, how = "worm", slot = target.slot, pos = target.pos, miss = 0}
+    local pitch = m.pitch
+    if pitch and W.aimed and W.aimMax > W.aimMin then pitch = (W.aimMin + W.aimMax) / 2 end
+    c.pitch = W.aimed and pitch or nil
+    local k = {drown = 0, fall = 0}
+    local push
+    if pitch and W.impulse > 0 then
+      local u = PHYS.dir(yaw, pitch)
+      push = {x = u.x * W.impulse, y = u.y * W.impulse, z = u.z * W.impulse}
+      if opt.knocks ~= 0 then k = BLAST.knock(world, target.pos, u, W.impulse, 1, true) end
+    end
+    c.rows = {{slot = target.slot, damage = W.damage, drown = k.drown, fall = k.fall, push = push, lands = k.pos}}
+    return {c}
+  end})
+
+  -- A landmine turns out, at random and only when it goes off, plain, a cluster (25 plus five bomblets, about 5 more on a
+  -- worm beside it) or a kicker (hardly hurts, throws far): 3, 5 and 2 of 10 in the lab. Effects are the mean.
+  function SOLVER.mineKinds(W)
+    local third = 1 / 3
+    return {
+      {damage = W.damage, damageRadius = W.damageRadius, impulse = W.impulse, impulseRadius = W.impulseRadius,
+        impulseOffset = W.impulseOffset, land = W.land, share = third},
+      {damage = 30, damageRadius = 58, impulse = 0.21, impulseRadius = 85, impulseOffset = W.impulseOffset, land = 40, share = third},
+      {damage = 12, damageRadius = 22.4, impulse = 0.5, impulseRadius = 200, impulseOffset = W.impulseOffset, land = 16, share = third},
+    }
+  end
+
+  -- placed: dropped at the feet, rolls to rest, goes off later (Dynamite) or when a worm comes near (Landmine). The
+  -- shooter must be out of the blast by then; `safe` is how far from the blast that is.
+  SOLVER.register("placed", {solve = function(world, shooter, W, target, opt)
+    local yaw = math.atan(target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z)
+    local p, v = BALL.launch(W, shooter.pos, yaw, 0, 0)
+    local mine = W.arming > 0
+    local f = CHAIN.fly(world, W, p, v, {shooter = shooter.slot})
+    if f.how == "sea" then return {} end
+    local c = {yaw = yaw, pitch = 0, t = f.t, pos = f.pos, how = mine and "mine" or "expiry",
+      safe = math.max(W.damageRadius + K.wormBlast, W.impulseRadius), arms = mine and W.courtesy or nil, trigger = mine and W.arming or nil,
+      miss = math.max(0, PHYS.dist(f.pos, target.pos) - (mine and W.arming or K.wormBlast))}
+    return {c}
+  end})
+
+  -- sentry: needs near-level ground at five points ahead (table 0x91f9cc); shoots what it can see between its ranges.
+  local SENTRY = {{0, 26}, {-10, 16}, {10, 16}, {-10, 36}, {10, 36}}
+  SOLVER.register("sentry", {solve = function(world, shooter, W, target, opt)
+    local base = math.atan(target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z)
+    local out = {}
+    for _, turn in ipairs{0, 0.6, -0.6, 1.2, -1.2} do
+      local yaw = base + turn
+      local fx, fz = math.sin(yaw), math.cos(yaw)
+      local ok, top = true, nil
+      for _, q in ipairs(SENTRY) do
+        local x, z = shooter.pos.x + fz * q[1] + fx * q[2], shooter.pos.z - fx * q[1] + fz * q[2]
+        local t, _, ny = world.ray(x, shooter.pos.y + 20, z, x, shooter.pos.y - 25, z)
+        if not t or t <= 0 or ny < 0.7071 then ok = false break end
+        if q[1] == 0 then top = {x = x, y = shooter.pos.y + 20 - 45 * t, z = z} end
+      end
+      if ok then
+        local d = PHYS.dist(top, target.pos)
+        local seen = d >= W.rangeMin and d <= W.rangeMax
+          and not world.ray(top.x, top.y + 15, top.z, target.pos.x, target.pos.y + 8, target.pos.z)
+        if seen then
+          out[#out + 1] = {yaw = yaw, pitch = 0, t = 0, pos = top, how = "sentry", miss = 0, rows = {}, shotDamage = W.shotDamage,
+            range = d}
+          break
+        end
+      end
+    end
+    return out
+  end})
 end
 
 -- ==== src/90_main.lua ====
