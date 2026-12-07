@@ -6,7 +6,7 @@
   "authors": [
     "Melange"
   ],
-  "description": "The lobby rules panel: pick a mode and edit the scheme, weapons and mode settings in a themed in-game panel, in local games and network lobbies. Peers see the host's rules read-only. Needs Melange 0.19.",
+  "description": "The lobby rules panel: pick a mode and edit the scheme, weapons and mode settings in a themed in-game panel, in local games and network lobbies. Peers see the host's rules read-only. Needs Melange 0.18.",
   "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/landsraad",
   "kind": "client-only",
   "melange": {
