@@ -1,3 +1,9 @@
+## 1.2.0
+
+- For computer players (Melange 0.21 and an AI plugin): Caldera's mine factory is declared as a hazard, and each match on
+  Caldera tells the next turn that can bring a volley.
+- Nothing changes in play, and Foldspace still needs only Melange 0.15.0.
+
 ## 1.1.0
 
 Foldspace's second map, Dustcrown. Needs Melange 0.15.0 or later (it was 0.14.0).

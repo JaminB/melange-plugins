@@ -239,6 +239,17 @@ def build_copy(slug: str, pack: Path, xomtool: str) -> tuple[dict[str, bytes], d
     return files, level, facts
 
 
+def keep_own_sim(slug: str, entry: dict, level: dict, files: dict[str, bytes], mod: Path = MOD) -> None:
+    """maps.json "ownSim": the map's level script is written here (mod/sim/<slug>.lua), not in the pack: a sync keeps it."""
+    if not entry.get("ownSim"):
+        return
+    rel = f"sim/{slug}.lua"
+    if level.get("sim"):
+        die(f"{slug}: the pack now has a level script, but tools/maps.json says ownSim: merge the two by hand")
+    level["sim"] = rel
+    files[rel] = (mod / rel).read_bytes()
+
+
 def spice_with(spice: dict, slug: str, level: dict, files: dict[str, bytes]) -> dict:
     out = dict(spice)
     levels = [lv for lv in spice.get("levels", []) if lv.get("slug") != slug] + [level]
@@ -292,6 +303,7 @@ def cmd_sync(args) -> int:
     src = source_record(pack, melange)
     xomtool = find_xomtool(args.xomtool, melange)
     files, level, facts = build_copy(args.map, pack, xomtool)
+    keep_own_sim(args.map, maps[args.map], level, files)
 
     spice = load_json(MOD / "spice.json")
     ours, theirs = spice["melange"]["range"], facts["packRange"]

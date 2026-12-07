@@ -13,7 +13,8 @@ plugins/foldspace/
     spice.json                                   one `levels` entry and the mesh banks of every map
     maps/<map>/<map>.ergpatch.json               the map's Erg patch (its edits against a stock base level)
     assets/meshes/<map>/foldspace.<map>.xom      the map's mesh bank: all its meshes (rocks and the like) in ONE bank
-    sim/<map>.lua                                a level script, if the map has one (Caldera has none)
+    sim/<map>.lua                                a level script, if the map has one (with "ownSim" in maps.json
+                                               it is written here and a sync keeps it: Caldera)
   tools/
     maps.json        each map's pack folder inside the Melange checkout
     maps.lock.json   written by sync_map.py: the Melange commit and branch each copy came from, and the source hashes

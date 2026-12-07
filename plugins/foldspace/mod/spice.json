@@ -1,7 +1,7 @@
 {
   "spiceVersion": 1,
   "id": "foldspace",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Foldspace",
   "authors": [
     "Melange"
@@ -18,13 +18,20 @@
   },
   "dependencies": [],
   "conflicts": [],
+  "entry": {
+    "sim": "sim/main.lua"
+  },
+  "messages": [
+    "Foldspace.Mines"
+  ],
   "levels": [
     {
       "slug": "caldera",
       "title": "Caldera",
       "type": "multi",
       "chunk": true,
-      "source": "maps/caldera/caldera.ergpatch.json"
+      "source": "maps/caldera/caldera.ergpatch.json",
+      "sim": "sim/caldera.lua"
     },
     {
       "slug": "dustcrown",
@@ -45,5 +52,28 @@
       "file": "assets/meshes/dustcrown/foldspace.dustcrown.xom"
     }
   ],
-  "settings": []
+  "settings": [],
+  "ai": {
+    "version": 1,
+    "levels": {
+      "caldera": {
+        "hazards": [
+          {
+            "kind": "mine-factory",
+            "note": "foldspace.mines",
+            "launchers": [[446, 1280, -170], [170, 1360, 448], [-176, 1340, 394], [192, 1200, -428]],
+            "minRange": 400,
+            "maxRange": 2300,
+            "volley": 4,
+            "mineTarget": 24,
+            "idleTurns": 3,
+            "castles": [[652, -1456], [1424, 816], [-1538, 634], [-1510, -624]],
+            "castleShare": 0.25,
+            "castleScatter": 240,
+            "advice": "The crater throws up to 4 mines at a turn start. They keep off the trails; a quarter land at the castles."
+          }
+        ]
+      }
+    }
+  }
 }

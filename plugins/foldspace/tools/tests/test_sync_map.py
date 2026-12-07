@@ -115,6 +115,21 @@ class VerifyBanks(unittest.TestCase):
         self.assertEqual(self.names(data), {"foldspace.caldera_Basalt_Rock", "foldspace.caldera_Basalt"})
 
 
+class OwnSim(unittest.TestCase):
+    def test_a_sync_keeps_a_hand_written_level_script(self):
+        level, files = {"slug": "caldera"}, {}
+        sync_map.keep_own_sim("caldera", {"ownSim": True}, level, files)
+        self.assertEqual(level["sim"], "sim/caldera.lua")
+        self.assertEqual(files["sim/caldera.lua"], (sync_map.MOD / "sim/caldera.lua").read_bytes())
+
+    def test_only_when_asked_and_never_over_a_pack_script(self):
+        level, files = {"slug": "dustcrown"}, {}
+        sync_map.keep_own_sim("dustcrown", {}, level, files)
+        self.assertEqual((level, files), ({"slug": "dustcrown"}, {}))
+        with self.assertRaises(SystemExit):
+            sync_map.keep_own_sim("caldera", {"ownSim": True}, {"sim": "sim/x.lua"}, {})
+
+
 class Committed(unittest.TestCase):
     def test_committed_plugin_verifies(self):
         self.assertEqual(sync_map.verify(), [])
