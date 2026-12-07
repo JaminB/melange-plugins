@@ -1,0 +1,124 @@
+-- MOVE: where a worm can act from. The planner asks MOVE.provider for stances; mentat-move, mentat-rope and mentat-flight put
+-- better ones in with MOVE.set. This first one stands still or walks (and jumps, where the level may) along the nav graph.
+--
+--   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
+--            "here" comes first. id names it across two runs of the same decision.
+--   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
+-- Neither may use a land query (the work budget is for the shots).
+do
+  local PICK = 20        -- a crate is taken from this close
+  local FLOOR = 8        -- a route stays this far over the water
+
+  local function allowances(world, lv)
+    return {jump = lv.movement.jump, backflip = lv.movement.backflip, floor = world.water + FLOOR}
+  end
+  local function at(g, node)
+    local n = g.nodes[node]
+    return PHYS.v(n[1], n[2], n[3])
+  end
+  local function canWalk(me) return not me.anchored and (me.walk == nil or me.walk > 0) end
+
+  function MOVE.walk(world, lv)
+    local me, g = world.me, world.nav
+    local out = {{id = "here", kind = "here", pos = me.pos, ms = 0, dist = 0}}
+    local want = lv.search.stances
+    local maxMs = world.turnMs - lv.movement.reserveSec * 1000
+    if world.clock then maxMs = math.min(maxMs, world.clock / 3) end
+    if not g or want <= 0 or not canWalk(me) or maxMs <= 0 then return out end
+    local start = NAV.nearest(g, me.pos, world.pause)
+    if not start then return out end
+    out[1].node = start
+    local o = allowances(world, lv)
+    o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 300
+    local R = NAV.reach(g, start, o, world.pause)
+    local used = {[start] = true}
+    local function add(node, crate)
+      if used[node] or #out > want then return end
+      used[node] = true
+      out[#out + 1] = {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
+        path = NAV.path(R, node), crate = crate}
+    end
+    -- the reachable node, level with pos, whose far(distance) is the smallest under the limit
+    local function nearest(pos, up, limit, far)
+      local best, bestD = nil, limit
+      for i, node in ipairs(R.order) do
+        local n = g.nodes[node]
+        local d = far(math.sqrt((n[1] - pos.x) ^ 2 + (n[3] - pos.z) ^ 2))
+        if d < bestD and math.abs(n[2] - pos.y) < up then best, bestD = node, d end
+        if i % 60 == 0 then world.pause(1) end
+      end
+      return best
+    end
+    -- at each crate, beside each enemy (a third of the stances), then spread out over the rest
+    for ci, c in ipairs(world.crates) do
+      local node = nearest(c.pos, 20, PICK, function(d) return d end)
+      if node then add(node, ci) end
+    end
+    local beside = 0
+    for _, e in ipairs(world.enemies) do
+      if beside * 3 >= want then break end
+      if PHYS.dist(e.pos, me.pos) < o.maxDist + 40 then
+        local node = nearest(e.pos, 12, 10, function(d) return math.abs(d - 18) end)
+        if node then
+          add(node)
+          beside = beside + 1
+        end
+      end
+    end
+    for _, gap in ipairs{4, 2.5, 1.5} do
+      local far = (gap * g.cell) ^ 2
+      for i, node in ipairs(R.order) do
+        if #out > want then break end
+        local n, ok = g.nodes[node], true
+        for _, s in ipairs(out) do
+          if (s.pos.x - n[1]) ^ 2 + (s.pos.z - n[3]) ^ 2 < far then
+            ok = false
+            break
+          end
+        end
+        if ok then add(node) end
+        if i % 10 == 0 then world.pause(1) end
+      end
+    end
+    return out
+  end
+
+  MOVE.provider = MOVE.walk
+  function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
+
+  local function retreats(world, lv, stance, ms)
+    local g = world.nav
+    if not g or ms <= 0 or not canWalk(world.me) then return {} end
+    local start = stance.node or NAV.nearest(g, stance.pos, world.pause)
+    if not start then return {} end
+    local o = allowances(world, lv)
+    o.maxMs, o.max = ms, 120
+    local R = NAV.reach(g, start, o, world.pause)
+    local out = {}
+    for i = #R.order, 2, -1 do
+      local node = R.order[i]
+      local p, ok = at(g, node), true
+      for _, s in ipairs(out) do
+        if PHYS.dist(s.pos, p) < 2 * g.cell then
+          ok = false
+          break
+        end
+      end
+      if ok then
+        out[#out + 1] = {id = "r" .. node, kind = "walk", node = node, pos = p, ms = R.ms[node], dist = R.dist[node],
+          path = NAV.path(R, node)}
+        if #out >= 6 then break end
+      end
+    end
+    world.pause(2)
+    return out
+  end
+
+  function MOVE.retreats(world, lv, stance, ms)     -- worked out once per stance and time
+    local cache = world.retreats or {}
+    world.retreats = cache
+    local key = stance.id .. "/" .. ms
+    cache[key] = cache[key] or retreats(world, lv, stance, ms)
+    return cache[key]
+  end
+end

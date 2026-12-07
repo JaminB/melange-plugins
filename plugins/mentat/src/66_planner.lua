@@ -1,0 +1,511 @@
+-- PLAN: chooses what a worm does this turn.
+--
+--   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
+--                                      rules names of the team's last items), work (instead of the level's)
+--
+-- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
+-- level, persona and seed give the same plan at any frame rate.
+--
+--   plan = {kind = "attack" | "move" | "skip" | "pass", level, persona, seed, work, stance, score, ...
+--     attack: item (weapon name), key (its rules name), family, target {id, slot, pos}, option (the family's own: yaw, pitch,
+--             hold, fuse...), retreat (a stance, or nil), rows (what it expects), try (KNOW.markTried it once it is played)
+--     move:   walk to the stance and end the turn there. skip: Skip Go. pass: let the turn run out
+--     ranked: the best plans it knew, {item, target, stance, score, value}; why: how it chose}
+--
+-- The search, inside the budget:
+--   1. every item against every target: what it could be worth there (no land query)
+--   2. from the most promising on, best first: places to aim at, shots, and precisely what the best of those do
+--   3. the level's choice among the best of each item and target; before it, God checks what the enemy can answer
+do
+  local GOD = 0.85                 -- the search's share of God's budget; the rest is for the enemy's answer
+  local MAX_TARGETS, KNOCKS = 12, 6
+  local SHOTS = 4                  -- shots kept of one aim
+  local COVER, PROMISE = 0.15, 0.25     -- how fast the search learns from shots that came to less (luck)
+  local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
+
+  -- ------------------------------------------------------------ the context of one decision
+  local function items(ctx)
+    local world, lv, out = ctx.world, ctx.lv, {}
+    local aw = lv.awareness
+    if not KNOW.items then KNOW.build() end
+    for _, name in ipairs(KNOW.order) do
+      local k = KNOW.items[name]
+      local n = world.ammo[name] or 0
+      local model, family = FAMILY.of(k)
+      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" then
+        local own = not k.clone or aw.derived or (k.hint and aw.hints)
+        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
+        if W then
+          local prior = (lv.prior.item[k.share] or 1) * (lv.prior.family[k.family] or 1)
+          local item = {k = k, name = name, W = W, model = model, family = family, index = #out + 1}
+          item.worth = math.max(0.01, prior) * lv.weights.attack / 2 * LEARN.multiplier(k)
+          if ctx.recent[k.share] then item.worth = item.worth * (1 - 0.5 * math.min(1, lv.weights.variety)) end
+          item.cost = n > 0 and SCORE.C.ammo / math.min(3, n) or 0
+          local rt = k.desc and k.desc.turn and k.desc.turn.retreatMs
+          item.retreatMs = type(rt) == "number" and rt > 0 and rt or nil
+          local once = k.hint and k.hint.once
+          if once and once.effect == "kill" and aw.hints and KNOW.onceLeft(k, world.team) then item.execute = aw.mechanics end
+          out[#out + 1] = item
+        end
+        world.pause(2)
+      end
+    end
+    return out
+  end
+
+  local function context(world, o)
+    local lv = assert(LEVELS.get(o.level), "no such level")
+    local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
+      nearest = {}, targets = {}, tried = 0, rings = {}}
+    ctx.style = o.style or PERSONAS.style(o.persona)
+    for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
+    for _, w in ipairs(world.worms) do
+      ctx.bySlot[w.slot] = w
+      ctx.range[w.slot] = PHYS.dist(w.pos, world.me.pos)
+    end
+    for i, e in ipairs(world.enemies) do ctx.nearest[i] = e end
+    table.sort(ctx.nearest, function(a, b)
+      if ctx.range[a.slot] ~= ctx.range[b.slot] then return ctx.range[a.slot] < ctx.range[b.slot] end
+      return a.slot < b.slot
+    end)
+    for i = 1, math.min(#ctx.nearest, MAX_TARGETS) do
+      local e = ctx.nearest[i]
+      ctx.targets[i] = {id = "w" .. e.slot, slot = e.slot, pos = e.pos}
+    end
+    return ctx
+  end
+
+  local function targetsOf(ctx, item) return item.model.targets and item.model.targets(ctx, item) or ctx.targets end
+
+  -- fn() with the worm standing at the stance. Returns false when the budget ran out in it.
+  local function standing(ctx, stance, fn)
+    local me = ctx.me
+    local home = me.pos
+    me.pos = stance.pos
+    local ok, err = pcall(fn)
+    me.pos = home
+    if ok then return true end
+    if err == PHYS.SPENT then return false end
+    error(err, 0)
+  end
+
+  -- One option as a candidate. guess: see SCORE.effect.
+  local function weigh(ctx, stance, item, target, option, knocks, guess)
+    local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
+    rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
+    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
+      score = v + stance.worth}
+  end
+
+  local function byScore(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.order < b.order
+  end
+  local function byValue(a, b)
+    if a.value ~= b.value then return a.value > b.value end
+    if (a.try or false) ~= (b.try or false) then return a.try or false end
+    return a.order < b.order
+  end
+
+  -- ------------------------------------------------------------ 1. what there is to try
+  local function pairsOf(ctx)
+    local out = {}
+    for _, item in ipairs(ctx.items) do
+      for ti, target in ipairs(targetsOf(ctx, item)) do
+        local est = item.model.estimate(ctx, item, target)
+        if est and est > 0 then out[#out + 1] = {item = item, target = target, est = est, order = item.index * 100 + ti} end
+        ctx.world.pause(1)
+      end
+    end
+    table.sort(out, function(a, b)
+      if a.est ~= b.est then return a.est > b.est end
+      return a.order < b.order
+    end)
+    ctx.world.pause(4)
+    return out
+  end
+
+  -- A queue of things with a value v, the highest first (the oldest of equals).
+  local function queue()
+    local q, heap, n, order = {}, {}, 0, 0
+    local function before(a, b)
+      if a.v ~= b.v then return a.v > b.v end
+      return a.order < b.order
+    end
+    function q.push(e)
+      n, order = n + 1, order + 1
+      e.order = e.order or order
+      local i = n
+      while i > 1 and before(e, heap[i // 2]) do
+        heap[i] = heap[i // 2]
+        i = i // 2
+      end
+      heap[i] = e
+    end
+    function q.pop()
+      if n == 0 then return nil end
+      local top, e = heap[1], heap[n]
+      heap[n] = nil
+      n = n - 1
+      local i = 1
+      while 2 * i <= n do
+        local c = 2 * i
+        if c < n and before(heap[c + 1], heap[c]) then c = c + 1 end
+        if before(e, heap[c]) then break end
+        heap[i] = heap[c]
+        i = c
+      end
+      if n > 0 then heap[i] = e end
+      return top
+    end
+    return q
+  end
+
+  -- ------------------------------------------------------------ 2. the search
+  -- One queue holds every idea, at what it looks to be worth so far. The best is taken out, looked into one step further, and
+  -- what comes of it put back: an item and target -> a place to aim at, from each stance -> shots -> a shot flown as the engine
+  -- will -> the same with the victims' flights, which is final.
+  local function search(ctx, share)
+    local world = ctx.world
+    local limit, from = world.limit, world.work
+    local q, known, best = queue(), {}, 0
+    local list = pairsOf(ctx)
+    ctx.pairs = #list
+    local here = ctx.stances[1]
+    for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
+    world.pause(2)
+
+    local function aims(e)
+      local look = e.item.model.look
+      for _, a in ipairs(look and look(ctx, e.item, e.target) or {{e.target, e.est}}) do
+        for _, s in ipairs(ctx.stances) do q.push{item = e.item, target = a[1], stance = s, v = a[2] + s.worth, promise = a[2] + s.worth} end
+        world.pause(1)
+      end
+    end
+    -- What became of earlier shots at a target, as a share of what they promised: from the same stance (it may be in cover),
+    -- and with the same item (the place looked better than it is).
+    local luck = {}
+    local function keys(e)
+      local t = tostring(e.target.slot or e.target.id)
+      return t .. e.stance.id, t .. e.item.name
+    end
+    local function learn(e, share)
+      local a, b = keys(e)
+      share = math.max(0, math.min(1, share))
+      luck[a] = (luck[a] or 1) + (share - (luck[a] or 1)) * COVER
+      luck[b] = (luck[b] or 1) + (share - (luck[b] or 1)) * PROMISE
+    end
+    local function hope(e)
+      local a, b = keys(e)
+      return e.promise * (luck[a] or 1) * (luck[b] or 1)
+    end
+    local function shots(e)
+      ctx.tried = ctx.tried + 1
+      local top = {}
+      for i, o in ipairs(e.item.model.solve(ctx, e.stance, e.item, e.target, "scan")) do
+        local c = weigh(ctx, e.stance, e.item, e.target, o, "glance")
+        c.order = i
+        if c.gain > 0.5 then top[#top + 1] = c end
+      end
+      table.sort(top, byScore)
+      learn(e, top[1] and top[1].score / e.promise or 0)
+      for i = 1, math.min(SHOTS, #top) do
+        local c = top[i]
+        known[#known + 1] = c
+        c.order = #known
+        q.push{c = c, v = c.score}
+      end
+      world.pause(1)
+    end
+    local function further(e)
+      local c = e.c
+      local d
+      if not c.flown then
+        local o = c.item.model.solve(ctx, c.stance, c.item, c.target, "full", c.option)[1]
+        d = o and weigh(ctx, c.stance, c.item, c.target, o, "glance")
+        if d then d.flown = true end
+      else
+        d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
+        d.full = true
+        best = math.max(best, d.score)
+      end
+      if not d or d.gain <= 0.5 then
+        c.gain = 0        -- it turned out to do nothing
+        return
+      end
+      d.order = c.order
+      known[c.order] = d
+      if not d.full then q.push{c = d, v = d.score} end
+    end
+
+    while world.work - from < (limit - from) * share do
+      local e = q.pop()
+      while e and e.stance do     -- an aim, at what is left of its promise by now
+        local v = hope(e)
+        if v >= e.v - 1 then break end
+        e.v, e.order = v, nil
+        q.push(e)
+        e = q.pop()
+        world.pause(0.4)
+      end
+      if not e or e.v < best * STOP then break end
+      world.did(1)
+      local step = e.c and further or e.stance and shots or aims
+      if not standing(ctx, (e.c or e).stance or here, function() step(e) end) then break end
+    end
+
+    local out = {}
+    for _, c in ipairs(known) do
+      if c.gain > 0.5 then out[#out + 1] = c end
+    end
+    table.sort(out, function(a, b)
+      if a.full ~= b.full then return a.full or false end   -- what was never checked comes after what was
+      return byScore(a, b)
+    end)
+    world.pause(4)
+    return out
+  end
+
+  -- ------------------------------------------------------------ 3. the choice
+  -- The best plan of each item and target, with what the level's awareness lets it count for, best first.
+  local function choices(ctx, found)
+    local out, seen, known = {}, {}, 0
+    for _, c in ipairs(found) do
+      local k = c.item.k
+      if not k.clone or (k.hint and ctx.lv.awareness.hints) then known = math.max(known, c.score) end
+    end
+    for _, c in ipairs(found) do
+      local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
+      if not seen[key] and c.score > 0 then
+        seen[key] = true
+        local v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known)
+        if v then
+          c.value, c.try = v, try == "try"
+          out[#out + 1] = c
+        end
+      end
+    end
+    for _, s in ipairs(ctx.stances) do     -- a crate alone can be worth the turn
+      if s.crate and s.worth > 0 then
+        out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
+      end
+    end
+    table.sort(out, byValue)
+    return out
+  end
+
+  -- A level's pick from a list, best first: the softmax at its temperature (a share of the best plan's value), or at 0 the
+  -- best, with the style tie-break. rnd() is in [0, 1).
+  function PLAN.pick(lv, list, rnd)
+    local best = list[1]
+    if not best then return nil end
+    local tau = lv.choice.temperature
+    if tau > 0 then
+      local T, sum, p = tau * math.max(best.value, 10), 0, {}
+      for i, c in ipairs(list) do
+        p[i] = math.exp((c.value - best.value) / T)
+        sum = sum + p[i]
+      end
+      local x = rnd() * sum
+      for i, c in ipairs(list) do
+        x = x - p[i]
+        if x < 0 then return c, "softmax " .. i .. " of " .. #list end
+      end
+      return best, "softmax"
+    end
+    if best.try then return best, "try" end
+    local pick, flash = best, SCORE.flash(best)
+    if lv.choice.styleMargin > 0 then
+      for _, c in ipairs(list) do
+        if c.value < best.value - math.abs(best.value) * lv.choice.styleMargin then break end
+        local f = SCORE.flash(c)
+        if f > flash then pick, flash = c, f end
+      end
+    end
+    return pick, pick == best and "best" or "style"
+  end
+
+  -- God's look one turn ahead: what an enemy's plain shell could do to this worm at a spot, in points.
+  local function threat(ctx, pos, dead)
+    local world, W, x, n = ctx.world, ctx.shell, 0, 0
+    local me, home = ctx.me, ctx.me.pos
+    me.pos = pos
+    for _, e in ipairs(ctx.nearest) do
+      if not dead[e.slot] then
+        n = n + 1
+        if n > 2 then break end
+        local s = SOLVER.solve(world, {slot = e.slot, pos = e.pos, side = e.side}, W, {slot = me.slot, pos = pos},
+          {powerStep = 300, keep = 1, plain = true})[1]
+        if s and s.miss < W.damageRadius then
+          for _, r in ipairs(SOLVER.effects(world, W, s, 2)) do
+            if r.slot == me.slot then
+              local d = math.min(me.health, r.damage + r.fall)
+              local pk = d >= me.health and 1 or r.drown
+              x = math.max(x, pk * (me.health + SCORE.C.kill) + (1 - pk) * d)
+            end
+          end
+        end
+      end
+    end
+    me.pos = home
+    return x * 0.5
+  end
+
+  -- Re-ranks the first plans by what the enemy can answer, and finds where each is best sat out.
+  local CHECKED, SPOTS = 3, 4
+  local function answer(ctx, list)
+    standing(ctx, ctx.stances[1], function()
+      for i = 1, math.min(CHECKED, #list) do
+        local c = list[i]
+        if c.kind == "attack" then
+          local dead, spots = {}, {}
+          for _, r in ipairs(c.rows) do
+            local w = ctx.bySlot[r.slot]
+            if r.drown > 0.5 or (w and r.damage + r.fall >= w.health) then dead[r.slot] = true end
+          end
+          if c.option.retreat then
+            spots[1] = c.option.retreat
+          else
+            spots = MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)
+            table.insert(spots, 1, {pos = c.stance.pos})
+          end
+          for j = 1, math.min(SPOTS, #spots) do
+            local s = spots[j]
+            local t = threat(ctx, s.pos, dead) + (ctx.world.line and s.pos.y < ctx.world.line and SCORE.C.line or 0)
+            if not c.threat or t < c.threat - 1 then c.threat, c.safe = t, s.id and s or nil end
+            if c.threat <= 0 then break end
+          end
+        end
+      end
+    end)
+    -- a plan nobody checked counts as the checked ones did on average, so it does not pass them for that alone
+    local sum, n = 0, 0
+    for _, c in ipairs(list) do
+      if c.threat then sum, n = sum + c.threat, n + 1 end
+    end
+    for _, c in ipairs(list) do c.value = c.value - (c.threat or n > 0 and sum / n or 0) end
+    table.sort(list, byValue)
+  end
+
+  -- Where a worm waits after its shot: what the plan needs, what God found, or away from the nearest enemy.
+  local function retreat(ctx, c)
+    if c.option.retreat or c.safe then return c.option.retreat or c.safe end
+    local e = ctx.nearest[1]
+    if c.threat or ctx.lv.weights.retreatDefensive <= 0 or not e then return nil end
+    local best, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
+    for _, r in ipairs(MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)) do
+      local d = PHYS.dist(r.pos, e.pos)
+      if d > bestD and (not ctx.world.line or r.pos.y >= ctx.world.line) then best, bestD = r, d end
+    end
+    return best
+  end
+
+  -- Nothing to attack with or at: to the best place, the nearer to an enemy the better; else Skip Go; else wait.
+  local function fallback(ctx)
+    local e = ctx.nearest[1]
+    local best, bestV
+    for _, s in ipairs(ctx.stances) do
+      local v = s.worth - (e and PHYS.dist(s.pos, e.pos) / 20 or 0)
+      if not bestV or v > bestV then best, bestV = s, v end
+    end
+    local kind = best.kind ~= "here" and "move" or (ctx.world.ammo.kUtilitySkipGo or 0) ~= 0 and "skip" or "pass"
+    return {kind = kind, stance = best, score = 0, why = "nothing to attack"}
+  end
+
+  -- The context with its items and stances, ready to search.
+  local function prepare(world, o)
+    local ctx = context(world, o)
+    world.limit = o.work or ctx.lv.search.workUnits
+    ctx.items = items(ctx)
+    ctx.shell = PHYS.weapon("kWeaponBazooka")
+    ctx.stances = MOVE.provider(world, ctx.lv)
+    for i, s in ipairs(ctx.stances) do s.index, s.worth = i, -s.ms * SCORE.C.walk end
+    standing(ctx, ctx.stances[1], function()
+      for _, s in ipairs(ctx.stances) do s.worth = SCORE.place(ctx, s) end
+      for i, t in ipairs(ctx.nearest) do
+        if i <= MAX_TARGETS then t.soak = SCORE.soak(world, t) end
+      end
+    end)
+    table.sort(ctx.stances, function(a, b)
+      if a.worth ~= b.worth then return a.worth > b.worth end
+      return a.index < b.index
+    end)
+    world.pause(2)
+    return ctx
+  end
+
+  function PLAN.decide(world, o)
+    local ctx = prepare(world, o)
+    local lv = ctx.lv
+    local god = lv.search.threatCheck and ctx.shell ~= nil
+    local found = search(ctx, god and GOD or 1)
+    local list = choices(ctx, found)
+    if god and #list > 0 then answer(ctx, list) end
+    local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
+    local plan
+    if c then
+      plan = {kind = c.kind, stance = c.stance, score = c.score, value = c.value, why = why}
+      if c.kind == "attack" then
+        plan.item, plan.key, plan.family = c.item.name, c.item.k.share, c.item.family
+        plan.target, plan.option, plan.rows, plan.try, plan.full = c.target, c.option, c.rows, c.try, c.full
+        plan.retreat, plan.threat = retreat(ctx, c), c.threat
+      end
+    else
+      plan = fallback(ctx)
+    end
+    plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
+    plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
+    plan.ranked = {}
+    for i = 1, math.min(6, #list) do
+      local x = list[i]
+      plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
+        value = x.value}
+    end
+    if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
+    return plan
+  end
+
+  -- For the tests: every item, target, stance and charge, precisely. Returns the best candidate (nil: none) and the context.
+  function PLAN.exhaustive(world, o)
+    o.work = math.huge
+    local ctx = prepare(world, o)
+    local best
+    for _, stance in ipairs(ctx.stances) do
+      standing(ctx, stance, function()
+        for _, item in ipairs(ctx.items) do
+          for _, target in ipairs(targetsOf(ctx, item)) do
+            for _, option in ipairs(item.model.solve(ctx, stance, item, target, "all")) do
+              local c = weigh(ctx, stance, item, target, option, KNOCKS)
+              if c.gain > 0.5 and (not best or c.score > best.score) then best = c end
+            end
+          end
+        end
+      end)
+    end
+    return best, ctx
+  end
+
+  -- A candidate's score again, precisely.
+  function PLAN.reweigh(ctx, c, knocks)
+    local d
+    ctx.world.limit = math.huge
+    standing(ctx, c.stance, function()
+      local o = c.option
+      if not c.full and SOLVER.families[o.family] then
+        SOLVER.refine(ctx.world, {slot = ctx.me.slot, pos = c.stance.pos, side = ctx.world.side}, c.item.W, c.target, o)
+      end
+      d = weigh(ctx, c.stance, c.item, c.target, o, knocks or KNOCKS)
+    end)
+    return d
+  end
+
+  -- A plan in one line: the log, and the tests' way to compare two.
+  function PLAN.text(p)
+    local o = p.option or {}
+    local function n(x, f) return x and string.format(f or "%.4f", x) or "-" end
+    return string.format("%s %s %s from %s yaw %s pitch %s hold %s fuse %s retreat %s score %s (%s)", p.kind, p.item or "-",
+      p.target and p.target.id or "-", p.stance and p.stance.id or "-", n(o.yaw), n(o.pitch), n(o.hold, "%.0f"), n(o.fuse, "%.0f"),
+      p.retreat and p.retreat.id or "-", n(p.score, "%.3f"), tostring(p.why))
+  end
+end

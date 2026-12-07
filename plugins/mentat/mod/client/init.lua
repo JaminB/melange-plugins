@@ -5,6 +5,7 @@
 local U, LEVELS, PERSONAS, CATALOG, MAIN = {}, {}, {}, {}, {}
 local ADAPT, KNOW, LEARN = {}, {}, {}
 local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
+local RAND, NAV, WORLD, MOVE, FAMILY, SCORE, PLAN, THINK = {}, {}, {}, {}, {}, {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -15,7 +16,8 @@ end
 if wum._mentatTest then
   wum._mentatTest.ns = {U = U, LEVELS = LEVELS, PERSONAS = PERSONAS, CATALOG = CATALOG, MAIN = MAIN,
     ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN,
-    PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER}
+    PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER,
+    RAND = RAND, NAV = NAV, WORLD = WORLD, MOVE = MOVE, FAMILY = FAMILY, SCORE = SCORE, PLAN = PLAN, THINK = THINK}
 end
 
 -- ==== mod/client/levels.lua ====
@@ -47,7 +49,8 @@ local LEVELS_DATA = (function()
 --               beforeFireSec (DelayBeforeFire), turnShare: the most of the turn time a wait may take (design).
 --   awareness   plugin content only (design): hints, derived (reads a clone's own fields), unknown ("never",
 --               "near-best", "try-once": what to do with a scripted clone nobody described), mechanics 0..1.
---   search      workUnits: the plan budget per decision, in candidates and sweeps, never in time (design); threatCheck;
+--   search      workUnits: the plan budget per decision, in candidates and land queries, never in time (design). stances: the
+--               places besides its own a worm thinks of acting from (design). threatCheck;
 --               strikeDirection (ConsidersStrikeThrustDirection).
 --   prior       family and item multipliers (Pref*); an item or family that is not listed is 1.
 return {
@@ -78,7 +81,7 @@ return {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
     },
     search = {
-      workUnits = 200, threatCheck = false, strikeDirection = false,
+      workUnits = 14000, stances = 4, threatCheck = false, strikeDirection = false,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -109,7 +112,7 @@ return {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
     },
     search = {
-      workUnits = 300, threatCheck = false, strikeDirection = false,
+      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = false,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -140,7 +143,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
     },
     search = {
-      workUnits = 500, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -171,7 +174,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
     },
     search = {
-      workUnits = 800, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 0.8, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
   },
@@ -202,7 +205,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,
     },
     search = {
-      workUnits = 1200, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
   },
@@ -215,7 +218,7 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      variety = 0, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
       move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
@@ -233,9 +236,9 @@ return {
       hints = true, derived = true, unknown = "try-once", mechanics = 1,
     },
     search = {
-      workUnits = 4000, threatCheck = true, strikeDirection = true,
+      workUnits = 14000, stances = 12, threatCheck = true, strikeDirection = true,
     },
-    prior = {family = {}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
+    prior = {family = {}, item = {}},
   },
 }
 end)()
@@ -377,7 +380,7 @@ do
     pacing = {thinkMedianSec = S, thinkSpread = num(0, 3), gapSec = S, beforeFireSec = S, turnShare = U01},
     awareness = {hints = BOOL, derived = BOOL, unknown = {t = "string", of = {never = true, ["near-best"] = true,
       ["try-once"] = true}}, mechanics = U01},
-    search = {workUnits = num(1, 1e6), threatCheck = BOOL, strikeDirection = BOOL},
+    search = {workUnits = num(1, 1e6), stances = num(0, 40), threatCheck = BOOL, strikeDirection = BOOL},
   }
   local TOP = {id = "string", seed = "string", fitted = "boolean", prior = "table"}
   LEVELS.COUNT, LEVELS.GOD = 6, 6
@@ -678,7 +681,7 @@ do
   PHYS.K = {
     eye = 15,              -- Worm.EyeLevelOffset: launches and gun rays start this far over the worm
     chargeMs = 1500,       -- Tweaks.MaxPowerUpTime
-    slice = 40,            -- land queries per frame of a search
+    slice = 110,           -- how much a search does in one frame (PHYS.queries)
     step = 20,             -- sim tick
     seaBelow = 5,          -- a payload sinks at Water.Level - 5
     slide = 60,            -- steps of 40 ms a landed worm's slide is followed for
@@ -747,7 +750,7 @@ do
     local m = G.match()
     if not m then return nil, "not in a match" end
     local wind = m.wind or {speed = 0, dir = 0}
-    local w = {work = 0, water = m.waterLevel or 0, gravity = (G.var("Gravity") or -0.00025) * (G.var("Low.Gravity.Multiplier") or 1),
+    local w = {water = m.waterLevel or 0, gravity = (G.var("Gravity") or -0.00025) * (G.var("Low.Gravity.Multiplier") or 1),
       slow = (G.var("Gravity.Slow") or -0.00015) * (G.var("Low.Gravity.Multiplier") or 1),
       fallRatio = G.var("Worm.FallDamageRatio") or 100,
       wind = {x = wind.speed * math.cos(wind.dir), z = wind.speed * math.sin(wind.dir)}, worms = {}}
@@ -763,40 +766,56 @@ do
     for _, r in ipairs(G.worms() or {}) do
       if r.alive then
         w.worms[#w.worms + 1] = {slot = r.slot, team = r.team, side = side[r.team] or r.team, health = r.health, pos = PHYS.v(r.pos.x, r.pos.y, r.pos.z),
-          yaw = r.yaw, aim = r.aim}
+          yaw = r.yaw, aim = r.aim,
+          poisoned = r.poisoned, anchored = r.anchored, walk = r.moveScale and r.moveScale.walk}
       end
     end
-    -- one query done; every SLICE of them the search gives up the frame, well inside the instruction budget of a call
-    local function did()
+    return PHYS.queries(w, G.sweep, G.landRay)
+  end
+
+  -- What a query raises when the search's work budget is spent. A search catches it; what it has found so far stands.
+  PHYS.SPENT = {spent = true}
+
+  -- Adds the land queries to a world: w.sweep and w.ray, over the raw functions (wum.game's, or a test's).
+  --   w.work    queries done so far, plus what w.did counts (a candidate)
+  --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
+  --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
+  --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
+  function PHYS.queries(w, sweep, ray)
+    w.work, w.load, w.slice = w.work or 0, 0, w.slice or K.slice
+    function w.pause(n)
+      w.load = w.load + n
+      if w.load >= w.slice and coroutine.isyieldable() then
+        w.load = 0
+        coroutine.yield("slice")
+      end
+    end
+    local function enter()
+      if w.limit and w.work >= w.limit then error(PHYS.SPENT, 0) end
       w.work = w.work + 1
-      if w.work % K.slice == 0 and coroutine.isyieldable() then coroutine.yield("slice") end
+      w.pause(0.5 + #w.worms / 32)      -- most of what goes with a query is looking at every worm
     end
     local function wait(why)
       if why ~= "budget" then error("land query: " .. tostring(why), 0) end
       if not coroutine.isyieldable() then error("land query: budget", 0) end
+      w.load = 0
       coroutine.yield("budget")
     end
+    function w.did(n) w.work = w.work + n end
     function w.sweep(p, v, a, maxMs)
+      enter()
       while true do
-        local hit, why = G.sweep(p, v, a, maxMs)
-        if hit or not why then
-          did()
-          return hit
-        end
+        local hit, why = sweep(p, v, a, maxMs)
+        if hit or not why then return hit end
         wait(why)
       end
     end
     function w.ray(x0, y0, z0, x1, y1, z1)
+      enter()
       while true do
-        local t, nx, ny, nz = G.landRay(x0, y0, z0, x1, y1, z1)
-        if type(t) == "number" then
-          did()
-          return t, nx, ny, nz
-        end
-        if not nx then
-          did()
-          return nil
-        end
+        local t, nx, ny, nz = ray(x0, y0, z0, x1, y1, z1)
+        if type(t) == "number" then return t, nx, ny, nz end
+        if not nx then return nil end
         wait(nx)
       end
     end
@@ -994,6 +1013,7 @@ do
   -- The first worm the arc comes within `reach` of before tEnd: slot row, time.
   local function wormOnArc(world, p, v, a, tEnd, reach, skip, skipMs)
     local bestT, best
+    local n = 0
     -- the arc's box: its ends, and its turning point in height (wind bends x and z little; the margin covers it)
     local e = PHYS.at(p, v, a, tEnd)
     local m = PHYS.at(p, v, a, tEnd / 2)
@@ -1019,8 +1039,10 @@ do
         local s = math.sqrt(vx * vx + vy * vy + vz * vz) + 0.1
         step = math.max(5, (d - reach) / s)
         t = t + step
+        n = n + 1
       end
     end
+    if n > 20 and world.pause then world.pause(n / 20) end
     return best, bestT
   end
 
@@ -1539,13 +1561,15 @@ do
     if not crater then return world.sweep(p, v, a) end
     local rr, t = crater.r * crater.r, 0
     local q = p
+    local cx, cy, cz = p.x - crater.x, p.y - crater.y, p.z - crater.z
+    local vx, vy, vz, ax, ay, az = v.x, v.y, v.z, a.x / 2, a.y / 2, a.z / 2
     while t < 4000 do
-      local x, y, z = q.x - crater.x, q.y - crater.y, q.z - crater.z
+      local x, y, z = cx + (vx + ax * t) * t, cy + (vy + ay * t) * t, cz + (vz + az * t) * t
       if x * x + y * y + z * z >= rr then break end
       t = t + 20
-      q = PHYS.at(p, v, a, t)
     end
     if t == 0 then return world.sweep(p, v, a) end
+    q = PHYS.at(p, v, a, t)
     local w = {x = v.x + a.x * t, y = v.y + a.y * t, z = v.z + a.z * t}
     local u = PHYS.norm(w.x, w.y, w.z)
     local inside = world.ray(q.x, q.y, q.z, q.x + u.x, q.y + u.y, q.z + u.z)
@@ -1649,24 +1673,42 @@ do
     return {drown = drown, fall = landed > 0 and fall / landed or 0, pos = base.pos, miss = miss / n}
   end
 
+  -- The same roughly, from a sweep or two: whether the push ends in the sea, or so near it that the worm may slide in.
+  function BLAST.glance(world, pos, u, mag, crater)
+    if mag < 0.08 then return {drown = 0, fall = 0} end
+    local hit = sweep(world, {x = pos.x, y = pos.y + 0.5, z = pos.z}, {x = u.x * mag, y = u.y * mag, z = u.z * mag},
+      {x = 0, y = world.wormGravity, z = 0}, crater)
+    local sea = world.water - K.drown
+    if not hit or hit.y < sea then return {drown = 0.7, fall = 0} end
+    local vy = -(u.y * mag + world.wormGravity * hit.t)
+    local fall = vy > K.fallSpeed and math.floor((vy - K.fallSpeed) * world.fallRatio) + 1 or 0
+    local x, z = hit.x + u.x * mag * 150, hit.z + u.z * mag * 150
+    local shore = mag > 0.15 and not hit.wall and not world.ray(x, hit.y + 20, z, x, sea, z)
+    return {drown = shore and 0.35 or 0, fall = fall}
+  end
+
   -- The effect on every worm of W going off at epi: rows {slot, damage, drown, fall, poison}. knocks = variations per
-  -- pushed worm (0: no flights, damage only).
+  -- pushed worm (0: no flights, damage only; "glance": BLAST.glance).
   function BLAST.at(world, W, epi, knocks)
     local out = {}
     local crater = (W.land or 0) > 0 and {x = epi.x, y = epi.y, z = epi.z, r = W.land} or nil
+    local reach = math.max(W.damageRadius + K.wormBlast, W.impulseRadius + math.abs(W.impulseOffset or 0), W.poison and K.cloudRadius or 0)
     for _, w in ipairs(world.worms) do
+      local dx, dz = w.pos.x - epi.x, w.pos.z - epi.z
+      if dx > reach or dx < -reach or dz > reach or dz < -reach then goto next end
       local dmg = BLAST.damage(W, PHYS.dist(epi, w.pos))
       local row = {slot = w.slot, damage = dmg, drown = 0, fall = 0}
       local u, mag = BLAST.push(W, epi, w.pos)
       if u then
         row.push = {x = u.x * mag, y = u.y * mag, z = u.z * mag}
         if knocks ~= 0 then
-          local k = BLAST.knock(world, w.pos, u, mag, knocks, false, crater)
+          local k = knocks == "glance" and BLAST.glance(world, w.pos, u, mag, crater) or BLAST.knock(world, w.pos, u, mag, knocks, false, crater)
           row.drown, row.fall, row.lands = k.drown, k.fall, k.pos
         end
       end
       if W.poison and PHYS.dist(epi, w.pos) < K.cloudRadius then row.poison = K.poison end
       if dmg > 0 or u or row.poison then out[#out + 1] = row end
+      ::next::
     end
     return out
   end
@@ -1939,6 +1981,7 @@ end
 --   candidate {family, weapon, yaw, pitch, power, hold (ms), fuse (s), t (ms to the blast), pos (of the blast), how, slot,
 --              miss (blast to target), effects (SOLVER.effects rows), + the family's own fields}
 --             sorted best (smallest miss) first
+--   SOLVER.refine(world, shooter, W, target, candidate): opt.plain leaves Assisted Shot out of solve; this adds it to one
 do
   local K = PHYS.K
   local FAMILIES = {}
@@ -1975,7 +2018,7 @@ do
     for _, c in ipairs(out) do c.family, c.weapon = f, W.name end
     table.sort(out, better)
     for i = #out, (opt and opt.keep or 12) + 1, -1 do out[i] = nil end
-    if m.refine then
+    if m.refine and not (opt and opt.plain) then
       local bad
       for _, c in ipairs(out) do
         m.refine(world, shooter, W, target, c)
@@ -1985,6 +2028,12 @@ do
       while bad and #out > 0 and out[#out].miss >= 1e6 do out[#out] = nil end
     end
     return out
+  end
+
+  function SOLVER.refine(world, shooter, W, target, c)
+    local m = FAMILIES[c.family]
+    if m and m.refine then m.refine(world, shooter, W, target, c) end
+    return c
   end
 
   -- The effect of a candidate on every worm: the blast, the plugin's extra bursts, and the bomblets (expected values over
@@ -2091,7 +2140,7 @@ do
     local dx, dz = target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z
     local range = math.sqrt(dx * dx + dz * dz)
     for _, power in ipairs(powers(W, {powerStep = opt.powerStep or 200})) do
-      for _, short in ipairs(SHORT) do
+      for _, short in ipairs(opt.short or SHORT) do
         if short < range * 0.8 or short == 0 then
           local k = range > 1 and short / range or 0
           local to = {x = target.pos.x - dx * k, y = target.pos.y, z = target.pos.z - dz * k}
@@ -2103,7 +2152,14 @@ do
                   bounces = #f.bounces, miss = shellMiss(W, f, target)}
               end
             end
-            if W.adjustableFuse then
+            if W.adjustableFuse and opt.look then   -- every fuse, from the one flight
+              local f = fly(world, W, shooter, sol, power, 5000)
+              for fuse = 1, 5 do
+                if f.how ~= "sea" or fuse * 1000 < f.t then
+                  add({how = "expiry", t = fuse * 1000, pos = CHAIN.posAt(f, fuse * 1000), bounces = f.bounces}, fuse)
+                end
+              end
+            elseif W.adjustableFuse then
               local f = fly(world, W, shooter, sol, power, 5000)
               local best, bestD
               for fuse = 1, 5 do
@@ -2150,7 +2206,8 @@ do
       c.how, c.pos = "worm", at
       -- the first hit: full damage, pushed along the ray; later shots hit it again unless it drowns
       local mag = (W.impulseRadius - K.gunPush) * W.impulse * K.falloff / math.max(1, W.impulseRadius)
-      local k = opt.knocks ~= 0 and BLAST.knock(world, at, u, mag, opt.knocks) or {drown = 0, fall = 0}
+      local k = opt.knocks == "glance" and BLAST.glance(world, at, u, mag)
+        or opt.knocks ~= 0 and BLAST.knock(world, at, u, mag, opt.knocks) or {drown = 0, fall = 0}
       local later = (W.shots - 1) * (1 - k.drown)
       if k.pos and later > 0 then
         local e = k.pos
@@ -2199,7 +2256,11 @@ do
     if pitch and W.impulse > 0 then
       local u = PHYS.dir(yaw, pitch)
       push = {x = u.x * W.impulse, y = u.y * W.impulse, z = u.z * W.impulse}
-      if opt.knocks ~= 0 then k = BLAST.knock(world, target.pos, u, W.impulse, 1, true) end
+      if opt.knocks == "glance" then
+        k = BLAST.glance(world, target.pos, u, W.impulse)
+      elseif opt.knocks ~= 0 then
+        k = BLAST.knock(world, target.pos, u, W.impulse, 1, true)
+      end
     end
     c.rows = {{slot = target.slot, damage = W.damage, drown = k.drown, fall = k.fall, push = push, lands = k.pos}}
     return {c}
@@ -2259,6 +2320,1346 @@ do
     end
     return out
   end})
+end
+
+-- ==== src/60_rand.lua ====
+-- RAND: the owner's own random numbers (never the game's), repeatable from a seed. splitmix64.
+do
+  -- One seed from any integers and strings: RAND.seed(rosterSeed, team, turnIndex, "plan").
+  function RAND.seed(...)
+    local h = 0xcbf29ce484222325
+    for i = 1, select("#", ...) do
+      for _, b in ipairs{string.byte(tostring((select(i, ...))) .. "|", 1, -1)} do h = (h ~ b) * 0x100000001b3 end
+    end
+    return h
+  end
+
+  -- A source: r() is a number in [0, 1).
+  function RAND.new(seed)
+    local s = math.tointeger(seed) or 0
+    return function()
+      s = s + 0x9e3779b97f4a7c15
+      local z = s
+      z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
+      z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+      z = z ~ (z >> 31)
+      return (z >> 11) * (1.0 / (1 << 53))
+    end
+  end
+end
+
+-- ==== src/61_nav.lua ====
+-- NAV: routes over wum.game.nav(). The graph is asked for from the match's start, so it is ready long before most first turns;
+-- a decision made before that plans without it. Its tables are Melange's copy: only the index over them is ours.
+do
+  local KIND = {walk = "walk", drop = "walk", jump = "jump", backflip = "backflip"}   -- a drop is a walk off an edge
+
+  -- The index: for every node the list of the half links that leave it. Half link 2i - 1 is link i from a to b, 2i its way
+  -- back (walks only). pause(n): see PHYS.queries.
+  function NAV.index(raw, pause)
+    local head, nxt = {}, {}
+    local nodes, links = raw.nodes, raw.links
+    for i = 1, #nodes do head[i] = 0 end
+    for i = 1, #links do
+      local l = links[i]
+      nxt[2 * i - 1] = head[l[1]]
+      head[l[1]] = 2 * i - 1
+      if l[3] == "walk" then
+        nxt[2 * i] = head[l[2]]
+        head[l[2]] = 2 * i
+      else
+        nxt[2 * i] = 0
+      end
+      if i % 200 == 0 then pause(1) end
+    end
+    return {cell = raw.cell, nodes = nodes, links = links, head = head, nxt = nxt}
+  end
+
+  -- The node at a worm's feet, or nil: at most 1.5 cells away and 25 up or down.
+  function NAV.nearest(g, pos, pause)
+    local best, bestD = nil, (1.5 * g.cell) ^ 2
+    for i, n in ipairs(g.nodes) do
+      local dx, dz = n[1] - pos.x, n[3] - pos.z
+      local d = dx * dx + dz * dz
+      if d < bestD and math.abs(n[2] - pos.y) < 25 then best, bestD = i, d end
+      if i % 150 == 0 then pause(2) end
+    end
+    return best
+  end
+
+  -- Everything within reach of a node, nearest (in time) first: {order = {node...}, ms = {}, dist = {}, from = {}} by node.
+  -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step).
+  function NAV.reach(g, node, opt, pause)
+    local ms, dist, from, done, order = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}
+    local heap, key, n = {node}, {ms[node]}, 1
+    local function less(x, kx, i)   -- ties by number, so the order never depends on anything else
+      if kx ~= key[i] then return kx < key[i] end
+      return x < heap[i]
+    end
+    local function push(x, k)
+      n = n + 1
+      local i = n
+      while i > 1 and less(x, k, i // 2) do
+        heap[i], key[i] = heap[i // 2], key[i // 2]
+        i = i // 2
+      end
+      heap[i], key[i] = x, k
+    end
+    local function pop()
+      local top, x, k = heap[1], heap[n], key[n]
+      heap[n], key[n] = nil, nil
+      n = n - 1
+      local i = 1
+      while 2 * i <= n do
+        local c = 2 * i
+        if c < n and less(heap[c + 1], key[c + 1], c) then c = c + 1 end
+        if less(x, k, c) then break end
+        heap[i], key[i] = heap[c], key[c]
+        i = c
+      end
+      if n > 0 then heap[i], key[i] = x, k end
+      return top
+    end
+    while n > 0 and #order < (opt.max or 400) do
+      local a = pop()
+      if not done[a] then
+        done[a] = true
+        order[#order + 1] = a
+        local p = g.nodes[a]
+        local e = g.head[a]
+        while e ~= 0 do
+          local l = g.links[(e + 1) // 2]
+          local b = e % 2 == 1 and l[2] or l[1]
+          local kind = KIND[l[3]]
+          local q = g.nodes[b]
+          if not done[b] and (kind == "walk" or opt[kind]) and q[2] > (opt.floor or -1e9) then
+            local t = ms[a] + l[4]
+            local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
+            if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
+              ms[b], dist[b], from[b] = t, d, a
+              push(b, t)
+            end
+          end
+          e = g.nxt[e]
+        end
+        if #order % 4 == 0 then pause(2) end
+      end
+    end
+    return {order = order, ms = ms, dist = dist, from = from}
+  end
+
+  -- The nodes from the start of a reach to a node of it, the start left out.
+  function NAV.path(reach, node)
+    local out = {}
+    while reach.from[node] do
+      table.insert(out, 1, node)
+      node = reach.from[node]
+    end
+    return out
+  end
+
+  -- ------------------------------------------------------------ this match's graph
+  local co
+  local function build()
+    while true do
+      local raw, why = wum.game.nav()
+      if raw then
+        local load = 0
+        NAV.graph = NAV.index(raw, function(n)
+          load = load + n
+          if load >= PHYS.K.slice then
+            load = 0
+            coroutine.yield()
+          end
+        end)
+        return
+      end
+      if why == "unavailable" then return end
+      coroutine.yield()
+    end
+  end
+  local function forget() NAV.graph, co = nil, nil end
+
+  -- One frame of building; true once there is nothing more to do.
+  function NAV.step()
+    if NAV.graph or not (wum.game and wum.game.nav) then return true end
+    if not co then co = coroutine.create(build) end
+    if coroutine.status(co) == "dead" then return true end
+    local ok, err = coroutine.resume(co)
+    if not ok then U.log("error", "nav", tostring(err)) end
+    return coroutine.status(co) == "dead"
+  end
+  U.on("melange.match.start", forget)
+  U.on("melange.match.end", forget)
+end
+
+-- ==== src/62_world.lua ====
+-- WORLD: everything one decision is made from, read once at its start: PHYS.world() plus the sides, the team's own
+-- inventory, what lies on the map, the live facts of plugins and the routes. The planner reads nothing else but the land.
+--
+--   me, team, side     the worm that plays, its team and alliance
+--   enemies, allies    the other living worms by side (its own team's are allies), in slot order
+--   human              team -> whether a person plays it (an AI team of the roster reads as ai: WORLD.human)
+--   left               team -> living worms; sideLeft: alliance -> living worms
+--   ammo               weapon name -> count, as the team's panel shows (-1 = unlimited)
+--   crates             {pos, kind = "weapon" | "health" | "utility" | "crate"}: what their models show, never the contents
+--   turnMs             what is left of the turn
+--   line, clock        Sandtide's line height, and this team's own clock in ms, when that mode plays
+--   nav                NAV.graph, or nil while it is being built
+do
+  -- Whether a person plays a team. mentat-exec may replace it.
+  function WORLD.human(t) return not t.ai end
+
+  local function crateKind(e)
+    local s = (tostring(e.type) .. " " .. tostring(e.label)):lower()
+    return s:find("health") and "health" or s:find("util") and "utility" or s:find("weapon") and "weapon" or "crate"
+  end
+
+  -- Reads the world for the worm whose turn it is. nil and why when there is none.
+  function WORLD.capture()
+    local G = wum.game
+    local w, why = PHYS.world()
+    if not w then return nil, why end
+    local slot = G.activeWorm()
+    local me = slot and PHYS.worm(w, slot)
+    if not me then return nil, "no active worm" end
+    local m = G.match()
+    w.turnMs = m.turnMsLeft or 0
+    w.ammo = G.ammo and G.ammo(me.team) or {}
+    w.crates = {}
+    for _, e in ipairs(G.entities and G.entities("crate") or {}) do
+      if e.pos then w.crates[#w.crates + 1] = {pos = PHYS.v(e.pos.x, e.pos.y, e.pos.z), kind = crateKind(e)} end
+    end
+    w.human = {}
+    for _, t in ipairs(G.teams() or {}) do w.human[t.slot] = WORLD.human(t) end
+    local line, clock = KNOW.fact("sandtide.line"), KNOW.fact("sandtide.clock")
+    w.line = type(line) == "table" and tonumber(line.y) or nil
+    w.clock = type(clock) == "table" and type(clock.ms) == "table" and tonumber(clock.ms["t" .. me.team]) or nil
+    w.nav = NAV.graph
+    return WORLD.finish(w, slot)
+  end
+
+  -- The fields that follow from the others; also what makes a recorded snapshot a world (tests).
+  function WORLD.finish(w, slot)
+    table.sort(w.worms, function(a, b) return a.slot < b.slot end)
+    local me = PHYS.worm(w, slot)
+    w.me, w.team, w.side = me, me.team, me.side
+    w.enemies, w.allies, w.left, w.sideLeft = {}, {}, {}, {}
+    for _, r in ipairs(w.worms) do
+      w.left[r.team] = (w.left[r.team] or 0) + 1
+      w.sideLeft[r.side] = (w.sideLeft[r.side] or 0) + 1
+      if r.side ~= me.side then
+        w.enemies[#w.enemies + 1] = r
+      elseif r ~= me then
+        w.allies[#w.allies + 1] = r
+      end
+    end
+    return w
+  end
+end
+
+-- ==== src/63_move.lua ====
+-- MOVE: where a worm can act from. The planner asks MOVE.provider for stances; mentat-move, mentat-rope and mentat-flight put
+-- better ones in with MOVE.set. This first one stands still or walks (and jumps, where the level may) along the nav graph.
+--
+--   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
+--            "here" comes first. id names it across two runs of the same decision.
+--   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
+-- Neither may use a land query (the work budget is for the shots).
+do
+  local PICK = 20        -- a crate is taken from this close
+  local FLOOR = 8        -- a route stays this far over the water
+
+  local function allowances(world, lv)
+    return {jump = lv.movement.jump, backflip = lv.movement.backflip, floor = world.water + FLOOR}
+  end
+  local function at(g, node)
+    local n = g.nodes[node]
+    return PHYS.v(n[1], n[2], n[3])
+  end
+  local function canWalk(me) return not me.anchored and (me.walk == nil or me.walk > 0) end
+
+  function MOVE.walk(world, lv)
+    local me, g = world.me, world.nav
+    local out = {{id = "here", kind = "here", pos = me.pos, ms = 0, dist = 0}}
+    local want = lv.search.stances
+    local maxMs = world.turnMs - lv.movement.reserveSec * 1000
+    if world.clock then maxMs = math.min(maxMs, world.clock / 3) end
+    if not g or want <= 0 or not canWalk(me) or maxMs <= 0 then return out end
+    local start = NAV.nearest(g, me.pos, world.pause)
+    if not start then return out end
+    out[1].node = start
+    local o = allowances(world, lv)
+    o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 300
+    local R = NAV.reach(g, start, o, world.pause)
+    local used = {[start] = true}
+    local function add(node, crate)
+      if used[node] or #out > want then return end
+      used[node] = true
+      out[#out + 1] = {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
+        path = NAV.path(R, node), crate = crate}
+    end
+    -- the reachable node, level with pos, whose far(distance) is the smallest under the limit
+    local function nearest(pos, up, limit, far)
+      local best, bestD = nil, limit
+      for i, node in ipairs(R.order) do
+        local n = g.nodes[node]
+        local d = far(math.sqrt((n[1] - pos.x) ^ 2 + (n[3] - pos.z) ^ 2))
+        if d < bestD and math.abs(n[2] - pos.y) < up then best, bestD = node, d end
+        if i % 60 == 0 then world.pause(1) end
+      end
+      return best
+    end
+    -- at each crate, beside each enemy (a third of the stances), then spread out over the rest
+    for ci, c in ipairs(world.crates) do
+      local node = nearest(c.pos, 20, PICK, function(d) return d end)
+      if node then add(node, ci) end
+    end
+    local beside = 0
+    for _, e in ipairs(world.enemies) do
+      if beside * 3 >= want then break end
+      if PHYS.dist(e.pos, me.pos) < o.maxDist + 40 then
+        local node = nearest(e.pos, 12, 10, function(d) return math.abs(d - 18) end)
+        if node then
+          add(node)
+          beside = beside + 1
+        end
+      end
+    end
+    for _, gap in ipairs{4, 2.5, 1.5} do
+      local far = (gap * g.cell) ^ 2
+      for i, node in ipairs(R.order) do
+        if #out > want then break end
+        local n, ok = g.nodes[node], true
+        for _, s in ipairs(out) do
+          if (s.pos.x - n[1]) ^ 2 + (s.pos.z - n[3]) ^ 2 < far then
+            ok = false
+            break
+          end
+        end
+        if ok then add(node) end
+        if i % 10 == 0 then world.pause(1) end
+      end
+    end
+    return out
+  end
+
+  MOVE.provider = MOVE.walk
+  function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
+
+  local function retreats(world, lv, stance, ms)
+    local g = world.nav
+    if not g or ms <= 0 or not canWalk(world.me) then return {} end
+    local start = stance.node or NAV.nearest(g, stance.pos, world.pause)
+    if not start then return {} end
+    local o = allowances(world, lv)
+    o.maxMs, o.max = ms, 120
+    local R = NAV.reach(g, start, o, world.pause)
+    local out = {}
+    for i = #R.order, 2, -1 do
+      local node = R.order[i]
+      local p, ok = at(g, node), true
+      for _, s in ipairs(out) do
+        if PHYS.dist(s.pos, p) < 2 * g.cell then
+          ok = false
+          break
+        end
+      end
+      if ok then
+        out[#out + 1] = {id = "r" .. node, kind = "walk", node = node, pos = p, ms = R.ms[node], dist = R.dist[node],
+          path = NAV.path(R, node)}
+        if #out >= 6 then break end
+      end
+    end
+    world.pause(2)
+    return out
+  end
+
+  function MOVE.retreats(world, lv, stance, ms)     -- worked out once per stance and time
+    local cache = world.retreats or {}
+    world.retreats = cache
+    local key = stance.id .. "/" .. ms
+    cache[key] = cache[key] or retreats(world, lv, stance, ms)
+    return cache[key]
+  end
+end
+
+-- ==== src/64_family.lua ====
+-- FAMILY: who plays an item. Each family task puts its model in:
+--
+--   FAMILY.register(name, model[, keys])   name: a family of the stock table ("cursor/strike"). keys: only these items of it
+--                                          (rules names: {"SkipGo"}), which then go to this model instead of the family's.
+--   model = {
+--     targets(ctx, item) -> {target...}       what it can be used on: {id, pos, slot}. Default: the nearest enemies.
+--     estimate(ctx, item, target) -> points   the best it could be worth there, without a land query; nil: no use
+--     look(ctx, item, target) -> {{target, points}...}    (optional) the places worth aiming at for that target, and what each is
+--                                             worth, with a few land queries. Without it: the target, at its estimate.
+--     solve(ctx, stance, item, target, effort, near) -> {option...}   ways to do it, best first. effort: "scan" (cheap), "full"
+--                                             (the scan's option `near` again, precisely) or "all" (everything, precisely; tests)
+--     effects(ctx, option, item, knocks) -> rows     what it does (SOLVER.effects rows); default: option.rows
+--     exec                                    the executor's part (mentat-exec and the family tasks)
+--   }
+--   An option is the family's own table, handed to the executor in plan.option. The planner itself reads rows, flat (points
+--   besides the rows), pos (the blast, for chain reactions), retreat (a stance the plan needs) and, for the log, yaw, pitch, hold
+--   and fuse. ctx (src/66_planner.lua): world, lv (the level's table), me, targets, nearest. item: k (KNOW's), W (PHYS's), worth.
+--
+-- The solver-backed model below plays everything SOLVER has a model for: shells, grenades, guns, melee, things put down.
+do
+  local K = PHYS.K
+  local byFamily, byKey = {}, {}
+
+  function FAMILY.register(name, model, keys)
+    assert(type(model) == "table" and type(model.solve) == "function" and type(model.estimate) == "function",
+      "a family model has estimate and solve")
+    if keys then
+      for _, key in ipairs(keys) do byKey[key] = {name = name, model = model} end
+    else
+      byFamily[name] = model
+    end
+  end
+
+  -- The model that plays an item (a KNOW item, or a row of the stock table), and its family's name.
+  function FAMILY.of(k)
+    local own = byKey[k.share or k.key]
+    if own then return own.model, own.name end
+    return byFamily[k.family], k.family
+  end
+
+  -- The panel items of the stock table nobody plays yet, in name order.
+  function FAMILY.unregistered()
+    local out = {}
+    for name, s in pairs(KNOW.STOCK) do
+      if s.cell and not FAMILY.of(s) then out[#out + 1] = name end
+    end
+    table.sort(out)
+    return out
+  end
+
+  -- ------------------------------------------------------------ the solver-backed model
+  local RETREAT = 3000        -- ms to run after a shot, where the container has no RetreatTimeOverride
+  local SOLVED = {}
+
+  -- What an item would do to a worm it hits squarely, before any flight.
+  local function direct(ctx, item, target)
+    local W = item.W
+    if W.class == "gun" then return {{slot = target.slot, damage = W.damage * W.shots, drown = 0, fall = 0}} end
+    if W.class == "melee" then
+      return {{slot = target.slot, damage = W.damage, drown = 0, fall = 0, kill = item.execute,
+        push = W.impulse > 0 and {x = W.impulse, y = 0, z = 0} or nil}}
+    end
+    local rows = BLAST.at(ctx.world, W, target.pos, 0)
+    for _, r in ipairs(rows) do
+      if W.bomblets then r.damage = r.damage + BLAST.damage(W.bomblets.weapon, 25) * W.bomblets.n * 0.5 end
+      if r.slot == target.slot then r.damage = r.damage + W.impactDamage end
+    end
+    return rows
+  end
+
+  function SOLVED.estimate(ctx, item, target)
+    local f = SOLVER.family(item.W)
+    if not f or not SOLVER.families[f] then return nil end
+    if f == "sentry" then return SCORE.flat(item.W.shotDamage) * item.worth - item.cost end
+    return (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
+  end
+
+  -- The ground round a worm: eight points 20 units away (full damage there, and the push goes the other way), looked up once.
+  local RING = 20
+  local function ring(ctx, slot)
+    local out = ctx.rings[slot]
+    if out then return out end
+    out = {}
+    local p = ctx.bySlot[slot].pos
+    for i = 0, 7 do
+      local d = PHYS.dir(i * math.pi / 4, 0)
+      local x, z = p.x + RING * d.x, p.z + RING * d.z
+      local t = ctx.world.ray(x, p.y + 30, z, x, p.y - 30, z)
+      if t and t > 0 then out[#out + 1] = {i = i, pos = PHYS.v(x, p.y + 30 - 60 * t, z)} end
+    end
+    for _, w in ipairs(ctx.world.enemies) do      -- and half way to each worm near it
+      local x, z = (p.x + w.pos.x) / 2, (p.z + w.pos.z) / 2
+      local d = PHYS.dist(w.pos, p)
+      if d > 25 and d < 170 then
+        local y = math.max(p.y, w.pos.y) + 40
+        local t = ctx.world.ray(x, y, z, x, y - 120, z)
+        if t and t > 0 then out[#out + 1] = {i = "w" .. w.slot, pos = PHYS.v(x, y - 120 * t, z)} end
+      end
+    end
+    ctx.rings[slot] = out
+    return out
+  end
+
+  -- A shell or a grenade can be aimed at the worm or at the ground beside it. Beside it only pays where the push does: near the sea.
+  local POINTS = 3
+  function SOLVED.look(ctx, item, target)
+    local W, world = item.W, ctx.world
+    local f = SOLVER.family(W)
+    local w = target.slot and ctx.bySlot[target.slot]
+    if (f ~= "parabolic" and f ~= "bounce") or not w then return {{target, SOLVED.estimate(ctx, item, target)}} end
+    local function worth(pos) return (SCORE.effect(ctx, item, BLAST.at(world, W, pos, "glance"))) end
+    local p = w.pos
+    local top = worth(PHYS.v(p.x, p.y + 10, p.z))
+    local out = {{target, top}}
+    if (w.soak or 0) > 0 then
+      local list = {}
+      for _, q in ipairs(ring(ctx, w.slot)) do
+        local v = worth(q.pos)
+        out[1][2] = math.max(out[1][2], v)        -- a shell at the worm also comes in from some side
+        if v > top then list[#list + 1] = {{id = target.id .. "+" .. q.i, slot = w.slot, pos = q.pos, ground = true}, v} end
+      end
+      table.sort(list, function(a, b)
+        if a[2] ~= b[2] then return a[2] > b[2] end
+        return a[1].id < b[1].id
+      end)
+      for i = 1, math.min(POINTS, #list) do out[#out + 1] = list[i] end
+      out[1][2] = math.max(out[1][2], (out[1][2] + (SOLVED.estimate(ctx, item, target) or 0)) / 2)
+    end
+    return out
+  end
+
+  local EFFORT = {
+    scan = {parabolic = {powerStep = 100, keep = 12, plain = true}, hitscan = {knocks = "glance"}, melee = {knocks = "glance"},
+      bounce = {powerStep = 200, keep = 24, plain = true, look = true, short = {0, 25, 50}}},
+    full = {},
+    all = {parabolic = {powerStep = 100, keep = 12, plain = true}, bounce = {powerStep = 200, keep = 12, plain = true}},
+  }
+
+  function SOLVED.solve(ctx, stance, item, target, effort, near)
+    local W, world = item.W, ctx.world
+    local f = SOLVER.family(W)
+    local shooter = {slot = ctx.me.slot, pos = stance.pos, side = world.side}
+    local opt = EFFORT[effort][f] or {}
+    local out
+    if effort == "full" and near.hold then
+      out = {{}}
+      for k, v in pairs(near) do out[1][k] = v end
+    else
+      out = SOLVER.solve(world, shooter, W, target.ground and {pos = target.pos} or target, opt) or {}
+    end
+    for _, c in ipairs(out) do
+      -- Assisted Shot decides where a shell really goes: every option that may be played is flown again with it
+      if effort ~= "scan" and c.hold then SOLVER.refine(world, shooter, W, target, c) end
+      if c.how == "sentry" then c.flat = SCORE.flat(c.shotDamage) end
+      if item.execute and f == "melee" then c.rows[1].kill = item.execute end
+      if f == "placed" then      -- the farthest it can run before this goes off
+        local ms = item.retreatMs or RETREAT
+        local bestD = PHYS.dist(stance.pos, c.pos)
+        for _, r in ipairs(MOVE.retreats(world, ctx.lv, stance, math.min(ms, c.arms or ms))) do
+          local d = PHYS.dist(r.pos, c.pos)
+          if d > bestD then c.retreat, bestD = r, d end
+        end
+      end
+    end
+    return out
+  end
+
+  function SOLVED.effects(ctx, c, item, knocks)
+    local me = ctx.me
+    if c.how == "mine" and c.miss > 0 then return {} end   -- nobody near enough to set it off
+    local pos = me.pos
+    if c.retreat then me.pos = c.retreat.pos end            -- the planner puts it back if the budget ends in here
+    local rows = SOLVER.effects(ctx.world, item.W, c, knocks)
+    me.pos = pos
+    return rows
+  end
+
+  for _, name in ipairs{"parabolic", "fuse/bounce", "hitscan", "melee", "placed"} do FAMILY.register(name, SOLVED) end
+
+  -- Skip Go has no target and is worth nothing: the planner falls back on it by itself. Registered so that it counts.
+  FAMILY.register("turn utility", {targets = function() return {} end, estimate = function() return nil end,
+    solve = function() return {} end}, {"SkipGo"})
+end
+
+-- ==== src/65_score.lua ====
+-- SCORE: what a plan is worth, in points: one point is one health of an enemy worm. The level's weights (the stock tweaks of
+-- client/levels.lua) come in as shares of the value every stock level has (REF), so a fit moves them freely.
+--
+-- A plan's score = the effect (what the shot does to worms) + the place (what standing there is worth).
+--   effect   for enemies: health lost, kills (drowning is a chance), poison, times the item's prior, its learned multiplier, the
+--            variety rule and the persona; against it, the same loss of allies times weights.ally (never under 1.5) and
+--            one's own times 1 + wormExchange; and a little for an item that runs out
+--   place    a crate picked up, Sandtide's line and clock, the walk; against it, how exposed the worm ends
+--
+-- Weights that no term reads yet: move, moveIfNotMoved, teleport, retreatOffensive, strikeSecondary, distance,
+-- punchThroughLand, multipleUse, nearbyWorms, wormValue. They belong to the movement and family tasks.
+do
+  local REF = {damage = 0.04, kill = 200}
+  local C = {
+    kill = 50,            -- a worm out of the match, besides its health
+    last = 0.25,          -- more for the last of a team, per lastInTeam over 1
+    vital = 12,           -- winning the match with it, per tenfold of wormVital
+    selfKill = 1.5,       -- one's own worm, against any other
+    near = 6, nearRange = 500,   -- nearbyTargets: for a target right here, fading to none at the range
+    poison = 10,          -- health a turn
+    ammo = 6,             -- the last of an item; a share of it for one of several
+    crate = 12,           -- per tenfold of weights.crate over 100
+    exposedTo = 3, exposedRange = 800,   -- an enemy that sees the spot
+    reached = 4,          -- and one close enough to bat
+    mine = 8, mineRange = 60,
+    edge = 10,            -- the sea all round
+    line = 40,            -- under Sandtide's line at the turn's end
+    walk = 1 / 3000,      -- a point per 3 s of walking
+    clock = 1 / 1000,     -- per ms of walking, when Sandtide's clock is nearly out
+    drum = {damage = 40, damageRadius = 70, impulse = 0.15, impulseRadius = 90, impulseOffset = 0},   -- a guess, not measured
+    persona = 0.25,       -- the most a persona changes an effect's value, up or down
+  }
+  SCORE.C = C
+
+  local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
+  local function lean(ctx, axis) return ctx.style and ctx.style[axis] - 0.5 or 0 end   -- -0.5 .. 0.5; 0 without a persona
+
+  -- The cost of an ally's health: the level's weight, moved by loyalty, never under 1.5.
+  function SCORE.ally(ctx) return math.max(1.5, ctx.lv.weights.ally * (1 + lean(ctx, "loyalty"))) end
+
+  -- A persona's liking for an effect, 0.75 .. 1.25. f: what the plan is like (SCORE.effect).
+  function SCORE.liking(ctx, item, f)
+    if not ctx.style then return 1 end
+    local x = 0
+    if item.k.family == "melee" then
+      x = x + lean(ctx, "melee") * 0.5
+    else
+      x = x - lean(ctx, "melee") * 0.1
+    end
+    if item.k.clone then x = x + lean(ctx, "novelty") * 0.4 end
+    if f.killed > 0.5 then x = x + lean(ctx, "aggression") * 0.2 + lean(ctx, "cruelty") * 0.2 end
+    if f.weak then x = x + lean(ctx, "cruelty") * 0.2 end
+    if f.self > 0 then x = x - lean(ctx, "caution") * 0.3 end
+    if f.far then x = x + lean(ctx, "patience") * 0.3 - lean(ctx, "aggression") * 0.2 end
+    if f.revenge then x = x + ctx.style.vengeance * 0.2 end
+    return clamp(1 + x, 1 - C.persona, 1 + C.persona)
+  end
+
+  -- What rows do: the score, what the plan is like, and the gain and harm in it. guess: a drowning no one has flown yet counts
+  -- by the best a push can do to that worm (SCORE.soak).
+  function SCORE.effect(ctx, item, rows, flat, guess)
+    local u, world, me = ctx.lv.weights, ctx.world, ctx.me
+    local gain, harm = 0, 0
+    local f = {killed = 0, self = 0, hurt = 0, drown = 0}
+    for _, r in ipairs(rows) do
+      local w = ctx.bySlot[r.slot]
+      if w then
+        local hp = w.health
+        local d = math.min(hp, r.damage + r.fall)
+        local pk = math.max(r.drown, r.kill or 0)
+        if guess and r.push and w.soak and w ~= me then
+          local m = math.sqrt(r.push.x ^ 2 + r.push.y ^ 2 + r.push.z ^ 2)
+          if m > 0.1 then pk = math.max(pk, w.soak) end
+        end
+        if d >= hp then pk = 1 end
+        local loss = pk * hp + (1 - pk) * d
+        if w.side ~= world.side then
+          local v = loss * u.damage / REF.damage
+          v = v + pk * C.kill * u.kill / REF.kill * (world.left[w.team] == 1 and 1 + C.last * math.max(0, u.lastInTeam - 1) or 1)
+          if world.sideLeft[w.side] == 1 then v = v + pk * C.vital * math.log(1 + u.wormVital, 10) end
+          if r.poison and not w.poisoned then v = v + (1 - pk) * math.min(hp - d, C.poison * u.poisoned / REF.damage) end
+          if world.human[w.team] then v = v * (0.5 + 0.5 * u.humans) end
+          if loss > 0 then
+            v = v + C.near * u.nearbyTargets * math.max(0, 1 - ctx.range[w.slot] / C.nearRange) * math.min(1, loss / 20)
+            f.hurt = f.hurt + 1
+            f.weak = f.weak or hp <= 30
+            f.far = f.far or ctx.range[w.slot] > 400
+            f.revenge = f.revenge or (ctx.mood and ctx.mood.target == w.team)
+          end
+          f.killed, f.drown = f.killed + pk, math.max(f.drown, r.drown)
+          gain = gain + v
+        elseif w == me then
+          f.self = loss
+          harm = harm + (loss + pk * C.kill * C.selfKill) * (1 + u.wormExchange)
+        else
+          harm = harm + (loss + pk * C.kill) * SCORE.ally(ctx)
+        end
+      end
+    end
+    gain = gain + (flat or 0)
+    if gain <= 0 then return -harm, f, gain, harm end
+    return gain * item.worth * SCORE.liking(ctx, item, f) - harm - item.cost, f, gain, harm
+  end
+
+  -- What damage without a blast of its own (a sentry's shots to come) counts for.
+  function SCORE.flat(damage) return 0.5 * (damage or 0) end
+
+  -- The drums a blast sets off: their rows, as a share (the level's explosiveSecondary).
+  function SCORE.chain(ctx, item, pos)
+    local share = math.min(1, ctx.lv.weights.explosiveSecondary)
+    local out = {}
+    if share <= 0 or not pos or (item.W.damageRadius or 0) <= 0 or item.W.class ~= "payload" then return out end
+    for _, d in ipairs(ctx.world.drums) do
+      if PHYS.dist(d, pos) < item.W.damageRadius then
+        for _, r in ipairs(BLAST.at(ctx.world, C.drum, d, 0)) do
+          r.damage = r.damage * share
+          out[#out + 1] = r
+        end
+      end
+    end
+    return out
+  end
+
+  -- Two lists of rows as one, with one row per worm. Never changes either.
+  function SCORE.merge(rows, more)
+    if #more == 0 then return rows end
+    local by, out = {}, {}
+    for _, list in ipairs{rows, more} do
+      for _, r in ipairs(list) do
+        local q = by[r.slot]
+        if q then
+          q.damage, q.fall, q.drown = q.damage + r.damage, q.fall + r.fall, 1 - (1 - q.drown) * (1 - r.drown)
+          q.poison, q.kill, q.push = q.poison or r.poison, q.kill or r.kill, q.push or r.push
+        else
+          q = {slot = r.slot, damage = r.damage, fall = r.fall, drown = r.drown, poison = r.poison, kill = r.kill, push = r.push}
+          by[r.slot] = q
+          out[#out + 1] = q
+        end
+      end
+    end
+    return out
+  end
+
+  -- How much of the sea is round a spot, 0..1: the share of eight directions with no dry land 80 units out.
+  function SCORE.edge(world, pos)
+    local wet = 0
+    for i = 0, 7 do
+      local x, z = pos.x + 80 * math.cos(i * math.pi / 4), pos.z + 80 * math.sin(i * math.pi / 4)
+      local y0, y1 = pos.y + 60, world.water - 5
+      if y0 <= y1 or not world.ray(x, y0, z, x, y1, z) then wet = wet + 1 end
+    end
+    return wet / 8
+  end
+
+  -- How likely a blast beside a worm is to drown it, at the best: pushed as such a blast does, in eight directions.
+  function SCORE.soak(world, w)
+    local best = 0
+    for i = 0, 7 do
+      best = math.max(best, BLAST.glance(world, w.pos, PHYS.dir(i * math.pi / 4, 1), 0.3).drown)
+      if best >= 0.7 then break end
+    end
+    return best
+  end
+
+  -- How exposed a worm is at a spot, in points. edge: look for the sea too.
+  function SCORE.exposure(ctx, pos, edge)
+    local world, x = ctx.world, 0
+    for i = 1, math.min(3, #ctx.nearest) do
+      local e = ctx.nearest[i]
+      local d = PHYS.dist(e.pos, pos)
+      if d < C.exposedRange and not world.ray(e.pos.x, e.pos.y + 15, e.pos.z, pos.x, pos.y + 10, pos.z) then x = x + C.exposedTo end
+      if d < 45 then x = x + C.reached end
+    end
+    for _, m in ipairs(world.mines) do
+      if PHYS.dist(m, pos) < C.mineRange then x = x + C.mine * math.min(1, ctx.lv.weights.explosiveThreat) end
+    end
+    if edge then x = x + C.edge * SCORE.edge(world, pos) end
+    return x * ctx.lv.weights.retreatDefensive * (1 + lean(ctx, "caution"))
+  end
+
+  -- What a crate is worth.
+  function SCORE.crate(ctx, crate)
+    local u, me = ctx.lv.weights, ctx.me
+    local v = C.crate * math.log(1 + u.crate / 100, 10)
+    if crate.kind == "health" then
+      v = v * u.crateHealth * (me.poisoned and u.crateHealthPoisoned or me.health < ctx.lv.movement.healthCrateBelow and 1.5 or 1)
+    elseif crate.kind == "utility" then
+      v = v * u.crateUtility
+    else
+      v = v * u.crateWeapon
+    end
+    return v * (1 + lean(ctx, "greed"))
+  end
+
+  -- What ending the turn at a stance is worth.
+  function SCORE.place(ctx, stance)
+    local world, lv = ctx.world, ctx.lv
+    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk
+    if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
+    local m = lv.awareness.mechanics
+    if world.line and stance.pos.y < world.line then s = s - C.line * m end
+    if world.clock and world.clock < 30000 then s = s - stance.ms * C.clock * m end
+    return s
+  end
+
+  -- How flashy a plan is: God's tie-break.
+  function SCORE.flash(c)
+    local f, o = c.facts, c.option
+    if not f then return 0 end
+    return 3 * f.killed + 2 * f.drown + f.hurt + math.min(3, o.bounces or 0) * 0.5 + ((o.pitch or 0) > 0.9 and 0.5 or 0)
+      + (c.item.k.clone and 1 or 0) + (c.item.execute and 2 or 0)
+  end
+end
+
+-- ==== src/66_planner.lua ====
+-- PLAN: chooses what a worm does this turn.
+--
+--   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
+--                                      rules names of the team's last items), work (instead of the level's)
+--
+-- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
+-- level, persona and seed give the same plan at any frame rate.
+--
+--   plan = {kind = "attack" | "move" | "skip" | "pass", level, persona, seed, work, stance, score, ...
+--     attack: item (weapon name), key (its rules name), family, target {id, slot, pos}, option (the family's own: yaw, pitch,
+--             hold, fuse...), retreat (a stance, or nil), rows (what it expects), try (KNOW.markTried it once it is played)
+--     move:   walk to the stance and end the turn there. skip: Skip Go. pass: let the turn run out
+--     ranked: the best plans it knew, {item, target, stance, score, value}; why: how it chose}
+--
+-- The search, inside the budget:
+--   1. every item against every target: what it could be worth there (no land query)
+--   2. from the most promising on, best first: places to aim at, shots, and precisely what the best of those do
+--   3. the level's choice among the best of each item and target; before it, God checks what the enemy can answer
+do
+  local GOD = 0.85                 -- the search's share of God's budget; the rest is for the enemy's answer
+  local MAX_TARGETS, KNOCKS = 12, 6
+  local SHOTS = 4                  -- shots kept of one aim
+  local COVER, PROMISE = 0.15, 0.25     -- how fast the search learns from shots that came to less (luck)
+  local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
+
+  -- ------------------------------------------------------------ the context of one decision
+  local function items(ctx)
+    local world, lv, out = ctx.world, ctx.lv, {}
+    local aw = lv.awareness
+    if not KNOW.items then KNOW.build() end
+    for _, name in ipairs(KNOW.order) do
+      local k = KNOW.items[name]
+      local n = world.ammo[name] or 0
+      local model, family = FAMILY.of(k)
+      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" then
+        local own = not k.clone or aw.derived or (k.hint and aw.hints)
+        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
+        if W then
+          local prior = (lv.prior.item[k.share] or 1) * (lv.prior.family[k.family] or 1)
+          local item = {k = k, name = name, W = W, model = model, family = family, index = #out + 1}
+          item.worth = math.max(0.01, prior) * lv.weights.attack / 2 * LEARN.multiplier(k)
+          if ctx.recent[k.share] then item.worth = item.worth * (1 - 0.5 * math.min(1, lv.weights.variety)) end
+          item.cost = n > 0 and SCORE.C.ammo / math.min(3, n) or 0
+          local rt = k.desc and k.desc.turn and k.desc.turn.retreatMs
+          item.retreatMs = type(rt) == "number" and rt > 0 and rt or nil
+          local once = k.hint and k.hint.once
+          if once and once.effect == "kill" and aw.hints and KNOW.onceLeft(k, world.team) then item.execute = aw.mechanics end
+          out[#out + 1] = item
+        end
+        world.pause(2)
+      end
+    end
+    return out
+  end
+
+  local function context(world, o)
+    local lv = assert(LEVELS.get(o.level), "no such level")
+    local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
+      nearest = {}, targets = {}, tried = 0, rings = {}}
+    ctx.style = o.style or PERSONAS.style(o.persona)
+    for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
+    for _, w in ipairs(world.worms) do
+      ctx.bySlot[w.slot] = w
+      ctx.range[w.slot] = PHYS.dist(w.pos, world.me.pos)
+    end
+    for i, e in ipairs(world.enemies) do ctx.nearest[i] = e end
+    table.sort(ctx.nearest, function(a, b)
+      if ctx.range[a.slot] ~= ctx.range[b.slot] then return ctx.range[a.slot] < ctx.range[b.slot] end
+      return a.slot < b.slot
+    end)
+    for i = 1, math.min(#ctx.nearest, MAX_TARGETS) do
+      local e = ctx.nearest[i]
+      ctx.targets[i] = {id = "w" .. e.slot, slot = e.slot, pos = e.pos}
+    end
+    return ctx
+  end
+
+  local function targetsOf(ctx, item) return item.model.targets and item.model.targets(ctx, item) or ctx.targets end
+
+  -- fn() with the worm standing at the stance. Returns false when the budget ran out in it.
+  local function standing(ctx, stance, fn)
+    local me = ctx.me
+    local home = me.pos
+    me.pos = stance.pos
+    local ok, err = pcall(fn)
+    me.pos = home
+    if ok then return true end
+    if err == PHYS.SPENT then return false end
+    error(err, 0)
+  end
+
+  -- One option as a candidate. guess: see SCORE.effect.
+  local function weigh(ctx, stance, item, target, option, knocks, guess)
+    local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
+    rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
+    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
+      score = v + stance.worth}
+  end
+
+  local function byScore(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.order < b.order
+  end
+  local function byValue(a, b)
+    if a.value ~= b.value then return a.value > b.value end
+    if (a.try or false) ~= (b.try or false) then return a.try or false end
+    return a.order < b.order
+  end
+
+  -- ------------------------------------------------------------ 1. what there is to try
+  local function pairsOf(ctx)
+    local out = {}
+    for _, item in ipairs(ctx.items) do
+      for ti, target in ipairs(targetsOf(ctx, item)) do
+        local est = item.model.estimate(ctx, item, target)
+        if est and est > 0 then out[#out + 1] = {item = item, target = target, est = est, order = item.index * 100 + ti} end
+        ctx.world.pause(1)
+      end
+    end
+    table.sort(out, function(a, b)
+      if a.est ~= b.est then return a.est > b.est end
+      return a.order < b.order
+    end)
+    ctx.world.pause(4)
+    return out
+  end
+
+  -- A queue of things with a value v, the highest first (the oldest of equals).
+  local function queue()
+    local q, heap, n, order = {}, {}, 0, 0
+    local function before(a, b)
+      if a.v ~= b.v then return a.v > b.v end
+      return a.order < b.order
+    end
+    function q.push(e)
+      n, order = n + 1, order + 1
+      e.order = e.order or order
+      local i = n
+      while i > 1 and before(e, heap[i // 2]) do
+        heap[i] = heap[i // 2]
+        i = i // 2
+      end
+      heap[i] = e
+    end
+    function q.pop()
+      if n == 0 then return nil end
+      local top, e = heap[1], heap[n]
+      heap[n] = nil
+      n = n - 1
+      local i = 1
+      while 2 * i <= n do
+        local c = 2 * i
+        if c < n and before(heap[c + 1], heap[c]) then c = c + 1 end
+        if before(e, heap[c]) then break end
+        heap[i] = heap[c]
+        i = c
+      end
+      if n > 0 then heap[i] = e end
+      return top
+    end
+    return q
+  end
+
+  -- ------------------------------------------------------------ 2. the search
+  -- One queue holds every idea, at what it looks to be worth so far. The best is taken out, looked into one step further, and
+  -- what comes of it put back: an item and target -> a place to aim at, from each stance -> shots -> a shot flown as the engine
+  -- will -> the same with the victims' flights, which is final.
+  local function search(ctx, share)
+    local world = ctx.world
+    local limit, from = world.limit, world.work
+    local q, known, best = queue(), {}, 0
+    local list = pairsOf(ctx)
+    ctx.pairs = #list
+    local here = ctx.stances[1]
+    for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
+    world.pause(2)
+
+    local function aims(e)
+      local look = e.item.model.look
+      for _, a in ipairs(look and look(ctx, e.item, e.target) or {{e.target, e.est}}) do
+        for _, s in ipairs(ctx.stances) do q.push{item = e.item, target = a[1], stance = s, v = a[2] + s.worth, promise = a[2] + s.worth} end
+        world.pause(1)
+      end
+    end
+    -- What became of earlier shots at a target, as a share of what they promised: from the same stance (it may be in cover),
+    -- and with the same item (the place looked better than it is).
+    local luck = {}
+    local function keys(e)
+      local t = tostring(e.target.slot or e.target.id)
+      return t .. e.stance.id, t .. e.item.name
+    end
+    local function learn(e, share)
+      local a, b = keys(e)
+      share = math.max(0, math.min(1, share))
+      luck[a] = (luck[a] or 1) + (share - (luck[a] or 1)) * COVER
+      luck[b] = (luck[b] or 1) + (share - (luck[b] or 1)) * PROMISE
+    end
+    local function hope(e)
+      local a, b = keys(e)
+      return e.promise * (luck[a] or 1) * (luck[b] or 1)
+    end
+    local function shots(e)
+      ctx.tried = ctx.tried + 1
+      local top = {}
+      for i, o in ipairs(e.item.model.solve(ctx, e.stance, e.item, e.target, "scan")) do
+        local c = weigh(ctx, e.stance, e.item, e.target, o, "glance")
+        c.order = i
+        if c.gain > 0.5 then top[#top + 1] = c end
+      end
+      table.sort(top, byScore)
+      learn(e, top[1] and top[1].score / e.promise or 0)
+      for i = 1, math.min(SHOTS, #top) do
+        local c = top[i]
+        known[#known + 1] = c
+        c.order = #known
+        q.push{c = c, v = c.score}
+      end
+      world.pause(1)
+    end
+    local function further(e)
+      local c = e.c
+      local d
+      if not c.flown then
+        local o = c.item.model.solve(ctx, c.stance, c.item, c.target, "full", c.option)[1]
+        d = o and weigh(ctx, c.stance, c.item, c.target, o, "glance")
+        if d then d.flown = true end
+      else
+        d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
+        d.full = true
+        best = math.max(best, d.score)
+      end
+      if not d or d.gain <= 0.5 then
+        c.gain = 0        -- it turned out to do nothing
+        return
+      end
+      d.order = c.order
+      known[c.order] = d
+      if not d.full then q.push{c = d, v = d.score} end
+    end
+
+    while world.work - from < (limit - from) * share do
+      local e = q.pop()
+      while e and e.stance do     -- an aim, at what is left of its promise by now
+        local v = hope(e)
+        if v >= e.v - 1 then break end
+        e.v, e.order = v, nil
+        q.push(e)
+        e = q.pop()
+        world.pause(0.4)
+      end
+      if not e or e.v < best * STOP then break end
+      world.did(1)
+      local step = e.c and further or e.stance and shots or aims
+      if not standing(ctx, (e.c or e).stance or here, function() step(e) end) then break end
+    end
+
+    local out = {}
+    for _, c in ipairs(known) do
+      if c.gain > 0.5 then out[#out + 1] = c end
+    end
+    table.sort(out, function(a, b)
+      if a.full ~= b.full then return a.full or false end   -- what was never checked comes after what was
+      return byScore(a, b)
+    end)
+    world.pause(4)
+    return out
+  end
+
+  -- ------------------------------------------------------------ 3. the choice
+  -- The best plan of each item and target, with what the level's awareness lets it count for, best first.
+  local function choices(ctx, found)
+    local out, seen, known = {}, {}, 0
+    for _, c in ipairs(found) do
+      local k = c.item.k
+      if not k.clone or (k.hint and ctx.lv.awareness.hints) then known = math.max(known, c.score) end
+    end
+    for _, c in ipairs(found) do
+      local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
+      if not seen[key] and c.score > 0 then
+        seen[key] = true
+        local v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known)
+        if v then
+          c.value, c.try = v, try == "try"
+          out[#out + 1] = c
+        end
+      end
+    end
+    for _, s in ipairs(ctx.stances) do     -- a crate alone can be worth the turn
+      if s.crate and s.worth > 0 then
+        out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
+      end
+    end
+    table.sort(out, byValue)
+    return out
+  end
+
+  -- A level's pick from a list, best first: the softmax at its temperature (a share of the best plan's value), or at 0 the
+  -- best, with the style tie-break. rnd() is in [0, 1).
+  function PLAN.pick(lv, list, rnd)
+    local best = list[1]
+    if not best then return nil end
+    local tau = lv.choice.temperature
+    if tau > 0 then
+      local T, sum, p = tau * math.max(best.value, 10), 0, {}
+      for i, c in ipairs(list) do
+        p[i] = math.exp((c.value - best.value) / T)
+        sum = sum + p[i]
+      end
+      local x = rnd() * sum
+      for i, c in ipairs(list) do
+        x = x - p[i]
+        if x < 0 then return c, "softmax " .. i .. " of " .. #list end
+      end
+      return best, "softmax"
+    end
+    if best.try then return best, "try" end
+    local pick, flash = best, SCORE.flash(best)
+    if lv.choice.styleMargin > 0 then
+      for _, c in ipairs(list) do
+        if c.value < best.value - math.abs(best.value) * lv.choice.styleMargin then break end
+        local f = SCORE.flash(c)
+        if f > flash then pick, flash = c, f end
+      end
+    end
+    return pick, pick == best and "best" or "style"
+  end
+
+  -- God's look one turn ahead: what an enemy's plain shell could do to this worm at a spot, in points.
+  local function threat(ctx, pos, dead)
+    local world, W, x, n = ctx.world, ctx.shell, 0, 0
+    local me, home = ctx.me, ctx.me.pos
+    me.pos = pos
+    for _, e in ipairs(ctx.nearest) do
+      if not dead[e.slot] then
+        n = n + 1
+        if n > 2 then break end
+        local s = SOLVER.solve(world, {slot = e.slot, pos = e.pos, side = e.side}, W, {slot = me.slot, pos = pos},
+          {powerStep = 300, keep = 1, plain = true})[1]
+        if s and s.miss < W.damageRadius then
+          for _, r in ipairs(SOLVER.effects(world, W, s, 2)) do
+            if r.slot == me.slot then
+              local d = math.min(me.health, r.damage + r.fall)
+              local pk = d >= me.health and 1 or r.drown
+              x = math.max(x, pk * (me.health + SCORE.C.kill) + (1 - pk) * d)
+            end
+          end
+        end
+      end
+    end
+    me.pos = home
+    return x * 0.5
+  end
+
+  -- Re-ranks the first plans by what the enemy can answer, and finds where each is best sat out.
+  local CHECKED, SPOTS = 3, 4
+  local function answer(ctx, list)
+    standing(ctx, ctx.stances[1], function()
+      for i = 1, math.min(CHECKED, #list) do
+        local c = list[i]
+        if c.kind == "attack" then
+          local dead, spots = {}, {}
+          for _, r in ipairs(c.rows) do
+            local w = ctx.bySlot[r.slot]
+            if r.drown > 0.5 or (w and r.damage + r.fall >= w.health) then dead[r.slot] = true end
+          end
+          if c.option.retreat then
+            spots[1] = c.option.retreat
+          else
+            spots = MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)
+            table.insert(spots, 1, {pos = c.stance.pos})
+          end
+          for j = 1, math.min(SPOTS, #spots) do
+            local s = spots[j]
+            local t = threat(ctx, s.pos, dead) + (ctx.world.line and s.pos.y < ctx.world.line and SCORE.C.line or 0)
+            if not c.threat or t < c.threat - 1 then c.threat, c.safe = t, s.id and s or nil end
+            if c.threat <= 0 then break end
+          end
+        end
+      end
+    end)
+    -- a plan nobody checked counts as the checked ones did on average, so it does not pass them for that alone
+    local sum, n = 0, 0
+    for _, c in ipairs(list) do
+      if c.threat then sum, n = sum + c.threat, n + 1 end
+    end
+    for _, c in ipairs(list) do c.value = c.value - (c.threat or n > 0 and sum / n or 0) end
+    table.sort(list, byValue)
+  end
+
+  -- Where a worm waits after its shot: what the plan needs, what God found, or away from the nearest enemy.
+  local function retreat(ctx, c)
+    if c.option.retreat or c.safe then return c.option.retreat or c.safe end
+    local e = ctx.nearest[1]
+    if c.threat or ctx.lv.weights.retreatDefensive <= 0 or not e then return nil end
+    local best, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
+    for _, r in ipairs(MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)) do
+      local d = PHYS.dist(r.pos, e.pos)
+      if d > bestD and (not ctx.world.line or r.pos.y >= ctx.world.line) then best, bestD = r, d end
+    end
+    return best
+  end
+
+  -- Nothing to attack with or at: to the best place, the nearer to an enemy the better; else Skip Go; else wait.
+  local function fallback(ctx)
+    local e = ctx.nearest[1]
+    local best, bestV
+    for _, s in ipairs(ctx.stances) do
+      local v = s.worth - (e and PHYS.dist(s.pos, e.pos) / 20 or 0)
+      if not bestV or v > bestV then best, bestV = s, v end
+    end
+    local kind = best.kind ~= "here" and "move" or (ctx.world.ammo.kUtilitySkipGo or 0) ~= 0 and "skip" or "pass"
+    return {kind = kind, stance = best, score = 0, why = "nothing to attack"}
+  end
+
+  -- The context with its items and stances, ready to search.
+  local function prepare(world, o)
+    local ctx = context(world, o)
+    world.limit = o.work or ctx.lv.search.workUnits
+    ctx.items = items(ctx)
+    ctx.shell = PHYS.weapon("kWeaponBazooka")
+    ctx.stances = MOVE.provider(world, ctx.lv)
+    for i, s in ipairs(ctx.stances) do s.index, s.worth = i, -s.ms * SCORE.C.walk end
+    standing(ctx, ctx.stances[1], function()
+      for _, s in ipairs(ctx.stances) do s.worth = SCORE.place(ctx, s) end
+      for i, t in ipairs(ctx.nearest) do
+        if i <= MAX_TARGETS then t.soak = SCORE.soak(world, t) end
+      end
+    end)
+    table.sort(ctx.stances, function(a, b)
+      if a.worth ~= b.worth then return a.worth > b.worth end
+      return a.index < b.index
+    end)
+    world.pause(2)
+    return ctx
+  end
+
+  function PLAN.decide(world, o)
+    local ctx = prepare(world, o)
+    local lv = ctx.lv
+    local god = lv.search.threatCheck and ctx.shell ~= nil
+    local found = search(ctx, god and GOD or 1)
+    local list = choices(ctx, found)
+    if god and #list > 0 then answer(ctx, list) end
+    local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
+    local plan
+    if c then
+      plan = {kind = c.kind, stance = c.stance, score = c.score, value = c.value, why = why}
+      if c.kind == "attack" then
+        plan.item, plan.key, plan.family = c.item.name, c.item.k.share, c.item.family
+        plan.target, plan.option, plan.rows, plan.try, plan.full = c.target, c.option, c.rows, c.try, c.full
+        plan.retreat, plan.threat = retreat(ctx, c), c.threat
+      end
+    else
+      plan = fallback(ctx)
+    end
+    plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
+    plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
+    plan.ranked = {}
+    for i = 1, math.min(6, #list) do
+      local x = list[i]
+      plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
+        value = x.value}
+    end
+    if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
+    return plan
+  end
+
+  -- For the tests: every item, target, stance and charge, precisely. Returns the best candidate (nil: none) and the context.
+  function PLAN.exhaustive(world, o)
+    o.work = math.huge
+    local ctx = prepare(world, o)
+    local best
+    for _, stance in ipairs(ctx.stances) do
+      standing(ctx, stance, function()
+        for _, item in ipairs(ctx.items) do
+          for _, target in ipairs(targetsOf(ctx, item)) do
+            for _, option in ipairs(item.model.solve(ctx, stance, item, target, "all")) do
+              local c = weigh(ctx, stance, item, target, option, KNOCKS)
+              if c.gain > 0.5 and (not best or c.score > best.score) then best = c end
+            end
+          end
+        end
+      end)
+    end
+    return best, ctx
+  end
+
+  -- A candidate's score again, precisely.
+  function PLAN.reweigh(ctx, c, knocks)
+    local d
+    ctx.world.limit = math.huge
+    standing(ctx, c.stance, function()
+      local o = c.option
+      if not c.full and SOLVER.families[o.family] then
+        SOLVER.refine(ctx.world, {slot = ctx.me.slot, pos = c.stance.pos, side = ctx.world.side}, c.item.W, c.target, o)
+      end
+      d = weigh(ctx, c.stance, c.item, c.target, o, knocks or KNOCKS)
+    end)
+    return d
+  end
+
+  -- A plan in one line: the log, and the tests' way to compare two.
+  function PLAN.text(p)
+    local o = p.option or {}
+    local function n(x, f) return x and string.format(f or "%.4f", x) or "-" end
+    return string.format("%s %s %s from %s yaw %s pitch %s hold %s fuse %s retreat %s score %s (%s)", p.kind, p.item or "-",
+      p.target and p.target.id or "-", p.stance and p.stance.id or "-", n(o.yaw), n(o.pitch), n(o.hold, "%.0f"), n(o.fuse, "%.0f"),
+      p.retreat and p.retreat.id or "-", n(p.score, "%.3f"), tostring(p.why))
+  end
+end
+
+-- ==== src/67_think.lua ====
+-- THINK: runs a decision over the frames. mentat-exec starts one at the turn's start, and ends its paced wait when the sampled
+-- think time has passed AND the job is done.
+--
+--   THINK.want = true       this machine plays an AI team in this match: the routes are prepared from its start
+--   THINK.start(o) -> job   o: PLAN.decide's; the world is read now. nil, why: there is no turn to plan
+--   job.plan                the plan, once job.done; job.ms: the sim time it took
+--   THINK.waited(job, thinkMs) -> overrun ms     logs the turn's line; call it when the wait ends
+--   THINK.cancel()          the turn is over
+do
+  local job
+
+  local function ms() return wum.game.tick() * 20 end     -- sim time
+
+  function THINK.start(o)
+    local world, why = WORLD.capture()
+    if not world then return nil, why end
+    if not THINK.listed then
+      THINK.listed = true
+      local none = FAMILY.unregistered()
+      if #none > 0 then U.log("info", string.format("no family plays %d panel items yet: %s", #none, table.concat(none, " "))) end
+    end
+    job = {o = o, world = world, t0 = ms(), frames = 0, co = coroutine.create(function() return PLAN.decide(world, o) end)}
+    return job
+  end
+
+  function THINK.cancel() job = nil end
+
+  -- One slice of the search; i: which of the frame's.
+  function THINK.step(i)
+    local j = job
+    if not j then
+      if THINK.want and i == 1 then NAV.step() end
+      return
+    end
+    if i == 1 then j.frames = j.frames + 1 end
+    local ok, r = coroutine.resume(j.co)
+    if coroutine.status(j.co) ~= "dead" then return end
+    if not ok then
+      U.log("error", "plan", tostring(r))
+      r = {kind = (j.world.ammo.kUtilitySkipGo or 0) ~= 0 and "skip" or "pass", score = 0, level = j.o.level, seed = j.o.seed,
+        work = j.world.work, why = "error"}
+    end
+    j.plan, j.done, j.ms = r, true, ms() - j.t0
+    j.co, j.world, job = nil, nil, nil
+    U.log("info", "plan: " .. PLAN.text(r))
+  end
+
+  function THINK.waited(j, thinkMs)
+    local over = math.max(0, (j.ms or ms() - j.t0) - thinkMs)
+    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms", j.o.level,
+      thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over))
+    return over
+  end
+
+  -- Several handlers, because each call has an instruction budget of its own.
+  THINK.SLICES = 3
+  for i = 1, THINK.SLICES do
+    U.on("melange.frame", function() THINK.step(i) end)
+  end
+  local function reset() job, THINK.listed = nil, nil end
+  U.on("melange.match.start", reset)
+  U.on("melange.match.end", reset)
 end
 
 -- ==== src/90_main.lua ====

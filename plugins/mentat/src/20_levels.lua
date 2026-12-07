@@ -22,7 +22,7 @@ do
     pacing = {thinkMedianSec = S, thinkSpread = num(0, 3), gapSec = S, beforeFireSec = S, turnShare = U01},
     awareness = {hints = BOOL, derived = BOOL, unknown = {t = "string", of = {never = true, ["near-best"] = true,
       ["try-once"] = true}}, mechanics = U01},
-    search = {workUnits = num(1, 1e6), threatCheck = BOOL, strikeDirection = BOOL},
+    search = {workUnits = num(1, 1e6), stances = num(0, 40), threatCheck = BOOL, strikeDirection = BOOL},
   }
   local TOP = {id = "string", seed = "string", fitted = "boolean", prior = "table"}
   LEVELS.COUNT, LEVELS.GOD = 6, 6

@@ -24,13 +24,15 @@ do
     if not crater then return world.sweep(p, v, a) end
     local rr, t = crater.r * crater.r, 0
     local q = p
+    local cx, cy, cz = p.x - crater.x, p.y - crater.y, p.z - crater.z
+    local vx, vy, vz, ax, ay, az = v.x, v.y, v.z, a.x / 2, a.y / 2, a.z / 2
     while t < 4000 do
-      local x, y, z = q.x - crater.x, q.y - crater.y, q.z - crater.z
+      local x, y, z = cx + (vx + ax * t) * t, cy + (vy + ay * t) * t, cz + (vz + az * t) * t
       if x * x + y * y + z * z >= rr then break end
       t = t + 20
-      q = PHYS.at(p, v, a, t)
     end
     if t == 0 then return world.sweep(p, v, a) end
+    q = PHYS.at(p, v, a, t)
     local w = {x = v.x + a.x * t, y = v.y + a.y * t, z = v.z + a.z * t}
     local u = PHYS.norm(w.x, w.y, w.z)
     local inside = world.ray(q.x, q.y, q.z, q.x + u.x, q.y + u.y, q.z + u.z)
@@ -134,24 +136,42 @@ do
     return {drown = drown, fall = landed > 0 and fall / landed or 0, pos = base.pos, miss = miss / n}
   end
 
+  -- The same roughly, from a sweep or two: whether the push ends in the sea, or so near it that the worm may slide in.
+  function BLAST.glance(world, pos, u, mag, crater)
+    if mag < 0.08 then return {drown = 0, fall = 0} end
+    local hit = sweep(world, {x = pos.x, y = pos.y + 0.5, z = pos.z}, {x = u.x * mag, y = u.y * mag, z = u.z * mag},
+      {x = 0, y = world.wormGravity, z = 0}, crater)
+    local sea = world.water - K.drown
+    if not hit or hit.y < sea then return {drown = 0.7, fall = 0} end
+    local vy = -(u.y * mag + world.wormGravity * hit.t)
+    local fall = vy > K.fallSpeed and math.floor((vy - K.fallSpeed) * world.fallRatio) + 1 or 0
+    local x, z = hit.x + u.x * mag * 150, hit.z + u.z * mag * 150
+    local shore = mag > 0.15 and not hit.wall and not world.ray(x, hit.y + 20, z, x, sea, z)
+    return {drown = shore and 0.35 or 0, fall = fall}
+  end
+
   -- The effect on every worm of W going off at epi: rows {slot, damage, drown, fall, poison}. knocks = variations per
-  -- pushed worm (0: no flights, damage only).
+  -- pushed worm (0: no flights, damage only; "glance": BLAST.glance).
   function BLAST.at(world, W, epi, knocks)
     local out = {}
     local crater = (W.land or 0) > 0 and {x = epi.x, y = epi.y, z = epi.z, r = W.land} or nil
+    local reach = math.max(W.damageRadius + K.wormBlast, W.impulseRadius + math.abs(W.impulseOffset or 0), W.poison and K.cloudRadius or 0)
     for _, w in ipairs(world.worms) do
+      local dx, dz = w.pos.x - epi.x, w.pos.z - epi.z
+      if dx > reach or dx < -reach or dz > reach or dz < -reach then goto next end
       local dmg = BLAST.damage(W, PHYS.dist(epi, w.pos))
       local row = {slot = w.slot, damage = dmg, drown = 0, fall = 0}
       local u, mag = BLAST.push(W, epi, w.pos)
       if u then
         row.push = {x = u.x * mag, y = u.y * mag, z = u.z * mag}
         if knocks ~= 0 then
-          local k = BLAST.knock(world, w.pos, u, mag, knocks, false, crater)
+          local k = knocks == "glance" and BLAST.glance(world, w.pos, u, mag, crater) or BLAST.knock(world, w.pos, u, mag, knocks, false, crater)
           row.drown, row.fall, row.lands = k.drown, k.fall, k.pos
         end
       end
       if W.poison and PHYS.dist(epi, w.pos) < K.cloudRadius then row.poison = K.poison end
       if dmg > 0 or u or row.poison then out[#out + 1] = row end
+      ::next::
     end
     return out
   end

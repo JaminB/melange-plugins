@@ -4,7 +4,7 @@ do
   PHYS.K = {
     eye = 15,              -- Worm.EyeLevelOffset: launches and gun rays start this far over the worm
     chargeMs = 1500,       -- Tweaks.MaxPowerUpTime
-    slice = 40,            -- land queries per frame of a search
+    slice = 110,           -- how much a search does in one frame (PHYS.queries)
     step = 20,             -- sim tick
     seaBelow = 5,          -- a payload sinks at Water.Level - 5
     slide = 60,            -- steps of 40 ms a landed worm's slide is followed for
@@ -73,7 +73,7 @@ do
     local m = G.match()
     if not m then return nil, "not in a match" end
     local wind = m.wind or {speed = 0, dir = 0}
-    local w = {work = 0, water = m.waterLevel or 0, gravity = (G.var("Gravity") or -0.00025) * (G.var("Low.Gravity.Multiplier") or 1),
+    local w = {water = m.waterLevel or 0, gravity = (G.var("Gravity") or -0.00025) * (G.var("Low.Gravity.Multiplier") or 1),
       slow = (G.var("Gravity.Slow") or -0.00015) * (G.var("Low.Gravity.Multiplier") or 1),
       fallRatio = G.var("Worm.FallDamageRatio") or 100,
       wind = {x = wind.speed * math.cos(wind.dir), z = wind.speed * math.sin(wind.dir)}, worms = {}}
@@ -89,40 +89,56 @@ do
     for _, r in ipairs(G.worms() or {}) do
       if r.alive then
         w.worms[#w.worms + 1] = {slot = r.slot, team = r.team, side = side[r.team] or r.team, health = r.health, pos = PHYS.v(r.pos.x, r.pos.y, r.pos.z),
-          yaw = r.yaw, aim = r.aim}
+          yaw = r.yaw, aim = r.aim,
+          poisoned = r.poisoned, anchored = r.anchored, walk = r.moveScale and r.moveScale.walk}
       end
     end
-    -- one query done; every SLICE of them the search gives up the frame, well inside the instruction budget of a call
-    local function did()
+    return PHYS.queries(w, G.sweep, G.landRay)
+  end
+
+  -- What a query raises when the search's work budget is spent. A search catches it; what it has found so far stands.
+  PHYS.SPENT = {spent = true}
+
+  -- Adds the land queries to a world: w.sweep and w.ray, over the raw functions (wum.game's, or a test's).
+  --   w.work    queries done so far, plus what w.did counts (a candidate)
+  --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
+  --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
+  --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
+  function PHYS.queries(w, sweep, ray)
+    w.work, w.load, w.slice = w.work or 0, 0, w.slice or K.slice
+    function w.pause(n)
+      w.load = w.load + n
+      if w.load >= w.slice and coroutine.isyieldable() then
+        w.load = 0
+        coroutine.yield("slice")
+      end
+    end
+    local function enter()
+      if w.limit and w.work >= w.limit then error(PHYS.SPENT, 0) end
       w.work = w.work + 1
-      if w.work % K.slice == 0 and coroutine.isyieldable() then coroutine.yield("slice") end
+      w.pause(0.5 + #w.worms / 32)      -- most of what goes with a query is looking at every worm
     end
     local function wait(why)
       if why ~= "budget" then error("land query: " .. tostring(why), 0) end
       if not coroutine.isyieldable() then error("land query: budget", 0) end
+      w.load = 0
       coroutine.yield("budget")
     end
+    function w.did(n) w.work = w.work + n end
     function w.sweep(p, v, a, maxMs)
+      enter()
       while true do
-        local hit, why = G.sweep(p, v, a, maxMs)
-        if hit or not why then
-          did()
-          return hit
-        end
+        local hit, why = sweep(p, v, a, maxMs)
+        if hit or not why then return hit end
         wait(why)
       end
     end
     function w.ray(x0, y0, z0, x1, y1, z1)
+      enter()
       while true do
-        local t, nx, ny, nz = G.landRay(x0, y0, z0, x1, y1, z1)
-        if type(t) == "number" then
-          did()
-          return t, nx, ny, nz
-        end
-        if not nx then
-          did()
-          return nil
-        end
+        local t, nx, ny, nz = ray(x0, y0, z0, x1, y1, z1)
+        if type(t) == "number" then return t, nx, ny, nz end
+        if not nx then return nil end
         wait(nx)
       end
     end

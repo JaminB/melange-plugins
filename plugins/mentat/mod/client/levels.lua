@@ -25,7 +25,8 @@
 --               beforeFireSec (DelayBeforeFire), turnShare: the most of the turn time a wait may take (design).
 --   awareness   plugin content only (design): hints, derived (reads a clone's own fields), unknown ("never",
 --               "near-best", "try-once": what to do with a scripted clone nobody described), mechanics 0..1.
---   search      workUnits: the plan budget per decision, in candidates and sweeps, never in time (design); threatCheck;
+--   search      workUnits: the plan budget per decision, in candidates and land queries, never in time (design). stances: the
+--               places besides its own a worm thinks of acting from (design). threatCheck;
 --               strikeDirection (ConsidersStrikeThrustDirection).
 --   prior       family and item multipliers (Pref*); an item or family that is not listed is 1.
 return {
@@ -56,7 +57,7 @@ return {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
     },
     search = {
-      workUnits = 200, threatCheck = false, strikeDirection = false,
+      workUnits = 14000, stances = 4, threatCheck = false, strikeDirection = false,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -87,7 +88,7 @@ return {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
     },
     search = {
-      workUnits = 300, threatCheck = false, strikeDirection = false,
+      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = false,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -118,7 +119,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
     },
     search = {
-      workUnits = 500, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
@@ -149,7 +150,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
     },
     search = {
-      workUnits = 800, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 0.8, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
   },
@@ -180,7 +181,7 @@ return {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,
     },
     search = {
-      workUnits = 1200, threatCheck = false, strikeDirection = true,
+      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
     },
     prior = {family = {}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
   },
@@ -193,7 +194,7 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      variety = 0, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
       move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
@@ -211,8 +212,8 @@ return {
       hints = true, derived = true, unknown = "try-once", mechanics = 1,
     },
     search = {
-      workUnits = 4000, threatCheck = true, strikeDirection = true,
+      workUnits = 14000, stances = 12, threatCheck = true, strikeDirection = true,
     },
-    prior = {family = {}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
+    prior = {family = {}, item = {}},
   },
 }

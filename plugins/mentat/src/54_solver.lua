@@ -10,6 +10,7 @@
 --   candidate {family, weapon, yaw, pitch, power, hold (ms), fuse (s), t (ms to the blast), pos (of the blast), how, slot,
 --              miss (blast to target), effects (SOLVER.effects rows), + the family's own fields}
 --             sorted best (smallest miss) first
+--   SOLVER.refine(world, shooter, W, target, candidate): opt.plain leaves Assisted Shot out of solve; this adds it to one
 do
   local K = PHYS.K
   local FAMILIES = {}
@@ -46,7 +47,7 @@ do
     for _, c in ipairs(out) do c.family, c.weapon = f, W.name end
     table.sort(out, better)
     for i = #out, (opt and opt.keep or 12) + 1, -1 do out[i] = nil end
-    if m.refine then
+    if m.refine and not (opt and opt.plain) then
       local bad
       for _, c in ipairs(out) do
         m.refine(world, shooter, W, target, c)
@@ -56,6 +57,12 @@ do
       while bad and #out > 0 and out[#out].miss >= 1e6 do out[#out] = nil end
     end
     return out
+  end
+
+  function SOLVER.refine(world, shooter, W, target, c)
+    local m = FAMILIES[c.family]
+    if m and m.refine then m.refine(world, shooter, W, target, c) end
+    return c
   end
 
   -- The effect of a candidate on every worm: the blast, the plugin's extra bursts, and the bomblets (expected values over
@@ -162,7 +169,7 @@ do
     local dx, dz = target.pos.x - shooter.pos.x, target.pos.z - shooter.pos.z
     local range = math.sqrt(dx * dx + dz * dz)
     for _, power in ipairs(powers(W, {powerStep = opt.powerStep or 200})) do
-      for _, short in ipairs(SHORT) do
+      for _, short in ipairs(opt.short or SHORT) do
         if short < range * 0.8 or short == 0 then
           local k = range > 1 and short / range or 0
           local to = {x = target.pos.x - dx * k, y = target.pos.y, z = target.pos.z - dz * k}
@@ -174,7 +181,14 @@ do
                   bounces = #f.bounces, miss = shellMiss(W, f, target)}
               end
             end
-            if W.adjustableFuse then
+            if W.adjustableFuse and opt.look then   -- every fuse, from the one flight
+              local f = fly(world, W, shooter, sol, power, 5000)
+              for fuse = 1, 5 do
+                if f.how ~= "sea" or fuse * 1000 < f.t then
+                  add({how = "expiry", t = fuse * 1000, pos = CHAIN.posAt(f, fuse * 1000), bounces = f.bounces}, fuse)
+                end
+              end
+            elseif W.adjustableFuse then
               local f = fly(world, W, shooter, sol, power, 5000)
               local best, bestD
               for fuse = 1, 5 do
@@ -221,7 +235,8 @@ do
       c.how, c.pos = "worm", at
       -- the first hit: full damage, pushed along the ray; later shots hit it again unless it drowns
       local mag = (W.impulseRadius - K.gunPush) * W.impulse * K.falloff / math.max(1, W.impulseRadius)
-      local k = opt.knocks ~= 0 and BLAST.knock(world, at, u, mag, opt.knocks) or {drown = 0, fall = 0}
+      local k = opt.knocks == "glance" and BLAST.glance(world, at, u, mag)
+        or opt.knocks ~= 0 and BLAST.knock(world, at, u, mag, opt.knocks) or {drown = 0, fall = 0}
       local later = (W.shots - 1) * (1 - k.drown)
       if k.pos and later > 0 then
         local e = k.pos
@@ -270,7 +285,11 @@ do
     if pitch and W.impulse > 0 then
       local u = PHYS.dir(yaw, pitch)
       push = {x = u.x * W.impulse, y = u.y * W.impulse, z = u.z * W.impulse}
-      if opt.knocks ~= 0 then k = BLAST.knock(world, target.pos, u, W.impulse, 1, true) end
+      if opt.knocks == "glance" then
+        k = BLAST.glance(world, target.pos, u, W.impulse)
+      elseif opt.knocks ~= 0 then
+        k = BLAST.knock(world, target.pos, u, W.impulse, 1, true)
+      end
     end
     c.rows = {{slot = target.slot, damage = W.damage, drown = k.drown, fall = k.fall, push = push, lands = k.pos}}
     return {c}

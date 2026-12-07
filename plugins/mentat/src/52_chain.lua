@@ -6,6 +6,7 @@ do
   -- The first worm the arc comes within `reach` of before tEnd: slot row, time.
   local function wormOnArc(world, p, v, a, tEnd, reach, skip, skipMs)
     local bestT, best
+    local n = 0
     -- the arc's box: its ends, and its turning point in height (wind bends x and z little; the margin covers it)
     local e = PHYS.at(p, v, a, tEnd)
     local m = PHYS.at(p, v, a, tEnd / 2)
@@ -31,8 +32,10 @@ do
         local s = math.sqrt(vx * vx + vy * vy + vz * vz) + 0.1
         step = math.max(5, (d - reach) / s)
         t = t + step
+        n = n + 1
       end
     end
+    if n > 20 and world.pause then world.pause(n / 20) end
     return best, bestT
   end
 
