@@ -73,6 +73,8 @@ do
     presets_list = "Looking at the presets",
     proposal_patch = "Drafting changes",
     proposal_set = "Drafting the rules",
+    roster_get = "Looking at the Mentats",
+    roster_set = "Drafting the Mentats",
     proposal_discard = "Starting over",
     preset_save = "Saving a preset",
     preset_load = "Loading a preset",

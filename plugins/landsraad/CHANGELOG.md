@@ -1,3 +1,14 @@
+## 1.3.0
+
+- Mentats (Melange 0.21.0 and the Mentat plugin): the Teams tab adds computer teams. Each has a name, the player whose PC runs it, a level (CPU 1 to CPU 5, God), a persona (Random is settled when it is added), its worms and a side. In a local game say how many teams you pick yourself under Players' teams.
+- Players can ask: in a lobby everyone but the host sends a request from the Teams tab, and the host approves or denies it. The host sets how many Mentats each player may have (2 at first) and how many teams play in all (up to what Melange holds).
+- Sides: put any team with any other, up to 4 sides. Turns go round the sides as the game does it, and a note says what that means when the sides are uneven.
+- Seat takeover, off until the host turns it on: a Mentat plays for a player who leaves or goes idle for 2 turns.
+- The preview shows the worms every team gets after the game's limit, and why a start is held.
+- When a player leaves, the Mentats on that PC move to the host and the sides are put right.
+- Two MCP tools, `roster_get` and `roster_set`.
+- Matches without Mentats, sides or takeover keep the same rules document as 1.2. On Melange 0.19 and 0.20 the Teams tab is unchanged.
+
 ## 1.2.0
 
 - Up to 32 worms on Melange 0.20.0: 4 teams of 8 now play, offline and online. The Teams tab turns the core's `slots` 32 on by itself when the counts of the teams that could start add up to more than 16 (a team left at the lobby's count counts as 6, the most it can bring), and turns it off again when they no longer do, so a small set-up still plays with Melange 0.19 players. In a lobby the host checks it again when players join or leave and when a start is held; every player then agrees again. The preview reads the core's own plan ("With 4 teams: 8/8/8/8 - 32 worms (every player needs Melange 0.20)"), and a lobby warns that players on Melange 0.19 or older can't start such a match.

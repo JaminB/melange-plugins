@@ -709,6 +709,29 @@ do
     return commit(p, clone(args.doc), args.note, "proposal_set", true)
   end)
 
+  -- The roster (87_roster): which Mentats play, on whose side. roster_get reads the proposal by default.
+  def("roster_get", false, function(args)
+    local doc, label, err = source(args.which, "proposal")
+    if err then return nil, err end
+    local r = ST.ROSTER.describe(doc)
+    r.ok, r.which, r.rev = true, label, proposal().rev
+    return r
+  end)
+
+  def("roster_set", true, function(args)
+    local p = proposal()
+    local c = conflict(p, args.baseRev)
+    if c then return c end
+    local doc, msg = ST.ROSTER.apply(p.doc, args)
+    if not doc then return {ok = false, status = "roster", rev = p.rev, message = msg .. ". Nothing changed."} end
+    local r = commit(p, doc, args.note, "roster_set")
+    if r.ok then
+      local d = ST.ROSTER.describe(doc)
+      r.mentats, r.sides, r.preview, r.turns = d.mentats, d.sides, d.preview, d.turns
+    end
+    return r
+  end)
+
   def("proposal_discard", true, function()
     local had = proposal().exists
     AI.discardProposal()

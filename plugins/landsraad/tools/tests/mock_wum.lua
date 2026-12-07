@@ -620,7 +620,11 @@ function M.new(opts)
     function ch:onPeer(fn) self.peerHandlers[#self.peerHandlers + 1] = fn end
     function ch:peers() return deepcopy(self.reachable) end
     function ch:clock(id) return deepcopy(self.clocks[id]) end
-    function ch:setPresence(t) self.presenceMine = deepcopy(t) end
+    function ch:setPresence(t)
+      if t ~= nil and wum.json and #wum.json.encode(t) > 256 then return false, "size" end
+      self.presenceMine = deepcopy(t)
+      return true
+    end
     function ch:presence(id) return deepcopy(self.presences[id]) end
     function ch:close() channel = nil end
     channel = ch

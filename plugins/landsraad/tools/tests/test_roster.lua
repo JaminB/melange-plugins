@@ -1,0 +1,334 @@
+-- The roster (src/87_roster.lua): Mentat rows, sides, caps, takeover, requests over the lobby presence, the correction when
+-- players come and go, the MCP tools, the gate on older cores, and that documents without Mentats are still 1.2.0's.
+local H = require("harness")
+local check = H.check
+local dump = require("mock_rules").dump
+local FORMAT = "melange-rules-1"
+local A, B, C3, D = "76561198000000001", "76561198000000002", "76561198000000003", "76561198000000004"
+
+local function key(id) return string.format("ST:%x", math.tointeger(tonumber(id)) & 0xffffffff) end
+
+local function base(w, m)
+  m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}
+  m.rules.v21 = true
+  w.json = require("ai_fakes").json
+end
+
+local function lobby(mock, ids, me, owner)
+  local ms = {}
+  for i, id in ipairs(ids) do
+    ms[i] = {id = id, name = "Player" .. id:sub(-1), me = id == me, self = id == me, host = id == owner, owner = id == owner, melange = true, ack = "ok"}
+  end
+  mock.rules.lobby(me == owner, mock.rules.draft, ms)
+  mock.setLobby{members = ms, isHost = me == owner, owner = owner, me = me}
+end
+
+local function openTab(mock, ns)
+  mock.hotkey("F8")
+  mock.frame()
+  ns.SHELL.selectTab("teams")
+  mock.frame()
+end
+
+local function scrollTo(mock, delta)
+  mock.emitNow("melange.input.wheel", {region = "teams.body", delta = delta})
+  mock.frame()
+end
+
+-- the region may be below the list: scroll until it is there
+local function press(mock, id)
+  scrollTo(mock, 100)
+  for _ = 1, 12 do
+    if H.region(mock, id) then return H.press(mock, id) end
+    scrollTo(mock, -4)
+  end
+  return false
+end
+
+-- is the text drawn anywhere in the list?
+local function anywhere(mock, text)
+  scrollTo(mock, 100)
+  for _ = 1, 12 do
+    if H.drawn(mock, text) then return true end
+    scrollTo(mock, -4)
+  end
+  return false
+end
+
+-- 1. documents without Mentats: what 1.2.0 wrote, byte for byte (on a 0.20 core and on a 0.21 one)
+do
+  local want = require("v12_expected")
+  local V = require("v12_docs")
+  for _, v21 in ipairs{false, true} do
+    local got = V.run("mod/client/init.lua", function(w, m)
+      m.rules.v21 = v21
+      w.json = require("ai_fakes").json
+    end)
+    check(#got == #want and #want > 300, "as many documents as 1.2.0: " .. #got)
+    local wrong = 0
+    for i, w in ipairs(want) do
+      if got[i] ~= w then
+        wrong = wrong + 1
+        if wrong <= 3 then check(false, "differs from 1.2.0: " .. w .. " / " .. tostring(got[i])) end
+      end
+    end
+    check(wrong == 0, wrong .. " documents differ from 1.2.0's, v21 " .. tostring(v21))
+  end
+end
+
+-- 2. a 0.20 core: nothing of it shows, no peer channel
+do
+  local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard"} end)
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  openTab(mock, ns)
+  check(not ns.ST.ROSTER.visible() and not anywhere(mock, "MENTATS") and not anywhere(mock, "SIDES"), "0.20: no Mentat rows")
+  check(mock.channel == nil, "0.20: no peer channel")
+  check(ns.ST.ROSTER.add() == false and ns.ST.doc().teams == nil, "0.20: nothing is written")
+  H.noErrors(mock, "0.20")
+end
+
+-- 3. offline: add, edit, sides, worms, remove
+do
+  local wum, mock, ns = H.load(base)
+  openTab(mock, ns)
+  local R = ns.ST.ROSTER
+  check(anywhere(mock, "MENTATS"), "the section shows")
+  check(press(mock, "teams.addmentat"), "Add a Mentat")
+  local t = ns.ST.doc().teams
+  check(t and #t.ai == 1 and t.max == nil and t.sides == nil and t.takeover == nil and t.slots == nil, "one Mentat, no other member: " .. dump(t))
+  local a = t.ai[1]
+  check(a.owner == nil and a.side == nil and a.level == 3 and a.worms == 4 and a.persona ~= "random" and a.persona ~= "neutral", "its values: " .. dump(a))
+  check(math.type(a.seed) == "integer" and a.seed >= 0 and a.seed < 16777216 and #a.name > 0, "seed and name")
+  check(mock.rules.draft.teams.ai[1].name == a.name, "the core took it")
+  check(press(mock, "teams.addmentat"), "another")
+  t = ns.ST.doc().teams
+  check(#t.ai == 2 and t.ai[1].name ~= t.ai[2].name and t.ai[1].persona ~= t.ai[2].persona, "two different ones")
+  check(anywhere(mock, "With 2 teams + 2 Mentats:"), "the preview counts them")
+  check(anywhere(mock, "Own side"), "its side is shown")
+  -- every control of a row is there
+  for _, c in ipairs{"name", "level", "persona", "worms", "side", "remove"} do check(press(mock, "teams.m1." .. c) or c == "owner", "control " .. c)
+    if c == "remove" then ns.ST.undo() end
+    mock.frames(5)
+    if ns.W.popoverOpen() then mock.click(3, 3) mock.frames(40) end
+  end
+  check(#ns.ST.doc().teams.ai == 2, "undo brought it back")
+  R.update(1, "level", 6)
+  R.update(1, "worms", 8)
+  R.update(2, "persona", "smuggler")
+  t = ns.ST.doc().teams
+  check(t.ai[1].level == 6 and t.ai[1].worms == 8 and t.ai[2].persona == "smuggler", "fields edited")
+  check(t.ai[2].name == "Night Cargo" or t.ai[2].name == "Dune Runners", "the name follows the persona: " .. t.ai[2].name)
+  R.update(2, "persona", "random")
+  check(ns.ST.doc().teams.ai[2].persona ~= "random", "random is resolved")
+  check(anywhere(mock, "God"), "level 6 reads God")
+  -- slots: 2 players at the lobby's (6 each) + 8 + 4 = 24 > 16
+  check(t.slots == 32, "slots 32 past 16 worms")
+  R.update(1, "worms", 1)
+  R.update(2, "worms", 2)
+  check(ns.ST.doc().teams.slots == nil, "and gone again at 15")
+  -- the cut
+  ns.ST.TEAMS.setAll(8)
+  R.update(1, "worms", 8)
+  R.update(2, "worms", 8)
+  mock.frame()
+  check(ns.ST.doc().teams.slots == 32 and anywhere(mock, "With 2 teams + 2 Mentats: 8/8 + 8/8 (32 worms)"), "32 worms fit")
+  -- five teams: max 8, and at most 4 sides
+  check(press(mock, "teams.addmentat"), "a third Mentat")
+  t = ns.ST.doc().teams
+  check(t.max == 8 and #t.ai == 3, "max 8 with five teams")
+  check(wum.rules.validate(ns.ST.doc()) == true and select(2, R.teams(ns.ST.doc())) and #select(2, R.teams(ns.ST.doc())) <= 4, "on 4 sides")
+  mock.frame()
+  check(anywhere(mock, "hold 4 teams"), "the per-team maps note")
+  check(anywhere(mock, "(asked 8/8 + 8/8/4)"), "the preview shows the cut")
+  for _ = 1, 3 do R.add{} end
+  t = ns.ST.doc().teams
+  check(#t.ai == 6 and wum.rules.validate(ns.ST.doc()) == true, "eight teams are valid")
+  check(R.add{} == false and #ns.ST.doc().teams.ai == 6, "no ninth")
+  while #(ns.ST.doc().teams.ai or {}) > 2 do R.remove(3) end
+  t = ns.ST.doc().teams
+  check(t.max == nil, "max goes with the fifth team")
+  -- sides
+  R.setSide({ai = 1}, false)
+  R.setSide({ai = 2}, false)
+  check(ns.ST.doc().teams.sides == nil and ns.ST.doc().teams.ai[1].side == nil, "each its own: no sides member")
+  check(R.setSide({ai = 1}, {human = 1}), "Mentat 1 with team 1")
+  t = ns.ST.doc().teams
+  check(dump(t.sides) == "{1={1=1}}" and t.ai[1].side == 1 and t.ai[2].side == nil, "the side: " .. dump(t.sides))
+  check(R.turnShare(ns.ST.doc()):find("3 sides: a team on its own plays 1 turn in 3, each of 2 allies 1 in 6", 1, true), "turn share: " .. tostring(R.turnShare(ns.ST.doc())))
+  check(R.setSide({ai = 2}, {human = 2}), "Mentat 2 with team 2")
+  check(dump(ns.ST.doc().teams.sides) == "{1={1=1},2={1=2}}" and ns.ST.doc().teams.ai[2].side == 2 and R.turnShare(ns.ST.doc()) == nil, "even sides, no note")
+  check(R.setSide({human = 1}, {human = 2}) and dump(ns.ST.doc().teams.sides) == "{1={1=1,2=2}}", "two players on a side")
+  check(R.setSide({ai = 1}, {ai = 2}) == false, "never all on one side")
+  R.setSide({human = 1}, false)
+  R.setSide({ai = 2}, false)
+  R.setSide({ai = 1}, {ai = 2})
+  t = ns.ST.doc().teams
+  check(t.sides == nil and t.ai[1].side == 1 and t.ai[2].side == 1, "a side of Mentats only: " .. dump(t))
+  -- the Teams tab's own edits keep the roster
+  ns.ST.TEAMS.setTeam(1, 3)
+  ns.ST.TEAMS.setSafe(false)
+  check(#ns.ST.doc().teams.ai == 2 and ns.ST.doc().teams.spawns == "engine", "worms and spawns keep the Mentats")
+  ns.ST.TEAMS.reset()
+  check(#ns.ST.doc().teams.ai == 2, "Reset to lobby count keeps them")
+  -- takeover, texts
+  check(R.setTakeover(true) and dump(ns.ST.doc().teams.takeover) == "{afkTurns=2,level=3,on=true}", "takeover defaults")
+  R.setTakeover(false)
+  check(ns.ST.doc().teams.takeover == nil, "takeover goes")
+  check(ns.ST.labelText{kind = "teams", key = "ai.1.level"} == "Mentat 1 level" and ns.ST.valueText({kind = "teams", key = "ai.1.level"}, 6) == "God", "texts of a change")
+  check(ns.ST.labelText{kind = "teams", key = "max"} == "Team limit", "max text")
+  for _, c in ipairs(ns.ST.changes(ns.ST.doc())) do ns.ST.rowTexts(c) end
+  R.clear()
+  t = ns.ST.doc().teams
+  check(t == nil or (t.ai == nil and t.sides == nil), "cleared")
+  H.noErrors(mock, "offline")
+end
+
+-- 4. a core that holds four teams
+do
+  local wum, mock, ns = H.load(function(w, m) base(w, m) m.rules.maxTeams = 4 end)
+  local R = ns.ST.ROSTER
+  check(R.add{} and R.add{} and R.add{} == false, "2 players + 2 Mentats, then full")
+  check(ns.ST.doc().teams.max == nil, "never max 8")
+  R.set("humans", 3)
+  mock.frames(60)
+  openTab(mock, ns)
+  check(anywhere(mock, "Remove a Mentat to start"), "a third player's team: said")
+  H.noErrors(mock, "four teams")
+end
+
+-- 5. the host of a lobby: caps, owners, requests, approve and deny, members leaving
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A, B, C3}, A, A)
+  mock.frames(120)
+  check(mock.channel ~= nil and dump(mock.channel.presenceMine) == "{c={1=2,2=8}}", "the host publishes its caps: " .. dump(mock.channel and mock.channel.presenceMine))
+  check(R.add{} and R.add{} and ns.ST.doc().teams.ai[2].owner == key(A), "the host's own two")
+  check(R.add{} == false, "two per player")
+  R.remove(2)
+  R.remove(1)
+  mock.channel.presences[B] = {ai = {{7, 5, "random", 6, 1}, {8, 2, "smuggler", 3, 0}, {9, 9, "smuggler", 3, 0}, {10, 2, "neutral", 3, 0}, "x"}}
+  mock.frames(120)
+  local p = R.pending()
+  check(#p == 2 and p[1].id == 7 and p[1].withMe and p[2].persona == "smuggler", "two good requests, the bad ones dropped: " .. #p)
+  openTab(mock, ns)
+  check(anywhere(mock, "Player2 asks for a Mentat"), "the request row")
+  check(press(mock, "teams.q." .. key(B):sub(4) .. ".7.yes"), "Approve")
+  local t = ns.ST.doc().teams
+  check(t.ai and #t.ai == 1 and t.ai[1].owner == key(B) and t.ai[1].level == 5 and t.ai[1].worms == 6 and t.ai[1].persona ~= "random", "approved: " .. dump(t))
+  check(dump(t.sides) == dump({{key(B)}}) and t.ai[1].side == 1, "on its player's side")
+  check(press(mock, "teams.q." .. key(B):sub(4) .. ".8.no"), "Deny")
+  check(#R.pending() == 0 and #ns.ST.doc().teams.ai == 1, "denied: gone, nothing added")
+  check(mock.channel.presenceMine.d[key(B):sub(4)] == "7a8d", "the answers are published: " .. dump(mock.channel.presenceMine))
+  mock.channel.presences[B] = nil
+  mock.frames(120)
+  check(mock.channel.presenceMine.d == nil, "and forgotten once the player took them back")
+  -- caps at approval
+  R.set("per", 1)
+  mock.channel.presences[B] = {ai = {{11, 3, "smuggler", 4, 0}}}
+  mock.frames(120)
+  check(R.approve(R.pending()[1]) == false and #R.pending() == 1 and #ns.ST.doc().teams.ai == 1, "the cap holds at approval; the request stays")
+  mock.channel.presences[B] = nil
+  -- the owner leaves: the Mentat goes to the host, the side goes
+  local depth = ns.ST.undoDepth()
+  lobby(mock, {A, C3}, A, A)
+  mock.frames(120)
+  t = ns.ST.doc().teams
+  check(t.ai[1].owner == key(A) and t.sides == nil and t.ai[1].side == nil, "the host takes it: " .. dump(t))
+  check(ns.ST.undoDepth() == depth and wum.rules.validate(ns.ST.doc()) == true, "no undo step, a valid document")
+  -- a fifth team by a joining player: max follows
+  R.set("per", 2)
+  R.add{}
+  check(ns.ST.doc().teams.max == nil, "four teams")
+  lobby(mock, {A, B, C3}, A, A)
+  mock.frames(120)
+  t = ns.ST.doc().teams
+  check(t.max == 8 and wum.rules.validate(ns.ST.doc()) == true, "a fifth team: max 8")
+  lobby(mock, {A, C3}, A, A)
+  mock.frames(120)
+  check(ns.ST.doc().teams.max == nil, "and back")
+  -- leaving the lobby: no keys stay behind
+  R.setSide({ai = 1}, {human = key(C3)})
+  mock.setLobby(nil)
+  mock.rules.lobbyTable = {inLobby = false}
+  mock.frames(180)
+  t = ns.ST.doc().teams
+  check(t.sides == nil and t.ai[1].owner == nil, "offline: no player keys: " .. dump(t))
+  H.noErrors(mock, "host")
+end
+
+-- 6. a player who is not the host: asks, waits, is answered
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A, B}, B, A)
+  mock.frames(120)
+  check(R.askRefusal() ~= nil, "no request before the host's caps are known")
+  mock.channel.presences[A] = {c = {2, 8}}
+  mock.frames(120)
+  openTab(mock, ns)
+  check(anywhere(mock, "Ask for a Mentat"), "the row")
+  check(not H.region(mock, "teams.addmentat"), "no Add button")
+  check(press(mock, "teams.ask.send"), "Ask the host")
+  local mine = mock.channel.presenceMine
+  check(mine and #mine.ai == 1 and mine.ai[1][3] == "random" and mine.ai[1][5] == 1, "the presence: " .. dump(mine))
+  check(R.ask{level = 6, persona = "smuggler", worms = 8, withMe = false}, "a second")
+  check(R.ask{} == false and #R.asks() == 2, "two per player")
+  check(#wum.json.encode(mock.channel.presenceMine) <= 256, "within the 256 bytes")
+  check(anywhere(mock, "Waiting for the host"), "waiting")
+  local id1, id2 = R.asks()[1].id, R.asks()[2].id
+  mock.channel.presences[A] = {c = {2, 8}, d = {[key(B):sub(4)] = id1 .. "a"}}
+  mock.frames(120)
+  check(#R.asks() == 1 and R.asks()[1].id == id2, "approved: taken back")
+  check(press(mock, "teams.mine." .. id2), "Take back")
+  mock.frames(60)
+  check(#R.asks() == 0 and mock.channel.presenceMine == nil, "nothing published")
+  check(R.add{} == false and R.setTakeover(true) == false and mock.rules.writes == 0, "a peer writes no rules")
+  -- the host's document is shown read-only
+  local d = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {spawns = "safe",
+    ai = {{name = "Night Cargo", level = 6, persona = "smuggler", seed = 1, worms = 8, owner = key(B), side = 1}}, sides = {{key(B)}}}}
+  mock.rules.lobbyTable.doc, mock.rules.lobbyTable.hash16 = d, "ff"
+  mock.frames(120)
+  check(anywhere(mock, "Night Cargo") and anywhere(mock, "With Player2"), "the host's Mentat and its side")
+  check(not H.region(mock, "teams.m1.remove"), "read-only")
+  H.noErrors(mock, "peer")
+end
+
+-- 7. four requests fit the 256 bytes with the longest persona id
+do
+  local t = {ai = {}}
+  for i = 1, 4 do t.ai[i] = {999, 6, "bene-gesserit", 8, 1} end
+  check(#require("ai_fakes").json.encode(t) <= 256, "four requests fit")
+end
+
+-- 8. no brain mod: said, nothing added, an old roster can be removed
+do
+  local wum, mock, ns = H.load(function(w, m) base(w, m) m.rules.noBrain = true end)
+  openTab(mock, ns)
+  check(anywhere(mock, "Mentats need the Mentat plugin") and not H.region(mock, "teams.addmentat"), "the note")
+  check(ns.ST.ROSTER.add{} == false, "no Mentat without Mentat")
+  H.noErrors(mock, "no brain")
+end
+
+-- 9. the MCP side: apply and describe
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A, B}, A, A)
+  mock.frames(60)
+  local doc = ns.ST.doc()
+  local nd, why = R.apply(doc, {mentats = {{level = 6, worms = 8, with = "Player2"}, {owner = "Player2", persona = "smuggler"}}, takeover = true})
+  check(nd and wum.rules.validate(nd) == true, "applies: " .. tostring(why))
+  check(nd.teams.ai[1].owner == key(A) and nd.teams.ai[1].side == 1 and nd.teams.ai[2].owner == key(B) and nd.teams.ai[2].side == nil, dump(nd.teams))
+  check(nd.teams.takeover.on and nd.teams.slots == 32 and doc.teams == nil, "takeover, slots; the source is untouched")
+  check(R.apply(doc, {mentats = {{persona = "nobody"}}}) == nil and R.apply(doc, {mentats = {{owner = "Zed"}}}) == nil, "bad input is refused")
+  local keep = R.apply(nd, {mentats = {{name = nd.teams.ai[1].name}}})
+  check(keep and #keep.teams.ai == 1 and keep.teams.ai[1].seed == nd.teams.ai[1].seed, "kept by name")
+  local d = R.describe(nd)
+  check(d.available and #d.mentats == 2 and #d.players == 2 and d.preview:find("2 Mentats", 1, true) and d.takeover, "describe")
+  check(#d.sides == 3 and #d.personas == 4, "sides and personas")
+  H.noErrors(mock, "mcp")
+end
+
+H.finish("test_roster")
