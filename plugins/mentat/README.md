@@ -31,7 +31,11 @@ crate, whether a mine is a dud, an enemy's weapons).
 | Random | The host's machine picks one. |
 
 A persona changes which good move is picked, never how well the level aims. Each has invented team and worm names, a
-look, and one of the game's own voices.
+look, and one of the game's own voices. Each team strays a little from its persona, and each worm from its team, by the
+team's seed.
+
+Worms also have moods: a team that was hurt holds a grudge, a weak one grows careful, one that lost a worm grows angry, one
+that is ahead shows off. They say so in speech bubbles, which every player sees alike. Some personas say a lot, some little.
 
 ## Other plugins' weapons
 
@@ -47,15 +51,16 @@ Mentat also learns from every shot whether a plugin's weapon does more or less t
 | `mod/client/levels.lua` | The level tables. |
 | `mod/client/personas.lua` | The personas' styles. |
 | `mod/client/arsenal.lua` | The game's weapons, generated from Melange's `docs/re/arsenal.json` by `tools/gen_arsenal.py`. |
-| `mod/client/init.lua` | Generated from `src/` and the three files above by `tools/build_lua.py`. Do not edit it. |
-| `mod/sim/main.lua` | The sim side, Lua 5.0. |
+| `mod/client/taunts.lua` | What the personas' worms say. |
+| `mod/client/init.lua` | Generated from `src/` and the four files above by `tools/build_lua.py`. Do not edit it. |
+| `mod/sim/main.lua` | The sim side, Lua 5.0: moods, and who says which line. Silent in a match without computer teams. |
 
 ```
 python tools/build_lua.py
 python tools/tests/run_tests.py
 ```
 
-`tools/tests/dune_names.txt` lists names from the Dune books and screen. A test checks that no team or worm name is one.
+`tools/tests/dune_names.txt` lists names from the Dune books and screen. A test checks that no team or worm name is one, and that no taunt uses one.
 
 ## Licence
 

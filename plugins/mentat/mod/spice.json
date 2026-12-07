@@ -24,10 +24,6 @@
     "sim": "sim/main.lua",
     "client": "client/init.lua"
   },
-  "messages": [
-    "Mentat.Say",
-    "Mentat.Mood"
-  ],
   "aiCatalog": {
     "levels": [
       {

@@ -57,7 +57,7 @@ do
     local lv = assert(LEVELS.get(o.level), "no such level")
     local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
       nearest = {}, targets = {}, tried = 0, rings = {}}
-    ctx.style = o.style or PERSONAS.style(o.persona)
+    ctx.style, ctx.persona = o.style or PERSONAS.style(o.persona), o.persona
     for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
     for _, w in ipairs(world.worms) do
       ctx.bySlot[w.slot] = w

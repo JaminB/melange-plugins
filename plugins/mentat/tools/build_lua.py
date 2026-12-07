@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Join Mentat's Lua into mod/client/init.lua: src/00_header.lua, the data files (mod/client/levels.lua,
-personas.lua and arsenal.lua, as LEVELS_DATA, PERSONAS_DATA and ARSENAL_DATA), then the other src/NN_name.lua fragments in
+personas.lua, arsenal.lua and taunts.lua, as LEVELS_DATA, PERSONAS_DATA, ARSENAL_DATA and TAUNTS_DATA), then the other src/NN_name.lua fragments in
 name order.
 
   python tools/build_lua.py            write mod/client/init.lua
@@ -23,7 +23,7 @@ SRC = PLUGIN / "src"
 CLIENT = PLUGIN / "mod" / "client"
 OUT = CLIENT / "init.lua"
 DATA = [("LEVELS_DATA", CLIENT / "levels.lua"), ("PERSONAS_DATA", CLIENT / "personas.lua"),
-        ("ARSENAL_DATA", CLIENT / "arsenal.lua")]
+        ("ARSENAL_DATA", CLIENT / "arsenal.lua"), ("TAUNTS_DATA", CLIENT / "taunts.lua")]
 HEADER = "00_header.lua"
 FRAGMENT_RE = re.compile(r"^\d\d_[a-z0-9_]+\.lua$")
 MAX_TOP_LOCALS = 190

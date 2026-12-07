@@ -37,4 +37,50 @@ do
 
   -- The style of a persona id; nil (no persona terms) for "neutral", an unresolved "random" and unknown ids.
   function PERSONAS.style(id) return PERSONAS.data and PERSONAS.data[id] end
+
+  -- What a style's axes cannot say. WALK: the score's cost of walking, times this.
+  PERSONAS.WALK = {navigator = 4, ["bene-gesserit"] = 0.5}
+  local FAMILIES = {navigator = {["cursor/strike"] = true, homing = true, hitscan = true},
+    ["bene-gesserit"] = {placed = true, ["turn utility"] = true}}
+  local POISON = {kWeaponPoisonArrow = true, kWeaponGasCanister = true}
+
+  -- Whether a persona favours an item (a KNOW item).
+  function PERSONAS.likes(id, k)
+    local h = k.hint
+    if id == "fremen" then return POISON[k.name] or (h and (h.poison or h.dig)) and true or false end
+    if id == "swordmaster" then return h and h.once and h.once.effect == "kill" or false end
+    return FAMILIES[id] and FAMILIES[id][k.family] or false
+  end
+
+  local SPREAD, WORM = 0.08, 0.03      -- how far a team strays from its persona, and a worm from its team (deviations)
+  local FEAR, RAGE, PRIDE = 0.25, 0.25, 0.3    -- what a mood of 100 adds to caution, aggression and showmanship
+
+  local function clamp(x) return math.max(0, math.min(1, x)) end
+  local function normal(r) return math.sqrt(-2 * math.log(1 - r())) * math.cos(2 * math.pi * r()) end
+
+  -- One worm's own style: the persona's, with the team's and the worm's variation from the roster seed (the same every turn),
+  -- then the mood (the sim's mood note). nil for a persona without a style.
+  function PERSONAS.vector(id, seed, worm, mood)
+    local base = PERSONAS.style(id)
+    if not base then return nil end
+    local team, own = RAND.new(RAND.seed(seed, id, "team")), RAND.new(RAND.seed(seed, id, "worm", worm))
+    local out = {}
+    for _, a in ipairs(PERSONAS.AXES) do out[a] = clamp(clamp(base[a] + SPREAD * normal(team)) + WORM * normal(own)) end
+    if mood then
+      out.caution = clamp(out.caution + FEAR * (mood.fear or 0) / 100)
+      out.aggression = clamp(out.aggression + RAGE * (mood.rage or 0) / 100)
+      out.showmanship = clamp(out.showmanship + PRIDE * (mood.pride or 0) / 100)
+    end
+    return out
+  end
+
+  -- What PLAN.decide needs of a computer team's worm: {persona, level, seed, style, mood}, from the sim's notes. nil: the team is
+  -- not the computer's. The plan's own seed is the caller's (RAND.seed(seed, team, turn)).
+  function PERSONAS.player(team, worm)
+    local notes = wum.game.notes("mentat")
+    local t, m = notes["team." .. team], notes["mood." .. team]
+    if not t then return nil end
+    return {persona = t.persona, level = t.level, seed = t.seed, style = PERSONAS.vector(t.persona, t.seed, worm, m),
+      mood = m and m.target >= 0 and {target = m.target} or nil}
+  end
 end

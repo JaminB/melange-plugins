@@ -48,10 +48,12 @@ do
       x = x - lean(ctx, "melee") * 0.1
     end
     if item.k.clone then x = x + lean(ctx, "novelty") * 0.4 end
+    x = x + (PERSONAS.likes(ctx.persona, item.k) and 0.15 or 0)
     if f.killed > 0.5 then x = x + lean(ctx, "aggression") * 0.2 + lean(ctx, "cruelty") * 0.2 end
     if f.weak then x = x + lean(ctx, "cruelty") * 0.2 end
     if f.self > 0 then x = x - lean(ctx, "caution") * 0.3 end
     if f.far then x = x + lean(ctx, "patience") * 0.3 - lean(ctx, "aggression") * 0.2 end
+    if (f.drown or 0) > 0.5 or (f.hurt or 0) > 1 then x = x + lean(ctx, "showmanship") * 0.2 end
     if f.revenge then x = x + ctx.style.vengeance * 0.2 end
     return clamp(1 + x, 1 - C.persona, 1 + C.persona)
   end
@@ -195,7 +197,7 @@ do
   -- What ending the turn at a stance is worth.
   function SCORE.place(ctx, stance)
     local world, lv = ctx.world, ctx.lv
-    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk
+    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
     local m = lv.awareness.mechanics
     if world.line and stance.pos.y < world.line then s = s - C.line * m end

@@ -54,6 +54,13 @@ def match(name: str, denied: set):
     return None
 
 
+def in_line(text: str, denied: set):
+    """A taunt is ordinary English, so only exact names count, written as names: capitalised, not a sentence's first word."""
+    caps = re.findall(r"(?<![.!?] )(?<!^)\b[A-Z][A-Za-z']+(?: [A-Z][A-Za-z']+)*", text)
+    long = re.findall(r"[A-Za-z']{7,}", text)
+    return next((m for m in (match(c, denied) for c in caps + long) if m), None)
+
+
 def main() -> int:
     denied = load_denied()
     assert len(denied) >= MIN_ENTRIES, f"{len(denied)} entries, {MIN_ENTRIES} are needed"
@@ -72,9 +79,16 @@ def main() -> int:
                 m = match(name, denied)
                 if m:
                     hits.append(f"{p['id']}: '{name}' is too close to '{m}'")
+    assert in_line("Kneel to Duncan now.", denied) and in_line("Harkonnen dogs!", denied)
+    assert not in_line("Drop your guard, Sir.", denied)
+    for text in re.findall(r"^(?!return|  |--|\}).+?(?=\]\],?$|$)", (PLUGIN / "mod/client/taunts.lua").read_text(), re.M):
+        count += 1
+        m = in_line(text, denied)
+        if m:
+            hits.append(f"taunts: '{text}' names '{m}'")
     for h in hits:
         print(h)
-    print(f"names: {count} names against {len(denied)} entries, {len(hits)} matches")
+    print(f"names: {count} names and taunts against {len(denied)} entries, {len(hits)} matches")
     return 1 if hits or not count else 0
 
 

@@ -3,11 +3,14 @@
 
   python tools/tests/run_tests.py [name-substring ...]
 
+A test_sim_*.lua is run by Lua 5.0 too when MELANGE_LUA50 names an interpreter of the match VM's kind (5.0 with float numbers).
+
 Each test runs in its own process at the plugin folder and exits non-zero on failure. The generated init.lua must be up
 to date first.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -33,16 +36,19 @@ def main(argv) -> int:
         print("run_tests: no tests matched", file=sys.stderr)
         return 1
     prelude = "package.path = [[" + TESTS.as_posix() + "/?.lua]]"
+    runs = [(f.name, [sys.executable, str(f)] if f.suffix == ".py" else [str(lua), "-e", prelude, str(f)]) for f in files]
+    lua50 = os.environ.get("MELANGE_LUA50")
+    if lua50:
+        runs += [(f.name + " (Lua 5.0)", [lua50, str(f)]) for f in files if f.name.startswith("test_sim_") and f.suffix == ".lua"]
     failed = 0
-    for f in files:
-        cmd = [sys.executable, str(f)] if f.suffix == ".py" else [str(lua), "-e", prelude, str(f)]
+    for name, cmd in runs:
         r = subprocess.run(cmd, cwd=PLUGIN, capture_output=True, text=True)
         out = (r.stdout + r.stderr).strip()
-        print(("ok   " if r.returncode == 0 else "FAIL ") + f.name)
+        print(("ok   " if r.returncode == 0 else "FAIL ") + name)
         if out:
             print("\n".join("     " + ln for ln in out.splitlines()[-30 if r.returncode else -3:]))
         failed += r.returncode != 0
-    print(f"run_tests: {len(files) - failed}/{len(files)} passed")
+    print(f"run_tests: {len(runs) - failed}/{len(runs)} passed")
     return 1 if failed else 0
 
 
