@@ -287,6 +287,14 @@ STORE.spade = STORE.spade or {}
 local G = STORE.spade         -- execT: per team, "t<team>" = true once that team's execution is used; ex: the running one; dig: the held dig
 local digTimer = nil
 
+-- The note kindjal.execUsed (Melange 0.21, for computer players): {t0 = true, ...}, the teams whose execution is used.
+-- Presentation only: the match and Wormsign's hashes are the same with or without it, so an older Melange skips it.
+local function noteExec()
+    if not wum.sim.note then return end
+    local ok, why = wum.sim.note("execUsed", G.execT or {})
+    if not ok then wum.log.warn("kindjal: the execUsed note was refused:", why) end
+end
+
 local function spadeSend(text)
     local ok, why = wum.sim.sendString("Kindjal.Spade", text)
     if not ok then wum.log.warn("kindjal: Kindjal.Spade not sent:", why) end
@@ -403,7 +411,10 @@ local function exAbort(why)
     releaseOwn(e)
     spadeSend(string.format("a,%d,%d,%d", e.a, e.v, wum.sim.tick()))
     G.ex = nil
-    if not e.chopped and e.tk and G.execT then G.execT[e.tk] = nil end   -- nobody lost a head: that team keeps its execution
+    if not e.chopped and e.tk and G.execT then   -- nobody lost a head: that team keeps its execution
+        G.execT[e.tk] = nil
+        noteExec()
+    end
 end
 
 -- Each execution carries an id; its timers carry it too, so a timer left over from an aborted execution
@@ -484,6 +495,7 @@ else
         wum.log.warn("kindjal: the Grave Spade could not claim", SPADE.WEAPON, whyClaim)
     else
         wum.sim.after(1, readShiv)
+        noteExec()
 
         melee.on("press", SPADE.WEAPON, function(ev, w, tick, slot, mode)
             if mode == "dig" then
@@ -513,6 +525,7 @@ else
             G.execT = G.execT or {}
             if tk and not G.execT[tk] and not G.ex and attacker ~= victim and vw and vw:alive() and vw:state() ~= 8 then
                 G.execT[tk] = true
+                noteExec()
                 G.exN = (G.exN or 0) + 1
                 local id = G.exN
                 G.ex = { id = id, a = attacker, v = victim, hit = tick, tk = tk }

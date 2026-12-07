@@ -1,7 +1,7 @@
 {
   "spiceVersion": 1,
   "id": "kindjal",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "name": "Kindjal",
   "authors": [
     "Melange"
@@ -453,6 +453,40 @@
     "kWeaponGasCanister": {
       "panelIcon": "icons/rust-canister.png",
       "hudIcon": "kindjal.rust-canister.hud.tga"
+    }
+  },
+  "ai": {
+    "version": 1,
+    "weapons": {
+      "kWeaponGraveSpade": {
+        "roles": ["melee", "dig", "execute"],
+        "fire": "tap",
+        "strike": { "when": "worm-in-reach", "reach": 20 },
+        "dig": { "reachMin": 36, "reachMax": 84, "radius": 22, "strokeTicks": 18, "endsTurn": false },
+        "once": { "per": "team", "effect": "kill", "note": "kindjal.execUsed" },
+        "value": { "kill": 1.0, "dig": 0.1 },
+        "note": "Hold fire to keep digging. A press with a worm in reach strikes and ends the turn: a team's first strike kills, later ones do the Shiv's damage."
+      },
+      "kWeaponAcidFlask": {
+        "roles": ["attack", "area", "poison"],
+        "extraBursts": [[40, 0, 0], [-40, 0, 0]],
+        "poison": true,
+        "fuse": "impact",
+        "note": "The side bursts are at world x +40 and -40 of the impact, whatever the throw's direction."
+      },
+      "kWeaponAcidSpitter": {
+        "roles": ["attack", "poison"],
+        "poison": true,
+        "note": "A bazooka with a lighter blast that leaves poison gas."
+      },
+      "kWeaponCrucible": {
+        "roles": ["attack", "area"],
+        "note": "A holy hand grenade that goes off without the pause: its blast reaches 243, so keep the thrower and allies clear."
+      },
+      "kWeaponSheep": {
+        "fire": "press-again",
+        "note": "Buddy Bomb: fire again detonates."
+      }
     }
   },
   "settings": [

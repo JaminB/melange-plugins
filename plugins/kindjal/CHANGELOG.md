@@ -1,3 +1,10 @@
+## 1.6.0
+
+- For computer players (Melange 0.21 and an AI plugin): Kindjal now says what its scripted weapons do. The Grave Spade's
+  dig, strike and once-per-team execution, the Acid Flask's side bursts, the poison weapons, the Crucible and the Buddy
+  Bomb's second press are declared, and each match tells which teams have used their execution.
+- Nothing changes in play, and Kindjal still needs only Melange 0.16.0.
+
 ## 1.5.0
 
 - The Grave Spade's victim begs for its life while the blade is over it, in the voice the game gives it: a gasp as it is
