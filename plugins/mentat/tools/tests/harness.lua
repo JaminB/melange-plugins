@@ -13,7 +13,8 @@ end
 function H.load(setup)
   local wum, mock = MW.new()
   if setup then setup(wum, mock) end
-  local _, ok, err = MW.load("mod/client/init.lua", wum)
+  local env, ok, err = MW.load("mod/client/init.lua", wum)
+  mock.env = env
   H.check(ok, "init.lua runs: " .. tostring(err))
   return wum, mock, wum._mentatTest.ns
 end

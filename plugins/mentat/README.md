@@ -33,6 +33,12 @@ crate, whether a mine is a dud, an enemy's weapons).
 A persona changes which good move is picked, never how well the level aims. Each has invented team and worm names, a
 look, and one of the game's own voices.
 
+## Other plugins' weapons
+
+Mentat reads each weapon's live values in the match, so a plugin that changes a weapon changes how Mentat uses it. A new
+weapon counts as the one it is a copy of. Its plugin can describe it further with the `ai` block of its `spice.json`.
+Mentat also learns from every shot whether a plugin's weapon does more or less than its numbers say.
+
 ## Files
 
 | File | Holds |
@@ -40,7 +46,8 @@ look, and one of the game's own voices.
 | `mod/spice.json` | The `aiCatalog`: levels, personas, names, voices, looks. |
 | `mod/client/levels.lua` | The level tables. |
 | `mod/client/personas.lua` | The personas' styles. |
-| `mod/client/init.lua` | Generated from `src/` and the two files above by `tools/build_lua.py`. Do not edit it. |
+| `mod/client/arsenal.lua` | The game's weapons, generated from Melange's `docs/re/arsenal.json` by `tools/gen_arsenal.py`. |
+| `mod/client/init.lua` | Generated from `src/` and the three files above by `tools/build_lua.py`. Do not edit it. |
 | `mod/sim/main.lua` | The sim side, Lua 5.0. |
 
 ```

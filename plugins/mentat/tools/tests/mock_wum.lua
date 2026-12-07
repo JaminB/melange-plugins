@@ -9,6 +9,10 @@
 --   mock.logs             array of {level, text}; mock.logsOf(level) -> texts
 --   mock.registry         what wum.rules.registry() returns: Mentat's aiCatalog, read from mod/spice.json in the form
 --                         core gives it (src/lua/wum_rules.cpp). Set it to nil for "no registry yet".
+--   mock.emit(name, p)    sends an event to the subscribers
+--   mock.weapons          {container = {field = value}}: what wum.game.weapon reads; mock.weaponRows: wum.rules.weapons()
+--   mock.worms, mock.turn, mock.ui, mock.notes, mock.testing   what the reads of those names return
+--   mock.stored           wum.storage; mock.env: the mod's environment
 --   mock.faults           errors that escaped a callback: the real game disables a callback after 3
 
 local M = {}
@@ -170,6 +174,41 @@ function M.new()
 
   mock.registry = {ai = {M.catalogue(M.spice())}, teams = {maxTeams = 4, aiReady = false}}
   function wum.rules.registry() return mock.registry end
+  mock.weapons, mock.weaponRows, mock.worms, mock.turn, mock.ui, mock.notes, mock.stored = {}, {}, {}, {}, {}, {}, {}
+  function wum.rules.weapons() return mock.weaponRows end
+  function wum.testing() return mock.testing == true end
+  wum.game = {
+    worms = function() return mock.worms end,
+    turn = function() return mock.turn end,
+    ui = function() return mock.ui end,
+    activeWorm = function() return mock.turn.worm end,
+    notes = function(mod) return mock.notes[mod] or {} end,
+    weapon = function(name)
+      local f = mock.weapons[name]
+      if not f then return nil, "unknown weapon" end
+      return {name = name, get = function(_, field) return f[field] end}
+    end,
+  }
+  local function copy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, x in pairs(v) do out[k] = copy(x) end
+    return out
+  end
+  wum.storage = {
+    get = function(k) return copy(mock.stored[k]) end,
+    set = function(k, v) mock.stored[k] = copy(v) end,
+  }
+  local subs = {}
+  wum.events = {on = function(name, fn) subs[#subs + 1] = {name, fn} return #subs end}
+  function mock.emit(name, p)
+    for _, sub in ipairs(subs) do
+      if sub[1] == name then
+        local ok, err = pcall(sub[2], p, name)
+        if not ok then mock.faults[#mock.faults + 1] = err end
+      end
+    end
+  end
   return wum, mock
 end
 
