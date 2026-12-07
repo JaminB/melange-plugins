@@ -59,3 +59,20 @@ jobs:
         run: |
           python plugins/landsraad/tools/tests/run_tests.py
           python plugins/landsraad/tools/tests/test_sync_kit.py
+
+  mentat:
+    runs-on: ubuntu-latest
+    env:
+      MELANGE_LUA: /usr/bin/lua5.4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lua 5.4
+        run: sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Plugin tests (and init.lua is up to date)
+        run: python plugins/mentat/tools/tests/run_tests.py

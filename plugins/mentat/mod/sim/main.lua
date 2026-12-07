@@ -1,0 +1,5 @@
+-- Mentat, the sim side (Lua 5.0, the match VM: no "#", no "%" operator, no string methods). Runs on every peer.
+--
+-- A stub: it defines nothing and sends nothing, so a match with Mentat enabled plays exactly like one without it. The
+-- moods and the taunt picks go here (Mentat.Mood and Mentat.Say, from each peer's sim to its own client only), and they
+-- stay silent in a match with no AI teams.
