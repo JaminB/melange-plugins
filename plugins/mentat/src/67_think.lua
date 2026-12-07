@@ -32,7 +32,10 @@ do
       if THINK.want and i == 1 then NAV.step() end
       return
     end
-    if i == 1 then j.frames = j.frames + 1 end
+    if i == 1 then
+      j.frames = j.frames + 1
+      collectgarbage("step", 400)      -- a search leaves a lot behind, and a mod's memory is limited
+    end
     local ok, r = coroutine.resume(j.co)
     if coroutine.status(j.co) ~= "dead" then return end
     if not ok then
@@ -53,7 +56,7 @@ do
   end
 
   -- Several handlers, because each call has an instruction budget of its own.
-  THINK.SLICES = 3
+  THINK.SLICES = 5
   for i = 1, THINK.SLICES do
     U.on("melange.frame", function() THINK.step(i) end)
   end

@@ -212,7 +212,7 @@ return {
       hints = true, derived = true, unknown = "try-once", mechanics = 1,
     },
     search = {
-      workUnits = 14000, stances = 12, threatCheck = true, strikeDirection = true,
+      workUnits = 10000, stances = 12, threatCheck = true, strikeDirection = true,
     },
     prior = {family = {}, item = {}},
   },

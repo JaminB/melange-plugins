@@ -1,16 +1,31 @@
 -- NAV: routes over wum.game.nav(). The graph is asked for from the match's start, so it is ready long before most first turns;
--- a decision made before that plans without it. Its tables are Melange's copy: only the index over them is ours.
+-- a decision made before that plans without it.
+--
+--   NAV.graph = {cell, nodes = {{x, y, z, flags}}, links, head, nxt}; NAV.link(graph, i) -> a, b, kind, ms
 do
-  local KIND = {walk = "walk", drop = "walk", jump = "jump", backflip = "backflip"}   -- a drop is a walk off an edge
+  local CODE, NEEDS = {walk = 0, drop = 1, jump = 2, backflip = 3}, {[2] = "jump", [3] = "backflip"}
+  local KIND = {[0] = "walk", "drop", "jump", "backflip"}
 
-  -- The index: for every node the list of the half links that leave it. Half link 2i - 1 is link i from a to b, 2i its way
-  -- back (walks only). pause(n): see PHYS.queries.
+  -- A link as one integer: rows would take megabytes of the mod's memory, and Melange keeps the table for the whole match.
+  local function pack(l) return l[1] | l[2] << 16 | CODE[l[3]] << 32 | math.floor(l[4] + 0.5) << 34 end
+  function NAV.link(g, i)
+    local v = g.links[i]
+    return v & 0xffff, v >> 16 & 0xffff, KIND[v >> 32 & 3], v >> 34
+  end
+
+  -- The graph of wum.game.nav(), whose links it packs in place: for every node also the list of the half links that leave it.
+  -- Half link 2i - 1 is link i from a to b, 2i its way back (walks only). pause(n): see PHYS.queries.
   function NAV.index(raw, pause)
     local head, nxt = {}, {}
     local nodes, links = raw.nodes, raw.links
     for i = 1, #nodes do head[i] = 0 end
     for i = 1, #links do
       local l = links[i]
+      if type(l) ~= "table" then
+        local a, b, kind, t = NAV.link(raw, i)
+        l = {a, b, kind, t}
+      end
+      links[i] = pack(l)
       nxt[2 * i - 1] = head[l[1]]
       head[l[1]] = 2 * i - 1
       if l[3] == "walk" then
@@ -19,7 +34,7 @@ do
       else
         nxt[2 * i] = 0
       end
-      if i % 200 == 0 then pause(1) end
+      if i % 200 == 0 then pause(8) end
     end
     return {cell = raw.cell, nodes = nodes, links = links, head = head, nxt = nxt}
   end
@@ -78,11 +93,11 @@ do
         local e = g.head[a]
         while e ~= 0 do
           local l = g.links[(e + 1) // 2]
-          local b = e % 2 == 1 and l[2] or l[1]
-          local kind = KIND[l[3]]
+          local b = e % 2 == 1 and l >> 16 & 0xffff or l & 0xffff
+          local need = NEEDS[l >> 32 & 3]      -- a walk, or a drop off an edge, needs nothing
           local q = g.nodes[b]
-          if not done[b] and (kind == "walk" or opt[kind]) and q[2] > (opt.floor or -1e9) then
-            local t = ms[a] + l[4]
+          if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) then
+            local t = ms[a] + (l >> 34)
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
               ms[b], dist[b], from[b] = t, d, a
