@@ -169,18 +169,25 @@ do
     rows[#rows + 1] = {slot = ctx.me.slot, damage = ctx.me.health, fall = 0, drown = 0, kill = 1}
     return rows
   end
+  -- Straight at the target, or over a point above the middle of the way.
   local function clear(ctx, target)
-    local me = ctx.me
-    return not ctx.world.ray(me.pos.x, me.pos.y + 10, me.pos.z, target.pos.x, target.pos.y + 10, target.pos.z)
+    local a, b, ray = ctx.me.pos, target.pos, ctx.world.ray
+    local mx, my, mz = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
+    if not ray(a.x, a.y + 10, a.z, b.x, b.y + 10, b.z) then return true end
+    for _, up in ipairs{120, 300} do
+      if not ray(a.x, a.y + 10, a.z, mx, my + up, mz) and not ray(mx, my + up, mz, b.x, b.y + 10, b.z) then return true end
+    end
+    return false
   end
   register("Starburst", {
+    targets = function(ctx) return ctx.targets end,
     estimate = function(ctx, item, target)
       local rows = starburstRows(ctx, target)
       if not rows then return nil end
       return math.max(0, (SCORE.effect(ctx, item, rows, 0, false))) + bonus(ctx, item) + (forced(ctx, item) and 1 or 0)
     end,
     solve = function(ctx, stance, item, target)
-      if not here(stance) or not clear(ctx, target) then return {} end
+      if not here(stance) or not (forced(ctx, item) or clear(ctx, target)) then return {} end
       local rows = starburstRows(ctx, target)
       if not rows then return {} end
       local p, t = ctx.me.pos, target.pos
@@ -191,6 +198,8 @@ do
   })
 
   -- ------------------------------------------------------------ the executor's part
+  local function ms() return wum.game.tick() * 20 end
+  local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
   local function ammoOf(T, name)
     local a = wum.game.ammo and wum.game.ammo(T.team)
     return a and a[name]
@@ -290,25 +299,93 @@ do
     return nil, "continue"
   end
 
+  -- The rocket goes off where the worm faces (its aim's pitch is not taken), climbs, and is steered by short holds toward the
+  -- target. A key is let go early, for a turn coasts on (LEAD seconds of it); over land right ahead it climbs.
+  local LEAD, DEAD = 0.3, 0.04
+  local function steer(st, e, goal, err)
+    local v = e.vel or {x = 0, y = 0, z = 0}
+    local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    if sp < 20 then return nil end
+    local t, yaw, pitch = wum.game.tick() * 0.02, math.atan(v.x, v.z), math.asin(math.max(-1, math.min(1, v.y / sp)))
+    local dy, dp = 0, 0
+    if st.t and t > st.t then dy, dp = wrap(yaw - st.yaw) / (t - st.t), (pitch - st.pitch) / (t - st.t) end
+    st.t, st.yaw, st.pitch = t, yaw, pitch
+    local x, y, z = goal.x - e.pos.x, goal.y + 6 - e.pos.y, goal.z - e.pos.z
+    local flat = math.sqrt(x * x + z * z)
+    local want = math.max(-1.1, math.min(1.1, math.atan(y, math.max(1, flat)))) + err.pitch
+    if flat > 220 then
+      local f = 170 / sp
+      local land = wum.game.landRay(e.pos.x, e.pos.y, e.pos.z, e.pos.x + v.x * f, e.pos.y + v.y * f, e.pos.z + v.z * f)
+      if type(land) == "number" then want = math.max(want, pitch + 0.35) end
+    end
+    local ey = wrap(math.atan(x, z) + err.yaw - yaw) - math.max(-1.5, math.min(1.5, dy)) * LEAD
+    local ep = want - pitch - math.max(-1.5, math.min(1.5, dp)) * LEAD
+    local keys = {}
+    if math.abs(ey) > DEAD then keys[1] = ey > 0 and "FlyLeft" or "FlyRight" end
+    if math.abs(ep) > DEAD then keys[#keys + 1] = ep > 0 and "FlyClimb" or "FlyDive" end
+    return keys[1] and keys
+  end
+
   function MODELS.Starburst.exec(T, plan)
-    local o = plan.option
-    local ok, why = EXEC.call(T, "aim", "aim", {yaw = o.yaw, pitch = o.pitch, tol = 0.01})
+    local o, W = plan.option, PHYS.weapon("kWeaponStarburst")
+    local before = {}
+    local function flyers() return wum.game.entities and wum.game.entities{"flyer"} or {} end
+    local function goal()
+      for _, w in ipairs(wum.game.worms() or {}) do
+        if plan.target and w.slot == plan.target.slot and w.alive then return w.pos end
+      end
+      return o.pos
+    end
+    for _, e in ipairs(flyers()) do before[e.handle] = true end
+    local ok, why = EXEC.call(T, string.format("face %.4f", o.yaw), "face", {yaw = o.yaw, tol = 0.01})
     if not ok then return nil, why end
     ok, why = EXEC.call(T, "starburst", "fire", {holdTicks = 3})
     if not ok then return nil, why end
-    EXEC.sleep(STARBURST_FUSE)
-    local near = math.huge
-    for _ = 1, 40 do
-      local f
-      for _, e in ipairs(wum.game.entities and wum.game.entities{"flyer"} or {}) do f = e end
-      if not f or not f.pos then break end
-      local d = PHYS.dist(f.pos, o.pos)
-      if d < near then near = d end
-      if d < 30 or d > near + 15 then break end
-      EXEC.sleep(100)
+    local rocket
+    local function find()
+      for _, e in ipairs(flyers()) do
+        if rocket and e.handle == rocket or not rocket and not before[e.handle] then return e end
+      end
     end
-    ok, why = EXEC.call(T, "detonate", "detonate")
-    logUse(T, plan, "starburst: closest " .. string.format("%.0f", near) .. ", detonate " .. tostring(ok or why), ok == true)
+    local out = watch(T, plan, "starburst", 6500, function()
+      local e = find()
+      rocket = e and e.handle
+      return rocket
+    end)
+    if not out then
+      logUse(T, plan, "starburst: no rocket", false)
+      return nil, "no-effect"
+    end
+    local sigma = T.lv.error.flight * SKILL.ANGLE
+    local err = {yaw = SKILL.normal(T.hand) * sigma, pitch = SKILL.normal(T.hand) * sigma}
+    local armed, near, last, worse, st = ms() + STARBURST_FUSE, math.huge, math.huge, 0, {}
+    local R, how, held = W and W.damageRadius or 90, "hit something", 0
+    local done, over = pcall(function()
+      while true do
+        local e = find()
+        if not e then return end
+        local g = goal()
+        local d = PHYS.dist(e.pos, g)
+        near = math.min(near, d)
+        worse = d > last + 1 and worse + 1 or 0
+        last = d
+        if ms() >= armed and (d <= 0.4 * R or worse >= 3 and near <= R) then
+          ok, why = EXEC.call(T, "detonate", "detonate")
+          how = ok and "set off" or "detonate: " .. tostring(why)
+          EXEC.wait(1500, function() return not find() end)
+          return
+        end
+        local keys = ms() >= armed and steer(st, e, g, err)
+        if keys then
+          held = held + 1
+          ok, why = wum.pilot.hold(keys, 2)
+          if held == 1 then T.did[#T.did + 1] = "steer" end
+        end
+        EXEC.sleep(40)
+      end
+    end)
+    logUse(T, plan, string.format("starburst: %s, closest %.0f, %d steers", how, near, held), true)
+    if not done then error(over, 0) end
     return true
   end
 end
