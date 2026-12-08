@@ -392,6 +392,27 @@ do
     return EXEC.call(T, "select " .. item, "select", item)
   end
 
+  -- What a use of an item leaves, for the log: the panel's count of it, and the objects that appeared (looked for a little while).
+  local function kinds()
+    local n = {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities() or {}) do n[e.kind] = (n[e.kind] or 0) + 1 end
+    return n
+  end
+  local function ammoNow(T, item) return (wum.game.ammo and wum.game.ammo(T.team) or {})[item] end
+  local function used(T, plan, before)
+    local function changed()
+      local now = kinds()
+      for k, n in pairs(now) do
+        if n > (before.kinds[k] or 0) then return k end
+      end
+      local a = ammoNow(T, plan.item)
+      return before.ammo and a and a >= 0 and a < before.ammo and "ammo"
+    end
+    local seen = select(2, pcall(EXEC.wait, 2500, function() return changed() end)) and changed()
+    U.log("info", string.format("used: turn %d team %d %s ammo %s -> %s, appeared: %s level %s [%s]", T.index, T.team, plan.item,
+      tostring(before.ammo), tostring(ammoNow(T, plan.item)), tostring(seen or "nothing"), tostring(T.level), seen and "ok" or "no effect seen"))
+  end
+
   -- Plays a plan. True when the turn is done with; nil, why when it needs another plan.
   local function follow(T, plan)
     if plan.kind == "skip" or plan.kind == "pass" then
@@ -412,11 +433,13 @@ do
       plan = again(T, plan)                    -- a worm never stands quite where it was meant to
       if not plan then return nil, "no shot from here" end
     end
+    local before = {ammo = ammoNow(T, plan.item), kinds = kinds()}
     local ok, why = EXEC.take(T, plan.item)
     if ok then
       gap(T)
       local model = FAMILY.of(KNOW.get(plan.item))
       ok, why = (model and model.exec or EXEC.shoot)(T, plan)
+      if ok and not (model and model.exec) then used(T, plan, before) end
     end
     if not ok then
       if ENDED[why] then return true end
@@ -445,7 +468,7 @@ do
     T.pace = RAND.new(RAND.seed(p.seed, T.team, T.index, "pace"))
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
-      recent = recent[T.team], force = {weapon = s.weapon, target = s.target, stance = s.stance, ban = {}}}
+      recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon, target = s.target, stance = s.stance, ban = {}}}
     MOVE.jumps = EXEC.jumps
   end
 
@@ -576,7 +599,7 @@ do
   U.on("melange.match.end", reset)
 
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
-  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka", target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
+  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}

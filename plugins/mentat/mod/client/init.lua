@@ -5478,6 +5478,27 @@ do
     return EXEC.call(T, "select " .. item, "select", item)
   end
 
+  -- What a use of an item leaves, for the log: the panel's count of it, and the objects that appeared (looked for a little while).
+  local function kinds()
+    local n = {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities() or {}) do n[e.kind] = (n[e.kind] or 0) + 1 end
+    return n
+  end
+  local function ammoNow(T, item) return (wum.game.ammo and wum.game.ammo(T.team) or {})[item] end
+  local function used(T, plan, before)
+    local function changed()
+      local now = kinds()
+      for k, n in pairs(now) do
+        if n > (before.kinds[k] or 0) then return k end
+      end
+      local a = ammoNow(T, plan.item)
+      return before.ammo and a and a >= 0 and a < before.ammo and "ammo"
+    end
+    local seen = select(2, pcall(EXEC.wait, 2500, function() return changed() end)) and changed()
+    U.log("info", string.format("used: turn %d team %d %s ammo %s -> %s, appeared: %s level %s [%s]", T.index, T.team, plan.item,
+      tostring(before.ammo), tostring(ammoNow(T, plan.item)), tostring(seen or "nothing"), tostring(T.level), seen and "ok" or "no effect seen"))
+  end
+
   -- Plays a plan. True when the turn is done with; nil, why when it needs another plan.
   local function follow(T, plan)
     if plan.kind == "skip" or plan.kind == "pass" then
@@ -5498,11 +5519,13 @@ do
       plan = again(T, plan)                    -- a worm never stands quite where it was meant to
       if not plan then return nil, "no shot from here" end
     end
+    local before = {ammo = ammoNow(T, plan.item), kinds = kinds()}
     local ok, why = EXEC.take(T, plan.item)
     if ok then
       gap(T)
       local model = FAMILY.of(KNOW.get(plan.item))
       ok, why = (model and model.exec or EXEC.shoot)(T, plan)
+      if ok and not (model and model.exec) then used(T, plan, before) end
     end
     if not ok then
       if ENDED[why] then return true end
@@ -5531,7 +5554,7 @@ do
     T.pace = RAND.new(RAND.seed(p.seed, T.team, T.index, "pace"))
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
-      recent = recent[T.team], force = {weapon = s.weapon, target = s.target, stance = s.stance, ban = {}}}
+      recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon, target = s.target, stance = s.stance, ban = {}}}
     MOVE.jumps = EXEC.jumps
   end
 
@@ -5662,7 +5685,7 @@ do
   U.on("melange.match.end", reset)
 
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
-  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka", target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
+  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
@@ -5875,8 +5898,10 @@ do
   end
   local function active() return wum.game.activeWorm and wum.game.activeWorm() end
   local function press(T, what) return EXEC.call(T, what, "fire", {holdTicks = 6}) end
-  local function logUse(T, plan, effect)
-    U.log("info", string.format("arsenal: turn %d team %d %s: %s", T.index, T.team, plan.item, effect))
+  -- ok: true when the effect was seen, false when it was not, nil for a line that only says what was done
+  local function logUse(T, plan, effect, ok)
+    U.log("info", string.format("arsenal: turn %d team %d %s: %s level %s%s", T.index, T.team, plan.item, effect, tostring(T.level),
+      ok == true and " [ok]" or ok == false and " [no effect seen]" or ""))
   end
   -- EXEC.wait that says so when the turn ends in it (the executor then stops the turn's coroutine by an error: passed on).
   local function watch(T, plan, what, limit, fn)
@@ -5900,7 +5925,7 @@ do
     logUse(T, plan, "flood: pressed")
     local rose = watch(T, plan, "flood", 15000, function() return ((wum.game.match() or {}).waterLevel or 0) > water + 1 end)
     logUse(T, plan, string.format("flood: water %.0f -> %.0f, ammo %s -> %s", water, (wum.game.match() or {}).waterLevel or 0,
-      tostring(before), tostring(ammoOf(T, plan.item))) .. (rose and "" or " (no rise seen)"))
+      tostring(before), tostring(ammoOf(T, plan.item))), rose)
     return true
   end
 
@@ -5914,7 +5939,7 @@ do
       end
       return true
     end)
-    logUse(T, plan, out and "the team is out" or "the team still stands after 8 s")
+    logUse(T, plan, out and "the team is out" or "the team still stands after 8 s", out)
     return true
   end
 
@@ -5927,7 +5952,7 @@ do
     if not ok then return nil, why end
     EXEC.wait(1500, function() return active() == to end)
     local now = active()
-    logUse(T, plan, string.format("worm %s -> %s%s", tostring(T.worm), tostring(now), now == to and "" or " (not taken)"))
+    logUse(T, plan, string.format("worm %s -> %s%s", tostring(T.worm), tostring(now), now == to and "" or " (not taken)"), now == to)
     if now ~= to then return nil, "not-taken" end
     T.worm, T.camera = now, nil
     return nil, "continue"
@@ -5938,7 +5963,7 @@ do
     local ok, why = press(T, "bubble trouble")
     if not ok then return nil, why end
     local used = spent(T, plan.item, before)
-    logUse(T, plan, string.format("bubble: ammo %s -> %s", tostring(before), tostring(ammoOf(T, plan.item))))
+    logUse(T, plan, string.format("bubble: ammo %s -> %s", tostring(before), tostring(ammoOf(T, plan.item))), used)
     if not used then return nil, "no-effect" end
     return nil, "continue"
   end
@@ -5960,7 +5985,7 @@ do
     end
     EXEC.sleep(450)
     top = math.max(top, EXEC.me(T).pos.y)
-    logUse(T, plan, string.format("redbull: climbed %.0f of %.0f", top - y0, plan.option.height))
+    logUse(T, plan, string.format("redbull: climbed %.0f of %.0f", top - y0, plan.option.height), top - y0 >= 5)
     EXEC.wait(8000, function() return EXEC.me(T).physicsState == 0 end)
     if top - y0 < 5 then return nil, "no-effect" end
     return nil, "continue"
@@ -5984,7 +6009,7 @@ do
       EXEC.sleep(100)
     end
     ok, why = EXEC.call(T, "detonate", "detonate")
-    logUse(T, plan, "starburst: closest " .. string.format("%.0f", near) .. ", detonate " .. tostring(ok or why))
+    logUse(T, plan, "starburst: closest " .. string.format("%.0f", near) .. ", detonate " .. tostring(ok or why), ok == true)
     return true
   end
 end

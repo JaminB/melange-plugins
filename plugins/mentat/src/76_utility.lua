@@ -197,8 +197,10 @@ do
   end
   local function active() return wum.game.activeWorm and wum.game.activeWorm() end
   local function press(T, what) return EXEC.call(T, what, "fire", {holdTicks = 6}) end
-  local function logUse(T, plan, effect)
-    U.log("info", string.format("arsenal: turn %d team %d %s: %s", T.index, T.team, plan.item, effect))
+  -- ok: true when the effect was seen, false when it was not, nil for a line that only says what was done
+  local function logUse(T, plan, effect, ok)
+    U.log("info", string.format("arsenal: turn %d team %d %s: %s level %s%s", T.index, T.team, plan.item, effect, tostring(T.level),
+      ok == true and " [ok]" or ok == false and " [no effect seen]" or ""))
   end
   -- EXEC.wait that says so when the turn ends in it (the executor then stops the turn's coroutine by an error: passed on).
   local function watch(T, plan, what, limit, fn)
@@ -222,7 +224,7 @@ do
     logUse(T, plan, "flood: pressed")
     local rose = watch(T, plan, "flood", 15000, function() return ((wum.game.match() or {}).waterLevel or 0) > water + 1 end)
     logUse(T, plan, string.format("flood: water %.0f -> %.0f, ammo %s -> %s", water, (wum.game.match() or {}).waterLevel or 0,
-      tostring(before), tostring(ammoOf(T, plan.item))) .. (rose and "" or " (no rise seen)"))
+      tostring(before), tostring(ammoOf(T, plan.item))), rose)
     return true
   end
 
@@ -236,7 +238,7 @@ do
       end
       return true
     end)
-    logUse(T, plan, out and "the team is out" or "the team still stands after 8 s")
+    logUse(T, plan, out and "the team is out" or "the team still stands after 8 s", out)
     return true
   end
 
@@ -249,7 +251,7 @@ do
     if not ok then return nil, why end
     EXEC.wait(1500, function() return active() == to end)
     local now = active()
-    logUse(T, plan, string.format("worm %s -> %s%s", tostring(T.worm), tostring(now), now == to and "" or " (not taken)"))
+    logUse(T, plan, string.format("worm %s -> %s%s", tostring(T.worm), tostring(now), now == to and "" or " (not taken)"), now == to)
     if now ~= to then return nil, "not-taken" end
     T.worm, T.camera = now, nil
     return nil, "continue"
@@ -260,7 +262,7 @@ do
     local ok, why = press(T, "bubble trouble")
     if not ok then return nil, why end
     local used = spent(T, plan.item, before)
-    logUse(T, plan, string.format("bubble: ammo %s -> %s", tostring(before), tostring(ammoOf(T, plan.item))))
+    logUse(T, plan, string.format("bubble: ammo %s -> %s", tostring(before), tostring(ammoOf(T, plan.item))), used)
     if not used then return nil, "no-effect" end
     return nil, "continue"
   end
@@ -282,7 +284,7 @@ do
     end
     EXEC.sleep(450)
     top = math.max(top, EXEC.me(T).pos.y)
-    logUse(T, plan, string.format("redbull: climbed %.0f of %.0f", top - y0, plan.option.height))
+    logUse(T, plan, string.format("redbull: climbed %.0f of %.0f", top - y0, plan.option.height), top - y0 >= 5)
     EXEC.wait(8000, function() return EXEC.me(T).physicsState == 0 end)
     if top - y0 < 5 then return nil, "no-effect" end
     return nil, "continue"
@@ -306,7 +308,7 @@ do
       EXEC.sleep(100)
     end
     ok, why = EXEC.call(T, "detonate", "detonate")
-    logUse(T, plan, "starburst: closest " .. string.format("%.0f", near) .. ", detonate " .. tostring(ok or why))
+    logUse(T, plan, "starburst: closest " .. string.format("%.0f", near) .. ", detonate " .. tostring(ok or why), ok == true)
     return true
   end
 end
