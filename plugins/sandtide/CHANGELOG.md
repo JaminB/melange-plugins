@@ -1,3 +1,13 @@
+## 1.1.2
+
+Breaking out, fixed three ways it could fail while the hint said JUMP.
+
+- A click that fires nothing (an empty click, or accepting a worm in Worm Select) no longer uses up the turn's break-out.
+  Only a real weapon use does, and the hint then says "Already fired - no tear this turn".
+- A second JUMP that comes before the half-second minimum now shows "Wait ..." instead of vanishing.
+- In first-person view, the blimp view or with the weapon panel open, JUMP cannot reach the worm; the hint now says to
+  leave that view.
+
 ## 1.1.1
 
 - Worms 17-32 get the sand curse and freed state when the core plays 32 worms (Melange 0.20). Their sand coat is not drawn
