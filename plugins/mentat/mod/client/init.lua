@@ -5054,9 +5054,9 @@ do
       local big = math.max(16, H / 34)
       local wa, wb = wum.draw.textSize(a, big), wum.draw.textSize(b, big * 0.7)
       local half = math.max(wa, wb) / 2 + big
-      fill(W / 2 - half, H * 0.17 - big * 0.4, W / 2 + half, H * 0.17 + big * 2.6, 0x000000A0)
-      wum.draw.hudText(W / 2, H * 0.17, a, 0xFFF6DFFF, big, {align = "center", shadow = 0x000000C0})
-      wum.draw.hudText(W / 2, H * 0.17 + big * 1.3, b, 0xFFD070FF, big * 0.7, {align = "center", shadow = 0x000000C0})
+      fill(W / 2 - half, H * 0.28 - big * 0.4, W / 2 + half, H * 0.28 + big * 2.6, 0x000000A0)
+      wum.draw.hudText(W / 2, H * 0.28, a, 0xFFF6DFFF, big, {align = "center", shadow = 0x000000C0})
+      wum.draw.hudText(W / 2, H * 0.28 + big * 1.3, b, 0xFFD070FF, big * 0.7, {align = "center", shadow = 0x000000C0})
       if not UI.shown then
         UI.shown = true
         U.log("info", "ui: notice: " .. a .. " | " .. b)
