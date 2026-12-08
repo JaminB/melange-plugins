@@ -92,9 +92,9 @@ do
         end
         local e = results[id]
         results[id] = nil
-        if e.ok then return true end
+        if e.ok then return true, e end
         T.did[n] = T.did[n] .. " (" .. tostring(e.why) .. ")"
-        return nil, e.why
+        return nil, e.why, e
       end
       if why ~= "paused" and why ~= "menu" then
         T.did[#T.did + 1] = what .. " refused (" .. tostring(why) .. ")"
