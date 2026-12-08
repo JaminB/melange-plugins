@@ -5408,8 +5408,23 @@ do
     if c.launch then bentYaw, bentPitch = angles(c.launch) end
     local before = shells()
     -- the engine's charge starts a tick after the press
+    local had = W.class == "sentry" and wum.game.ammo and (wum.game.ammo(T.team) or {})[plan.item]
     ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = c.hold and W.powered and ticks + 1 or ticks})
     if not ok then return nil, why end
+    -- The game stands a sentry gun only on flat, free ground in front of the worm: turn until it is taken.
+    if had then
+      local function count() return (wum.game.ammo(T.team) or {})[plan.item] end
+      local function taken() return count() ~= had or phase() ~= "play" end
+      for _, turn in ipairs{0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, 3.1} do
+        if turn ~= 0 then
+          ok, why = EXEC.call(T, string.format("face %.2f", yaw + turn), "face", {yaw = yaw + turn, tol = 0.05})
+          if ok then ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = ticks}) end
+          if not ok then return nil, why end
+        end
+        if EXEC.wait(700, taken) then return true end
+      end
+      return nil, "no-effect"
+    end
     if W.class == "payload" then
       watch = {before = before, till = ms() + 4000, row = {turn = T.index, team = T.team, level = T.level, item = plan.item,
         planYaw = c.yaw, planPitch = c.pitch, planTicks = planTicks, errYaw = err.yaw, errPitch = err.pitch, spread = err.spread.angle,
