@@ -231,7 +231,9 @@ S.brk = nil        -- the break-out playing: {id, slot, team, tech, t0, tear, fi
 S.brkTurn = false  -- a break-out started in this turn: no curse check at its end, no second one, the glass is not debited
 S.fired = false    -- the active worm has used a weapon this turn (Weapon.Fired, or a fire press that stopped the turn clock)
 S.firePend = nil   -- tick of a fire press whose outcome is not known yet (see probeFire)
-S.pressAt = nil    -- tick of the last fire press in play (a swing's messages within 60 ticks of it are a weapon use)
+S.turnT0 = 0       -- tick of the turn start (its own Weapon.Selected, the default weapon, is not a pick)
+S.pickAt = -1      -- tick of a Weapon.Selected after the turn start (the player picked a weapon this turn), or -1
+S.jumpWait = nil   -- {slot, tick} of a JUMP that came while a fire press was being judged
 S.debug = TUNING.debug == true   -- a test tuning copy may add `debug = true`: Sandtide.Debug is honoured
 
 -- Per machine, for the log and the client messages only (locals: not hashed).
@@ -586,8 +588,10 @@ end
 --      so the fire press itself is looked at: Melange 0.18 raises it as sim.anchorInput "fire" for an anchored worm, for
 --      every press, also one that launches nothing (an empty click, a click that accepts a worm in Worm Select). A
 --      press counts only in play (the turn clock ran within BRK.LIVE ticks), not in the "Ready?" intro, and only when
---      it was a weapon use: probeFire, BRK.PROBE ticks later, finds the turn clock frozen (the fire press stops it).
---      A press that left the clock running used nothing and locks nothing. The sim tells the clients ("f") when the
+--      it was a weapon use: probeFire, BRK.PROBE ticks later, finds the turn clock stopped by the press (a charge, a swing,
+--      a launch) or a weapon picked this turn (the Shotgun's first shot leaves the clock running and says nothing until
+--      its second shot or the turn's end). An empty click, or a click that accepts a worm in Worm Select with the turn's
+--      default weapon in hand, does neither and locks nothing; a JUMP that came meanwhile is handled after the verdict. The sim tells the clients ("f") when the
 --      lock is set and ("w") when a second JUMP came before BRK.MIN, so the hint always says what will happen.
 -- At t0 + TEAR the worm is freed ("t"): anchor(false), moveScale(slowWalk, slowJump) and its health cut to
 -- max(1, floor(hp * (1000 - healthCost) / 1000)) through worm:damage. At t0 + END the hold is released while it is still
@@ -603,7 +607,7 @@ local BRK = {
     HOLD   = 700,  -- the turn-start hold: covers END plus up to 140 ticks of settle before Turn.Ended
     WATCH  = 5,    -- ticks between the open window's checks
     GUARD  = 10,   -- ticks between the playing break-out's checks (the worm died or drowns: abort)
-    PROBE  = 11,   -- ticks after a fire press at which its outcome is known: a launch froze the turn clock (2 polls + 1)
+    PROBE  = 16,   -- ticks after a fire press at which its outcome is known: the turn clock stood still for 3 polls
 }
 -- TEAR: the tick (from t0, the confirm) the tail comes off; END: the tick the cinematic is over. Clients play it over these.
 local TECH = {
@@ -852,27 +856,34 @@ local function markFired(slot, why)
     if S.win then cancelWindow("fired") end
 end
 
--- The outcome of a fire press, BRK.PROBE ticks after it (the same tick on every machine). A weapon use stops the turn
--- clock at the press (a charge, a launch, the Shotgun's first shot); an empty click or a click that accepts a worm in
--- Worm Select leaves it running, and then S.live (the last poll that saw it fall) is newer than the press.
+local press   -- (defined below)
+
+-- The outcome of a fire press, BRK.PROBE ticks after it (the same tick on every machine). A weapon that is charged,
+-- swung or launched stops the turn clock within a few ticks of the press; an empty click or a click that accepts a
+-- worm in Worm Select leaves it running, and then S.live (the last poll that saw it fall) is a recent one. The Shotgun's
+-- first shot leaves the clock running and Weapon.Fired comes only at its second shot or the turn's end, so a weapon
+-- picked this turn (S.pickAt) is taken as a weapon use as well.
 local function probeFire(at, slot)
     if S.firePend ~= at then return end
     S.firePend = nil
+    local wait = S.jumpWait
+    S.jumpWait = nil
     if S.fired or S.turnTeam < 0 then return end
-    if S.live > at + 5 then
+    local running = S.live >= at + BRK.PROBE - CLK_POLL
+    if running and S.pickAt < 0 then
         info(string.format("sandtide: break fire press at %d launched nothing slot=%d", at, slot))
+        if wait and wait.slot == slot then press(slot, "jump", wait.tick) end
         return
     end
-    markFired(slot, "press")
+    markFired(slot, running and "pick" or "press")
 end
 
 -- One swallowed press of an anchored active worm (sim.anchorInput), or one made by Sandtide.Debug.
-local function press(slot, input, tick, force)
+function press(slot, input, tick, force)
     if input == "fire" then
         if S.turnTeam < 0 or S.fired or S.firePend or S.live < 0 or wum.sim.tick() - S.live > BRK.LIVE then return end
         local at = wum.sim.tick()
         S.firePend = at
-        S.pressAt = at
         wum.sim.after(BRK.PROBE, function() probeFire(at, slot) end)
         return
     end
@@ -882,7 +893,7 @@ local function press(slot, input, tick, force)
     end
     if input ~= "jump" then return end
     if S.firePend then
-        info(string.format("sandtide: break wait tick=%d slot=%d (a fire press is being judged)", wum.sim.tick(), slot))
+        S.jumpWait = { slot = slot, tick = tick }
         return
     end
     local w, why = eligible(slot)
@@ -953,7 +964,9 @@ wum.events.on("sim.turnStarted", function()
     if S.win then cancelWindow("turnend") end
     S.fired = false
     S.firePend = nil
-    S.pressAt = nil
+    S.jumpWait = nil
+    S.turnT0 = wum.sim.tick()
+    S.pickAt = -1
     S.brkTurn = false
     readRoundTime()
     computeLine()
@@ -1046,15 +1059,12 @@ if not okFired or not firedHandle then
     warn("sandtide: Weapon.Fired cannot be subscribed; a JUMP press after the shot is refused by the fire press only")
 end
 
--- A swing (a melee weapon's LaunchDelay) freezes the turn clock only after the press, past the probe: the swing's own
--- messages count as the weapon use. An empty click or a Worm Select accept posts neither.
-for _, name in ipairs({ "Weapon.PlayFireAnim", "Weapon.DisableWeaponChange" }) do
-    pcall(wum.events.on, name, function()
-        if S.turnTeam < 0 or not S.pressAt or wum.sim.tick() - S.pressAt > 60 then return end
-        local a = readNumber("ActiveWormIndex")
-        markFired(a and math.floor(a) or -1, name)
-    end)
-end
+-- Weapon.Selected comes at every turn start (the default weapon) and at every pick from the weapon panel.
+pcall(wum.events.on, "Weapon.Selected", function()
+    if S.turnTeam < 0 then return end
+    local t = wum.sim.tick()
+    if t > S.turnT0 + 5 then S.pickAt = t end
+end)
 
 local okDbg, dbgHandle = pcall(wum.events.on, "Sandtide.Debug", onDebug)
 if S.debug and (not okDbg or not dbgHandle) then warn("sandtide: Sandtide.Debug cannot be subscribed") end

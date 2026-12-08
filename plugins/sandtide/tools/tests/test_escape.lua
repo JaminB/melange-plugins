@@ -95,6 +95,7 @@ local function newGame(opts)
     end
     -- A turn of worm 3 in play: the clock has been running for a second.
     E.fire("sim.turnStarted")
+    if opts.startSel then E.fire("Weapon.Selected") end
     E.step(60)
     return E
 end
@@ -141,6 +142,32 @@ do
     check("jump inside the verdict: window closed by the lock", E.count("why=fired") == 1)
 end
 
+-- 2c. The Shotgun's first shot leaves the clock running and says nothing until its second shot: a weapon picked this
+-- turn (Weapon.Selected after the turn start) makes the press a weapon use. The turn's own default-weapon message
+-- (within 5 ticks of the turn start) is not a pick.
+do
+    local E = newGame()
+    E.fire("Weapon.Selected")
+    E.press("fire")
+    E.step(25)
+    check("pick + press, clock running: locked", E.sentKind("f") == 1 and E.count("break fired") == 1)
+    E.press("jump"); E.step(30); E.press("jump"); E.step(2)
+    check("pick + press: no escape", E.ended == 0)
+    local F = newGame({ startSel = true })
+    F.press("fire"); F.step(25)
+    check("default weapon message only: an empty click locks nothing", F.sentKind("f") == 0)
+end
+
+-- 2d. A JUMP that comes while a fire press is being judged is not lost when the press launched nothing.
+do
+    local E = newGame()
+    E.press("fire"); E.step(3)
+    E.press("jump"); E.step(25)
+    check("jump during the verdict: window opens afterwards", E.count("break a ") == 1 and E.sentKind("f") == 0)
+    E.step(5); E.press("jump"); E.step(2)
+    check("jump during the verdict: second jump escapes", E.ended == 1)
+end
+
 -- 3. Weapon.Fired (the Shotgun's second shot, say) locks too.
 do
     local E = newGame()
@@ -151,17 +178,6 @@ do
     E.fire("sim.turnStarted"); E.step(60)
     E.press("jump"); E.step(30); E.press("jump"); E.step(2)
     check("lock ends with the turn", E.ended == 1)
-end
-
--- 3b. A melee swing starts after the probe (LaunchDelay): its own message counts, but only after a fire press.
-do
-    local E = newGame()
-    E.fire("Weapon.PlayFireAnim")
-    check("anim message without a press: ignored", E.sentKind("f") == 0)
-    E.press("fire"); E.step(20)
-    check("empty click so far: open", E.sentKind("f") == 0)
-    E.fire("Weapon.PlayFireAnim")
-    check("anim message after a press: locks", E.sentKind("f") == 1)
 end
 
 -- 4. A second JUMP before 0.5 s is answered with "w" and the window stays; a later one confirms.
