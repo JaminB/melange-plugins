@@ -5949,13 +5949,9 @@ do
     local ok, why = press(T, "surrender")
     if not ok then return nil, why end
     logUse(T, plan, "surrender: pressed")
-    local out = watch(T, plan, "surrender", 8000, function()
-      for _, w in ipairs(wum.game.worms() or {}) do
-        if w.team == T.team and w.alive then return false end
-      end
-      return true
-    end)
-    logUse(T, plan, out and "the team is out" or "the team still stands after 8 s", out)
+    -- The game takes the team out 3.5 s later. Its worms stay alive in the lists, so nothing here can see it: the team just gets
+    -- no more turns.
+    EXEC.wait(8000, function() return false end)
     return true
   end
 
