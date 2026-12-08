@@ -306,10 +306,11 @@ do
     ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = c.hold and W.powered and ticks + 1 or ticks})
     if not ok then return nil, why end
     if W.class == "payload" then
-      watch = {before = before, till = ms() + 2500, row = {turn = T.index, team = T.team, level = T.level, item = plan.item,
+      watch = {before = before, till = ms() + 4000, row = {turn = T.index, team = T.team, level = T.level, item = plan.item,
         planYaw = c.yaw, planPitch = c.pitch, planTicks = planTicks, errYaw = err.yaw, errPitch = err.pitch, spread = err.spread.angle,
         wantYaw = yaw, wantPitch = pitch, sawYaw = w.yaw, sawPitch = w.aim, ticks = ticks, bentYaw = bentYaw, bentPitch = bentPitch,
         base = W.basePower, max = W.maxPower}}
+      if not EXEC.wait(3000, function() return not watch or phase() ~= "play" end) then return nil, "no-effect" end
     end
     return true
   end
@@ -387,12 +388,10 @@ do
       plan = again(T, plan)                    -- a worm never stands quite where it was meant to
       if not plan then return nil, "no shot from here" end
     end
-    local ok, why = true, nil
-    if KNOW.held(EXEC.me(T)) ~= plan.item then
-      ok, why = EXEC.call(T, "select " .. plan.item, "select", plan.item)
-      if ok then gap(T) end
-    end
+    -- always: a worm's data names its last weapon while its hands are still empty
+    local ok, why = EXEC.call(T, "select " .. plan.item, "select", plan.item)
     if ok then
+      gap(T)
       local model = FAMILY.of(KNOW.get(plan.item))
       ok, why = (model and model.exec or EXEC.shoot)(T, plan)
     end

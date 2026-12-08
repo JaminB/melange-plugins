@@ -49,7 +49,7 @@ local function game(opt)
       g.me.pos = {x = g.me.pos.x + 1.225 * ticks * math.sin(a), y = 50, z = g.me.pos.z + 1.225 * ticks * math.cos(a)}
       g.me.yaw = a
     end)
-    call("fire", function() if g.onFire then g.onFire() end end)
+    call("fire", function() if not g.dud then g.fired = (g.fired or 0) + 1 g.phase = g.after or "retreat" end end)
     call("skip", function() g.phase = "settle" end)
     P.ready = function() g.ready = g.tick g.phase = "play" g.playAt = g.tick return true end
     P.available = function() return g.phase == "play" end
@@ -254,6 +254,17 @@ do
   check(g.names() == "select skip", "refused: " .. g.names())
 end
 
+-- the weapon does nothing: another plan without it
+do
+  local g = game()
+  g.dud = true
+  g.plans = {attack(), function(o) return o.force.ban.kWeaponBazooka and {kind = "skip", ranked = {}} or attack() end}
+  g.turn(1)
+  g.frame(700)
+  g.ok("dud")
+  check(g.names() == "select aim fire skip", "dud: " .. g.names())
+end
+
 -- an error in the plan ends in Skip Go, and never in a fault
 do
   local g = game()
@@ -330,6 +341,7 @@ end
 -- a shotgun's second shot is aimed anew
 do
   local g = game()
+  g.after = "play"
   local function gun(o) return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan", option = {yaw = #g.specs, pitch = 0.1}} end
   g.plans = {gun}
   g.turn(1)
