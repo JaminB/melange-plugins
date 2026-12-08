@@ -47,8 +47,10 @@ local function match(cpus, seed)
       if not cpus then return nil, "no roster" end
       if k > 3 then return nil, "no team" end
       local p = cpus[k]
-      return {isRoster = function() return p ~= nil end, taken = function() return false end, persona = function() return p or "" end,
-        level = function() return 3 end, seed = function() return 7 end}
+      local seat = p == "seat"      -- a person's seat the computer plays: no persona, no seed
+      return {isRoster = function() return p ~= nil and not seat end, taken = function() return seat end,
+        persona = function() return p ~= nil and not seat and p or "" end, level = function() return 3 end,
+        seed = function() return seat and 0 or 7 end}
     end}
   local env = {wum = {sim = sim, log = {info = log, warn = log}, mod = {id = "mentat"},
       events = {on = function(n, f) m.subs[n] = f m.ons = m.ons + 1 return 1 end}},
@@ -229,6 +231,23 @@ do
   m.turn(0, 0)
   a = m.notes["mood.1"]
   check(a.rage == 20 and a.pride > 0, "anger fades, and it is ahead")
+end
+
+-- a person's seat the computer plays: noted as taken, and cleared when it is given back
+do
+  local cpus = {[1] = "reaver", [2] = "seat"}
+  local m = match(cpus, 1)
+  m.go(30)
+  m.turn(1, 2)
+  local t = m.notes["team.2"]
+  check(t and t.taken == true and t.persona == "" and t.seed == 0 and t.level == 3, "a seat: taken, no persona, no seed")
+  check(m.notes["team.1"].taken == false and m.notes["mood.2"], "a roster team is not taken; the seat has a mood")
+  cpus[2] = nil
+  m.turn(2, 4)
+  check(m.notes["team.2"] == nil and m.notes["mood.2"] == nil and m.notes["team.1"], "given back: its notes are cleared, the other's stay")
+  local n = getn(m.notes)
+  m.turn(3, 6)
+  check(m.notes["team.2"] == nil, "and it stays so")
 end
 
 if fails > 0 then error(fails .. " checks failed") end

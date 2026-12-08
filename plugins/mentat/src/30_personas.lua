@@ -80,7 +80,12 @@ do
     local notes = wum.game.notes("mentat")
     local t, m = notes["team." .. team], notes["mood." .. team]
     if not t then return nil end
-    return {persona = t.persona, level = t.level, seed = t.seed, style = PERSONAS.vector(t.persona, t.seed, worm, m),
+    -- A person's seat the computer took has no persona and no seed of the roster: it plays as `neutral`, with a seed that
+    -- comes from its slot (the same on every machine, and in every match).
+    local persona, seed = t.persona, t.seed or 0
+    if persona == nil or persona == "" then persona = "neutral" end
+    if t.taken and seed == 0 then seed = RAND.seed("seat", team) & 0xFFFFFF end
+    return {persona = persona, level = t.level, seed = seed, taken = t.taken or false, style = PERSONAS.vector(persona, seed, worm, m),
       mood = m and m.target >= 0 and {target = m.target} or nil}
   end
 end

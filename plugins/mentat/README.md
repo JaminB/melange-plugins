@@ -37,6 +37,23 @@ team's seed.
 Worms also have moods: a team that was hurt holds a grudge, a weak one grows careful, one that lost a worm grows angry, one
 that is ahead shows off. They say so in speech bubbles, which every player sees alike. Some personas say a lot, some little.
 
+## When a player leaves or stops playing
+
+With takeover on in the match rules, Mentat plays the seat so the match goes on.
+
+| What happens | Who plays the seat |
+| --- | --- |
+| A player's machine drops | The host's Mentat, at CPU 3, from that seat's next turn. A Mentat team whose owner left moves to the host and keeps its level, persona and seed. |
+| A player does nothing for 2 own turns (AFK) | Their own machine's Mentat, at CPU 3. The host takes the seat on its own. |
+| The host chooses | Mods > Mentat > Seats lists every player's seat with a Take button (host only). |
+
+A seat played this way writes no stats and no save. A worm of the seat says so in a speech bubble, and says so again when the seat
+goes back or moves to another machine.
+
+**Take back.** The player whose seat a Mentat plays sees a note and can take it back with F8, the button in Mods > Mentat >
+Seats, or Mods > Mentat > Take back my seat. During another player's turn it says "Queued until your next turn", and the seat
+returns at the end of the player's own next turn.
+
 ## Other plugins' weapons
 
 Mentat reads each weapon's live values in the match, so a plugin that changes a weapon changes how Mentat uses it. A new

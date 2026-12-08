@@ -70,6 +70,28 @@ do
     U.log("info", string.format("bubble n=%d team=%d worm=%d event=%s line=%d: %s", v.n, v.team, v.worm, v.event, v.line, text))
   end
 
+  -- A bubble that is nobody's taunt but a notice (a seat taken, or given back), over a worm of the team: the active one when it
+  -- is the team's turn, else its first living worm. Shown on every machine from the same event, never sent. True when shown.
+  local notices = 0
+  function TALK.announce(team, text)
+    local turn, pick = wum.game.turn() or {}, nil
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.team == team and w.alive then
+        if not pick or (turn.team == team and w.slot == turn.worm) then pick = w end
+      end
+    end
+    if not pick then return false end
+    notices = notices - 1
+    for i = #bubbles, 1, -1 do
+      if bubbles[i].worm == pick.slot then table.remove(bubbles, i) end
+    end
+    if #bubbles >= MOST then table.remove(bubbles, 1) end
+    bubbles[#bubbles + 1] = {n = notices, team = team, worm = pick.slot, event = "seat", line = 0, text = text, rows = TALK.wrap(text),
+      t0 = os.clock(), pos = pick.pos, name = pick.name}
+    U.log("info", string.format("bubble n=%d team=%d worm=%d event=seat: %s", notices, team, pick.slot, text))
+    return true
+  end
+
   -- A filled rounded box as triangles, r: the corners' radius.
   local function box(x0, y0, x1, y1, r, rgba)
     local pts, v = {}, {}
@@ -177,7 +199,7 @@ do
       wum.timers.after(2, U.guard("voices", TALK.voices))
     end
   end)
-  local function reset() bubbles, last, voiced = {}, 0, nil end
+  local function reset() bubbles, last, voiced, notices = {}, 0, nil, 0 end
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
   if wum.draw and wum.draw.on then wum.draw.on("hud", U.guard("bubbles", TALK.draw)) end

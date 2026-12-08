@@ -61,6 +61,7 @@ S.full = {}         -- team -> its health at the first turn
 S.team = {}         -- team -> {last = tick of its last taunt, said = in this turn, rage}
 S.grudge = {}       -- team * TEAMS + other -> points
 S.curse = 0         -- the last Sandtide curse seen
+S.seat = {}         -- team -> 1 while its notes are out: a computer's team (a person's seat the computer plays too)
 
 local function cpu(k)
     local c = wum.sim.cpu(k)
@@ -222,11 +223,17 @@ local function moods()
             if teams > 1 then
                 pride = math.max(0, math.min(100, math.floor(100 * sum[k] * (teams - 1) / math.max(1, all - sum[k])) - 100))
             end
-            wum.sim.note("team." .. k, { persona = c:persona(), level = c:level(), seed = c:seed() })
+            wum.sim.note("team." .. k, { persona = c:persona(), level = c:level(), seed = c:seed(), taken = c:taken() })
+            S.seat[k] = 1
             local m = { target = target, fear = fear, rage = state(k).rage, pride = pride }
             wum.sim.note("mood." .. k, m)
             wum.log.info(string.format("mentat: mood turn=%d team=%d target=%d fear=%d rage=%d pride=%d", S.turns, k, target, fear,
                 m.rage, pride))
+        elseif not c and S.seat[k] then
+            -- a person's seat the computer played has been given back: it is no computer's team any more
+            S.seat[k] = nil
+            wum.sim.note("team." .. k, nil)
+            wum.sim.note("mood." .. k, nil)
         end
     end
 end
