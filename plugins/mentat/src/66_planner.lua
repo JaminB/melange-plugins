@@ -293,7 +293,7 @@ do
     end
     for _, c in ipairs(found) do
       local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
-      if not seen[key] and c.score > 0 then
+      if not seen[key] and (c.score > 0 or ctx.force.weapon) then
         seen[key] = true
         local v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known)
         if v then

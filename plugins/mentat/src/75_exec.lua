@@ -347,6 +347,12 @@ do
       local ok, why = EXEC.call(T, "fuse " .. plan.option.fuse, "fuse", plan.option.fuse)
       if not ok then return nil, why end
     end
+    -- the settings only some weapons have; refused for the others, which is no harm. The game has only the low bounce.
+    if W.adjustableBounce and wum.pilot.bounce then pcall(wum.pilot.bounce, "lo") end   -- answers at once, no call id
+    if W.adjustableHerd and wum.pilot.herd then
+      local n = (wum.game.ammo and wum.game.ammo(T.team) or {})[plan.item] or 1
+      EXEC.call(T, "herd", "herd", math.max(1, math.min(5, n < 0 and 5 or n)))
+    end
     for _ = 1, 3 do
       local ok, why = shot(T, plan, W)
       if ok then
@@ -455,12 +461,12 @@ do
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
     T.over = THINK.waited(job, T.wait + T.start - job.t0)
-    for try = 1, 3 do
+    for try = 1, 4 do
       tell(T, plan)
       local done, why = follow(T, plan)
       if done then return end
       U.log("info", "another plan: " .. tostring(why))
-      if try == 3 then break end
+      if try == 4 then break end
       T.spec.force.stance = "here"
       plan = planned(T, think(T))
     end

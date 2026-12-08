@@ -25,6 +25,8 @@ local function game(opt)
     w.game.turn = function() return {index = g.index, team = 2, worm = 8, phase = g.phase, ai = true} end
     w.game.match = function() return {turnMs = 30000, turnMsLeft = 25000} end
     w.game.entities = function() return g.shells or {} end
+    w.game.ammo = function() return g.ammo or {} end
+    w.game.activeWorm = function() return g.active or 8 end
     local P = {}
     local function call(name, fn)
       P[name] = function(...)
@@ -49,9 +51,16 @@ local function game(opt)
       g.me.pos = {x = g.me.pos.x + 1.225 * ticks * math.sin(a), y = 50, z = g.me.pos.z + 1.225 * ticks * math.cos(a)}
       g.me.yaw = a
     end)
-    call("fire", function() if not g.dud then g.fired = (g.fired or 0) + 1 g.phase = g.after or "retreat" end end)
+    call("fire", function()
+      if g.dud then return end
+      g.fired = (g.fired or 0) + 1
+      if g.onFire then g.onFire() else g.phase = g.after or "retreat" end
+    end)
     call("skip", function() g.phase = "settle" end)
+    call("selectWorm", function(slot) g.active = slot end)
+    call("detonate", function() g.detonated = (g.detonated or 0) + 1 end)
     P.ready = function() g.ready = g.tick g.phase = "play" g.playAt = g.tick return true end
+    P.status = function() return {choosing = g.choosing} end
     P.available = function() return g.phase == "play" end
     P.cancel = function() g.cancelled = true end
     P.signal = function(n, t) g.signals = g.signals or {} table.insert(g.signals, {n, t}) return true, "sent" end
@@ -379,6 +388,127 @@ do
   check(q.kind ~= "attack" or (q.target.slot == slot and q.item == "kWeaponBazooka"), "weapon and target: " .. ns.PLAN.text(q))
   q = decide{weapon = "kWeaponGrenade"}
   check(q.kind ~= "attack" or q.item == "kWeaponGrenade", "grenade")
+end
+
+-- the turn utilities (src/76_utility.lua): each is used by presses of fire, and what it does is looked for
+do
+  local function util(item, how, more)
+    local o = {how = how, rows = {}, flat = 5}
+    for k, v in pairs(more or {}) do o[k] = v end
+    return attack{item = item, key = item:gsub("^k%a+", ""), family = "turn utility", option = o}
+  end
+  -- Change Worm: fire, the selection mode, selectWorm; the new worm then plays the rest of the turn
+  local g = game()
+  g.after = "play"
+  g.onFire = function() g.choosing = true end
+  g.ammo = {kUtilityChangeWorm = 2}
+  g.plans = {util("kUtilityChangeWorm", "select", {to = 9, continues = true}), {kind = "skip", ranked = {}}}
+  g.turn(1)
+  g.frame(500)
+  g.ok("change worm")
+  local sw = find(g, "selectWorm")
+  check(g.names():find("select fire selectWorm") and sw and sw[2] == 9 and g.active == 9, "change worm: " .. g.names())
+  check(logged(g, "worm 8 -> 9") and g.specs[2].force.ban.kUtilityChangeWorm and g.specs[2].force.stance == "here", "and another plan, without it")
+
+  -- Bubble Trouble: one press, the ammo goes down, the turn goes on with another plan
+  g = game()
+  g.ammo = {kUtilityBubbleTrouble = 1}
+  g.onFire = function() g.onFire, g.ammo.kUtilityBubbleTrouble = nil, 0 end
+  g.plans = {util("kUtilityBubbleTrouble", "bubble", {continues = true}), attack()}
+  g.turn(1)
+  g.frame(900)
+  g.ok("bubble")
+  check(g.names() == "select fire select aim fire" and find(g, "fire")[2].holdTicks == 6, "bubble then a shot: " .. g.names())
+
+  -- Bubble Trouble that does nothing: given up, banned
+  g = game()
+  g.after = "play"
+  g.ammo = {kUtilityBubbleTrouble = 1}
+  g.plans = {util("kUtilityBubbleTrouble", "bubble", {continues = true}), {kind = "skip", ranked = {}}}
+  g.turn(1)
+  g.frame(900)
+  g.ok("bubble dud")
+  check(g.specs[2] and g.specs[2].force.ban.kUtilityBubbleTrouble and find(g, "skip"), "a bubble that does not show is not used again: " .. g.names())
+
+  -- Flood: one press; the turn ends
+  g = game()
+  g.ammo = {kWeaponFlood = 1}
+  g.plans = {util("kWeaponFlood", "flood")}
+  g.turn(1)
+  g.frame(1200)
+  g.ok("flood")
+  check(g.names() == "select fire" and find(g, "fire")[2].holdTicks == 6 and logged(g, "arsenal: turn 1 team 2 kWeaponFlood"), "flood: " .. g.names())
+
+  -- Surrender
+  g = game()
+  g.ammo = {kUtilitySurrender = 1}
+  g.plans = {util("kUtilitySurrender", "surrender")}
+  g.turn(1)
+  g.frame(700)
+  g.ok("surrender")
+  check(g.names() == "select fire" and logged(g, "kUtilitySurrender"), "surrender: " .. g.names())
+
+  -- Redbull: drink, jump, flaps
+  g = game()
+  g.after = "play"
+  g.ammo = {kUtilityRedbull = 1}
+  g.onFire = function() g.me.pos = {x = 0, y = 52, z = 0} end
+  g.plans = {util("kUtilityRedbull", "redbull", {height = 30, continues = true}), {kind = "skip", ranked = {}}}
+  g.turn(1)
+  g.frame(900)
+  g.ok("redbull")
+  check(g.names():find("select fire hold hold") and logged(g, "redbull: climbed"), "redbull: " .. g.names())
+end
+
+-- the planner and the utilities: all are played by somebody, forced they are used, unforced they are used when they pay
+do
+  local PW = require("plan_world")
+  local ns = PW.plugin()
+  local mine = {"kWeaponFlood", "kUtilitySurrender", "kUtilityChangeWorm", "kUtilityBubbleTrouble", "kUtilityRedbull", "kWeaponStarburst",
+    "kUtilitySkipGo"}
+  local free = {}
+  for _, n in ipairs(ns.FAMILY.unregistered()) do free[n] = true end
+  for _, n in ipairs(mine) do check(not free[n], n .. " has a model") end
+  for _, n in ipairs{"kWeaponShotgun", "kWeaponSniperRifle", "kWeaponPoisonArrow", "kWeaponDynamite", "kWeaponLandmine", "kWeaponSentryGun",
+    "kWeaponNoMoreNails", "kWeaponBaseballBat", "kWeaponFirePunch", "kWeaponProd", "kWeaponGrenade", "kWeaponClusterGrenade",
+    "kWeaponHolyHandGrenade", "kWeaponBananaBomb", "kWeaponGasCanister", "kWeaponFactoryWeapon"} do
+    check(not free[n], n .. " has a model")
+  end
+  local used = {}
+  for i = 1, 52 do
+    for _, it in ipairs(mine) do
+      local w = PW.world(i)
+      for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
+      local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000,
+        force = {weapon = it, stance = "here"}}) end)
+      if it ~= "kUtilitySkipGo" then check(p.kind == "attack" and p.item == it, "forced " .. it .. " in world " .. i .. ": " .. ns.PLAN.text(p)) end
+    end
+  end
+  -- unforced, Surrender only when the side cannot win
+  local never = 0
+  for i = 1, 52 do
+    local w = PW.world(i)
+    for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
+    local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000}) end)
+    if p.item == "kUtilitySurrender" then never = never + 1 end
+  end
+  check(never == 0, "no surrender in a fair fight: " .. never)
+  local w = PW.world(1)
+  check(not ns.UTIL.hopeless(w), "a fair fight is not hopeless")
+  for _, r in ipairs(w.worms) do r.health = r.side == w.side and 10 or 100 end
+  check(ns.UTIL.hopeless(w), "a side of dying worms against full ones is")
+  for _, r in ipairs(w.worms) do r.health = r.side == w.side and 10 or 20 end
+  check(not ns.UTIL.hopeless(w), "but not against dying ones")
+  for _, r in ipairs(w.worms) do r.health = r.side == w.side and 10 or 100 end
+  w.me.health = 60
+  check(not ns.UTIL.hopeless(w), "nor with one worm that stands")
+  local p = PW.run(function() return ns.PLAN.decide(PW.world(1), {level = 3, persona = "neutral", seed = 1, work = 6000}) end)
+  local hw = PW.world(1)
+  for k in pairs(ns.KNOW.STOCK) do hw.ammo[k] = 5 end
+  for _, r in ipairs(hw.worms) do r.health = r.side == hw.side and 10 or 100 end
+  hw.ammo.kUtilitySkipGo = 0
+  p = PW.run(function() return ns.PLAN.decide(hw, {level = 3, persona = "neutral", seed = 1, work = 9000, force = {ban = {}}}) end)
+  check(p.kind ~= nil, "a hopeless world is planned")
 end
 
 H.finish("exec")

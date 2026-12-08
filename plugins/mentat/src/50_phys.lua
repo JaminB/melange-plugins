@@ -223,6 +223,7 @@ do
     W.impactDamage = num("WormImpactDamage")
     W.life, W.rest = num("LifeTime", -1), num("PreDetonationTime")
     W.adjustableFuse = flag("HasAdjustableFuse")
+    W.adjustableBounce, W.adjustableHerd = flag("HasAdjustableBounce"), flag("HasAdjustableHerd")
     W.tangential, W.parallel = num("TangentialMinBounceDamping"), num("ParallelMinBounceDamping")   -- the high bounce has no input
     W.arming, W.courtesy = num("ArmingRadius"), num("ArmingCourtesyTime")
     W.skims, W.skimSpeed, W.skimAngle = flag("SkimsOnWater"), num("MinSpeedForSkim"), num("MaxAngleForSkim")
