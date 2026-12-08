@@ -61,7 +61,7 @@ do
     if #teams == 0 then return end
     local W, H = wum.render.windowSize()
     local s = math.max(0.5, H / 720)
-    local size, row = 12 * s, 19 * s
+    local size, row = 14 * s, 22 * s
     -- the badges: a column under the team bars (and under Melange's own for teams 5 to 8), right edge on theirs, one row each,
     -- in the alliance's colour; "AUTOPILOT" to the left of its badge
     local right = W - BAR_RIGHT * s
