@@ -5921,12 +5921,6 @@ do
     end
     return r
   end
-  -- Whether an item of limited ammo was used: the panel's count went down (it lags a few frames).
-  local function spent(T, name, before)
-    if before == nil or before < 0 then return true end
-    return EXEC.wait(2000, function() return (ammoOf(T, name) or before) < before end)
-  end
-
   function MODELS.Flood.exec(T, plan)
     local before, water = ammoOf(T, plan.item), (wum.game.match() or {}).waterLevel or 0
     local ok, why = press(T, "flood")
@@ -5967,13 +5961,23 @@ do
     return nil, "continue"
   end
 
+  -- The machine is put down in front of the worm, and the game takes the press only where the ground there is flat and free
+  -- (0x5504b0: five land sweeps ahead). A person turns until it goes; so does this.
   function MODELS.BubbleTrouble.exec(T, plan)
-    local before = ammoOf(T, plan.item)
-    local ok, why = press(T, "bubble trouble")
-    if not ok then return nil, why end
-    local used = spent(T, plan.item, before)
-    logUse(T, plan, string.format("bubble: ammo %s -> %s", tostring(before), tostring(ammoOf(T, plan.item))), used)
+    local before, yaw, tries = ammoOf(T, plan.item), EXEC.me(T).yaw, 0
+    local function taken() return ammoOf(T, plan.item) ~= before end        -- the panel shows none right after, whatever it had
+    for _, turn in ipairs{0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, 3.1} do
+      local ok, why = true, nil
+      if turn ~= 0 then ok, why = EXEC.call(T, string.format("face %.2f", yaw + turn), "face", {yaw = yaw + turn, tol = 0.05}) end
+      if ok then ok, why = press(T, "bubble trouble") end
+      if not ok then return nil, why end
+      tries = tries + 1
+      if EXEC.wait(700, taken) then break end
+    end
+    local used = taken()
+    logUse(T, plan, string.format("bubble: ammo %s -> %s, %d presses", tostring(before), tostring(ammoOf(T, plan.item)), tries), used)
     if not used then return nil, "no-effect" end
+    EXEC.sleep(1500)                      -- until the bubble stands
     return nil, "continue"
   end
 
@@ -6004,10 +6008,16 @@ do
   -- target. A key is let go early, for a turn coasts on (LEAD seconds of it); over land right ahead it climbs.
   local LEAD, DEAD = 0.3, 0.04
   local function steer(st, e, goal, err)
-    local v = e.vel or {x = 0, y = 0, z = 0}
+    local t, p = wum.game.tick() * 0.02, st.pos               -- how it moves: from where it was the last time
+    st.pos = {x = e.pos.x, y = e.pos.y, z = e.pos.z, t = t}
+    if not p or t <= p.t then
+      if p then st.pos = p end
+      return nil
+    end
+    local v = {x = (e.pos.x - p.x) / (t - p.t), y = (e.pos.y - p.y) / (t - p.t), z = (e.pos.z - p.z) / (t - p.t)}
     local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
     if sp < 20 then return nil end
-    local t, yaw, pitch = wum.game.tick() * 0.02, math.atan(v.x, v.z), math.asin(math.max(-1, math.min(1, v.y / sp)))
+    local yaw, pitch = math.atan(v.x, v.z), math.asin(math.max(-1, math.min(1, v.y / sp)))
     local dy, dp = 0, 0
     if st.t and t > st.t then dy, dp = wrap(yaw - st.yaw) / (t - st.t), (pitch - st.pitch) / (t - st.t) end
     st.t, st.yaw, st.pitch = t, yaw, pitch
@@ -6030,7 +6040,14 @@ do
   function MODELS.Starburst.exec(T, plan)
     local o, W = plan.option, PHYS.weapon("kWeaponStarburst")
     local before = {}
-    local function flyers() return wum.game.entities and wum.game.entities{"flyer"} or {} end
+    -- Melange lists it as a projectile (its label says what it is)
+    local function flyers()
+      local list = {}
+      for _, e in ipairs(wum.game.entities and wum.game.entities() or {}) do
+        if e.label == "Starburst" then list[#list + 1] = e end
+      end
+      return list
+    end
     local function goal()
       for _, w in ipairs(wum.game.worms() or {}) do
         if plan.target and w.slot == plan.target.slot and w.alive then return w.pos end
@@ -6060,7 +6077,7 @@ do
     local sigma = T.lv.error.flight * SKILL.ANGLE
     local err = {yaw = SKILL.normal(T.hand) * sigma, pitch = SKILL.normal(T.hand) * sigma}
     local armed, near, last, worse, st = ms() + STARBURST_FUSE, math.huge, math.huge, 0, {}
-    local R, how, held = W and W.damageRadius or 90, "hit something", 0
+    local R, how, held, refused = W and W.damageRadius or 90, "gone off by itself", 0, nil
     local done, over = pcall(function()
       while true do
         local e = find()
@@ -6078,14 +6095,15 @@ do
         end
         local keys = ms() >= armed and steer(st, e, g, err)
         if keys then
-          held = held + 1
-          ok, why = wum.pilot.hold(keys, 2)
+          local id, no = wum.pilot.hold(keys, 2)
+          if id then held = held + 1 else refused = no end
           if held == 1 then T.did[#T.did + 1] = "steer" end
         end
         EXEC.sleep(40)
       end
     end)
-    logUse(T, plan, string.format("starburst: %s, closest %.0f, %d steers", how, near, held), true)
+    logUse(T, plan, string.format("starburst: %s, closest %.0f, %d steers%s", how, near, held,
+      refused and " (refused: " .. tostring(refused) .. ")" or ""), true)
     if not done then error(over, 0) end
     return true
   end
