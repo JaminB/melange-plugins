@@ -23,11 +23,11 @@ level ever takes an item to zero. The rules below are INFERENCES, not measuremen
 |---|---|---|---|
 | Skip Go | nothing: the planner's fallback | one press (`wum.pilot.skip`) | yes |
 | Flood | the enemies the sea will cover (feet 8 units under a rise of 43, VERIFIED in re-arsenal), 60 % of a drowning each, against the same for the side's own worms | one press, then the rise is watched | yes |
-| Surrender | only when the side cannot win: every worm of it at 15 health or less and under 12 % of the enemy's health | one press; the team is out 3.5 s later (VERIFIED, re-arsenal) | yes |
+| Surrender | only when the side cannot win: every worm of it at 15 health or less and under 12 % of the enemy's health | one press; the game takes the team out 3.5 s later (its worms stay in the lists as alive; it gets no more turns) | yes |
 | Change Worm | a worm of the team that stands 150 units or more nearer an enemy (a point a 50 units, 8 at most), or a stronger one when this one is under 30 | press, wait for the selection mode, `selectWorm`; the new worm plays on | no |
-| Bubble Trouble | what the enemy can see of the worm at its spot (`SCORE.exposure`), 3 more under 40 health | one press | no |
+| Bubble Trouble | what the enemy can see of the worm at its spot (`SCORE.exposure`), 3 more under 40 health | one press; the machine needs flat, free ground in front (0x5504b0), so it turns through eight facings until one is taken, then waits 1.5 s for the bubble | no |
 | Redbull | half a crate worth taking that lies 30 or more units above and within 150, or the way out from under Sandtide's line | drink, jump 2.7 s later, flap about every 0.45 s up to 6 times, until the height is reached | no |
-| Starburst | the blast at the target against the death of the worm that rides it (a kill of its own: so two or more enemies, or a hopeless side) | aim along the line to the target, fire, wait 3.6 s, watch the flyer, detonate within 30 units or when it moves away | yes |
+| Starburst | the blast at the target against the death of the worm that rides it (a kill of its own: so two or more enemies, or a hopeless side) | face the target, fire, let the rocket climb, steer it with the Fly* keys, set it off in reach of the target or when it passes | yes |
 
 Crate-only items (Double Damage, Crate Shower, Crate Spy, Armour, Low Gravity and the mystery effects) have no input: they
 act when the crate is picked up, and the crate stance of the planner is their use.
@@ -38,3 +38,5 @@ act when the crate is picked up, and the crate stance of the planner is their us
 forces it by team slot. A forced utility is used wherever it can be, whatever it is worth; every use writes a line
 `used: ... [ok]` (items run by `EXEC.shoot`: the panel's count went down or an object appeared) or `arsenal: ... [ok]` (the
 utilities: the effect its own check saw).
+
+A forced item the solver plays is used even where it does nothing (a Prod hurts nobody), so a test can see it; a match is not touched by that.
