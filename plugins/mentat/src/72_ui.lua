@@ -61,19 +61,25 @@ do
     if #teams == 0 then return end
     local W, H = wum.render.windowSize()
     local s = math.max(0.5, H / 720)
-    local size = 11 * s
-    -- the badges: left of the bar column, one row each, in the alliance's colour; "autopilot" next to its badge
+    local size, row = 12 * s, 19 * s
+    -- the badges: a column under the team bars (and under Melange's own for teams 5 to 8), right edge on theirs, one row each,
+    -- in the alliance's colour; "AUTOPILOT" to the left of its badge
+    local right = W - BAR_RIGHT * s
+    local top = (TOP + (#(wum.game.teams() or {}) > 4 and 4 * ROW + 10 or 0)) * s
     for i, t in ipairs(teams) do
-      local y = (TOP - 22) * s - (#teams - i + 1) * (size * 1.7) + 0
-      local x = W - (BAR_RIGHT + BAR_W + 6) * s
-      local w = chip(x, y, size * 1.5, UI.badge(t), size, (COLOUR[(t.alliance & 3) + 1] or COLOUR[1]) | 0xE0, 0xFFFFFFFF)
-      if FB[t.slot] then chip(x - w - 4 * s, y, size * 1.5, "AUTOPILOT", size, 0x202020E0, 0xFFC040FF) end
+      local y = top + (i - 1) * (row + 3 * s)
+      local text = t.name .. "  " .. UI.badge(t)
+      local w = chip(right, y, row, text, size, (COLOUR[(t.alliance & 3) + 1] or COLOUR[1]) | 0xD8, 0xFFFFFFFF)
+      if FB[t.slot] then chip(right - w - 4 * s, y, row, "AUTOPILOT", size, 0x202020E0, 0xFFC040FF) end
     end
     -- the owner's notice
     local turn = wum.game.turn()
     local a, b = UI.notice(turn, EXEC.current and EXEC.current(), teams)
     if a then
       local big = math.max(16, H / 34)
+      local wa, wb = wum.draw.textSize(a, big), wum.draw.textSize(b, big * 0.7)
+      local half = math.max(wa, wb) / 2 + big
+      fill(W / 2 - half, H * 0.17 - big * 0.4, W / 2 + half, H * 0.17 + big * 2.6, 0x000000A0)
       wum.draw.hudText(W / 2, H * 0.17, a, 0xFFF6DFFF, big, {align = "center", shadow = 0x000000C0})
       wum.draw.hudText(W / 2, H * 0.17 + big * 1.3, b, 0xFFD070FF, big * 0.7, {align = "center", shadow = 0x000000C0})
       if not UI.shown then
