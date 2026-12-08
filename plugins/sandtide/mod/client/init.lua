@@ -1142,8 +1142,18 @@ function MSG.brk(p)
         local t1 = tonumber(f[5])
         HN.arm = { id = tonumber(f[2]), slot = math.tointeger(tonumber(f[3])), tick = t0,
                    win = (t1 and t1 > t0) and (t1 - t0) or 200 }   -- the window length in sim ticks
+        HN.waitId = nil
+    elseif f[1] == "w" then
+        -- "w,id,slot,tick": a second JUMP came before the sim's minimum gap: say wait until the gap is over.
+        local arm = HN.arm
+        if arm and arm.id == tonumber(f[2]) then HN.waitId = arm.id end
+    elseif f[1] == "f" then
+        -- "f,0,slot,tick": the worm has used a weapon this turn; the sim refuses a break-out until the next turn.
+        local ok, t = pcall(wum.game.turn)
+        HN.lock = { slot = math.tointeger(tonumber(f[3])), idx = ok and type(t) == "table" and t.index or nil }
+        HN.arm, HN.waitId = nil, nil
     else
-        HN.arm = nil
+        HN.arm, HN.waitId = nil, nil
     end
 end
 
@@ -1258,15 +1268,47 @@ function HN.band(aim)
     return 4
 end
 
+-- What stops a JUMP from reaching the worm on this machine, as the hint's text, or nil. The first-person and blimp
+-- views and the weapon panel switch the worm's input group (WormMoving) off, so no JUMP press is ever sent to the sim;
+-- it cannot be read from the sim, so this only changes the local hint.
+HN.MIN_TICKS = 25    -- the sim's BRK.MIN
+function HN.viewBlock()
+    if not (wum.input and wum.input.groups) then return nil end
+    local ok, g = pcall(wum.input.groups)
+    if not ok or type(g) ~= "table" or #g == 0 then return nil end
+    local set, others = {}, false
+    for _, n in ipairs(g) do
+        set[n] = true
+        if n ~= "Menu" then others = true end
+    end
+    if not others then return "Close the menu to JUMP" end
+    if set.WormFirstPersonAiming then return "Leave first-person view to JUMP" end
+    if set.WormMoving == nil and (set.CameraSelect or set.Flying or set.ManualCam) then return "Leave this view to JUMP" end
+    return nil
+end
+
 function HN.draw(x0, y0, s, a)
     local slot = HN.setting("breakout", true) ~= false and HN.slot() or nil
     local arm = HN.arm
     if arm and (arm.slot ~= slot or G.tick > arm.tick + arm.win + 5) then arm = nil; HN.arm = nil end
+    local lock = HN.lock
+    if lock then
+        local ok, t = pcall(wum.game.turn)
+        if not (ok and type(t) == "table" and t.index == lock.idx and lock.slot == slot) then lock = nil; HN.lock = nil end
+    end
     local want = slot and 1 or 0
     if HN.k < want then HN.k = min(want, HN.k + G.dt * 5) else HN.k = max(want, HN.k - G.dt * 5) end
     local k = HN.k * a
     if k <= 0.01 then return end
-    local txt = arm and "Aim to choose  |  JUMP to tear  |  BACKFLIP to stop" or "JUMP to tear free"
+    local blocked = slot and HN.viewBlock() or nil
+    if lock then arm = nil end
+    local waiting = arm and HN.waitId == arm.id and G.tick < arm.tick + HN.MIN_TICKS + 2
+    local txt = "JUMP to tear free"
+    if lock then txt = "Already fired - no tear this turn"
+    elseif blocked then txt = blocked
+    elseif waiting then txt = "Wait ...  |  then JUMP to tear"
+    elseif arm then txt = "Aim to choose  |  JUMP to tear  |  BACKFLIP to stop" end
+    if blocked or lock then arm = nil end
     local ts = 25 * s
     local tw = TX.textW(txt, ts)
     local cx = x0 + 64 * s
@@ -1275,7 +1317,8 @@ function HN.draw(x0, y0, s, a)
     local pulse = 0.5 + 0.5 * sin(G.now * 4)
     pcall(wum.draw.hudRect, cx - tw / 2 - 16 * s, top, cx + tw / 2 + 16 * s, bot, U.col(0x120904, 0.72 * k), true)
     pcall(wum.draw.hudLine, cx - tw / 2 - 16 * s, bot, cx + tw / 2 + 16 * s, bot, U.col(COLS.amber, (0.5 + 0.3 * pulse) * k), 2 * s)
-    HG.text(cx, (top + bot) / 2, txt, ts, arm and COLS.amber or COLS.bone, k, arm and COLS.ember or nil)
+    local dim = lock or blocked
+    HG.text(cx, (top + bot) / 2, txt, ts, arm and COLS.amber or COLS.bone, dim and k * 0.7 or k, arm and COLS.ember or nil)
     if not arm then return end
     -- The window's time: a ring at the banner's left end, emptying over the window (4 s).
     local frac = U.sat((arm.tick + arm.win - G.tick) / max(1, arm.win))
@@ -4984,7 +5027,7 @@ local function resetMatch()
     L = { have = false }
     C, HOLD = nil, nil
     TM.reset()
-    HN.arm, HN.k = nil, 0
+    HN.arm, HN.lock, HN.waitId, HN.k = nil, nil, nil, 0
     HG.reset()
     LN.reset()
     CU.reset()
