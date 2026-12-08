@@ -52,6 +52,7 @@ local function game(opt)
     call("fire", function() if g.onFire then g.onFire() end end)
     call("skip", function() g.phase = "settle" end)
     P.ready = function() g.ready = g.tick g.phase = "play" g.playAt = g.tick return true end
+    P.available = function() return g.phase == "play" end
     P.cancel = function() g.cancelled = true end
     P.signal = function(n, t) g.signals = g.signals or {} table.insert(g.signals, {n, t}) return true, "sent" end
     w.pilot = P
@@ -166,7 +167,7 @@ do
   g.ok("shot")
   check(g.names() == "select aim fire", "calls: " .. g.names())
   local a, f = find(g, "aim")[2], find(g, "fire")[2]
-  check(a.yaw == 1.5 and a.pitch == 0.6 and f.holdTicks == 42, "as planned")
+  check(a.yaw == 1.5 and a.pitch == 0.6 and f.holdTicks == 43, "as planned, and the tick the charge starts late")
   local ns = g.ns
   local want = ns.SKILL.think(ns.LEVELS.get(6), ns.RAND.new(ns.RAND.seed(77, 2, 3, "pace")), 30000)
   local took = (g.calls[1].tick - g.playAt) * 20
@@ -192,7 +193,7 @@ do
   local b, tb = once()
   local c, tc = once{exact = true}
   check(a.yaw ~= 1.5 and a.pitch ~= 0.6 and a.yaw == b.yaw and a.pitch == b.pitch and ta == tb, "a repeatable error")
-  check(c.yaw == 1.5 and c.pitch == 0.6 and tc == 42, "exact")
+  check(c.yaw == 1.5 and c.pitch == 0.6 and tc == 43, "exact")
 end
 
 -- the aim drifts before the shot: aimed again
@@ -214,7 +215,7 @@ do
   g.me.pos = {x = 10, y = 50, z = 0}
   g.frame(400)
   g.ok("moved")
-  check(find(g, "fire")[2].holdTicks == 25 and g.specs[2].force.weapon == "kWeaponBazooka" and g.specs[2].force.stance == "here", "solved again")
+  check(find(g, "fire")[2].holdTicks == 26 and g.specs[2].force.weapon == "kWeaponBazooka" and g.specs[2].force.stance == "here", "solved again")
 
   g = game()
   g.plans = {attack(), {kind = "skip", ranked = {}}}

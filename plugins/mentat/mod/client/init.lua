@@ -4930,7 +4930,7 @@ do
       pts[#pts + 1] = {x = n[1], y = n[2], z = n[3]}
     end
     if #pts == 0 then pts[1] = stance.pos end
-    local i, stuck = 1, 0
+    local i, stuck, best = 1, 0, nil
     while i <= #pts do
       local p = phase()
       if p ~= "play" and p ~= "retreat" then return false, "phase" end
@@ -4939,21 +4939,21 @@ do
       local function far(q) return math.sqrt((q.x - w.pos.x) ^ 2 + (q.z - w.pos.z) ^ 2) end
       for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
         if far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
-          i = j
+          i, stuck, best = j, 0, nil
           break
         end
       end
       local q = pts[i]
       local d = far(q)
       if d < (i == #pts and 2.5 or 5) then
-        i = i + 1
+        i, stuck, best = i + 1, 0, nil
       else
+        if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
+        if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
+        if stuck > 7 then return false, "stuck" end
         local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
         local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
         if not moved then return false, why end
-        stuck = moved < 0.5 and stuck + 1 or 0
-        if stuck == 2 then T.camera = nil end             -- look again which way the inputs go
-        if stuck > 5 then return false, "stuck" end
       end
     end
     return true
@@ -5043,7 +5043,8 @@ do
     local bentYaw, bentPitch
     if c.launch then bentYaw, bentPitch = angles(c.launch) end
     local before = shells()
-    ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = ticks})
+    -- the engine's charge starts a tick after the press
+    ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = c.hold and W.powered and ticks + 1 or ticks})
     if not ok then return nil, why end
     if W.class == "payload" then
       watch = {before = before, till = ms() + 2500, row = {turn = T.index, team = T.team, level = T.level, item = plan.item,
@@ -5170,8 +5171,8 @@ do
   local function play(T)
     setup(T)
     local job, t0 = think(T), ms()
-    while phase() ~= "play" do
-      if not T.readied and phase() == "intro" and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
+    while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
+      if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
       frame()
     end
     T.start = ms()
@@ -5199,7 +5200,7 @@ do
     U.log("info", string.format("shadow: turn %d team %d worm %d, planned in %d ms", T.index, T.team, T.worm, job.ms))
   end
 
-  -- A recorded stock team's inventory cannot be read: the game style's stands in. And assist = false.
+  -- A recorded stock team's inventory cannot be read: the game style's stands in. And the `assist` switch.
   local capture = WORLD.capture
   function WORLD.capture()
     local w, why = capture()
@@ -5210,7 +5211,7 @@ do
       end
       U.log("info", "shadow: this team's ammo cannot be read; the game style's is used")
     end
-    if w and s.assist == false then w.assist = nil end
+    if w and s.assist then w.assist = PHYS.ASSIST[s.assist] end
     return w, why
   end
 
@@ -5252,7 +5253,7 @@ do
       T.failed, T.start = true, T.start or ms()
       wum.pilot.cancel()
       start(T, function()
-        EXEC.wait(15000, function() return phase() == "play" end)
+        EXEC.wait(15000, function() return (wum.pilot.available()) end)
         pass(T, true)
       end)
     end
@@ -5296,7 +5297,7 @@ do
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka", target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
-  --     assist = false (plan without Assisted Shot, for a test that has switched it off)}
+  --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)
     if not U.testing() then return false end
