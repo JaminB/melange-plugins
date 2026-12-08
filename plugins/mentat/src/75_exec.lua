@@ -29,6 +29,12 @@ do
   local test = {}                  -- the test switches
   EXEC.jumps = false
 
+  -- The turn this machine plays, for the screen: team, and whether it has made its first input yet. nil between turns.
+  function EXEC.current()
+    if not turn or turn.shadow then return nil end
+    return {team = turn.team, index = turn.index, started = turn.first ~= nil}
+  end
+
   local function switches() return U.testing() and test or {} end
   local function ms() return wum.game.tick() * 20 end
   local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end

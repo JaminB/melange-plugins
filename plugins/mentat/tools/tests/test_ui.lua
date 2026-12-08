@@ -1,0 +1,77 @@
+-- UI: the badges, the autopilot marker and the owner's notice. Run by run_tests.py at the plugin folder.
+local H = require("harness")
+
+local drawn, texts
+local function load(turn)
+  local w, m, ns = H.load(function(w, m)
+    texts = {}
+    w.draw = {on = function(stage, fn) if stage == "hud" then drawn = fn end end, textSize = function(s, n) return #s * n / 2, n end,
+      hudRects = function(r, c) H.check(#r == 4 and type(c) == "number", "one rect") return true end,
+      hudTris = function() end,
+      hudText = function(x, y, s) texts[#texts + 1] = s end}
+    w.render = {windowSize = function() return 1280, 720 end, worldToScreen = function() end}
+    w.game.teams = function()
+      return {{slot = 0, name = "Human", ai = false, alliance = 0}, {slot = 1, name = "House Varkesh", ai = true, alliance = 1},
+              {slot = 2, name = "House Ordellan", ai = true, alliance = 2}}
+    end
+    m.notes.mentat = {["team.1"] = {persona = "fremen", level = 3, seed = 1}, ["team.2"] = {persona = "neutral", level = 6, seed = 2}}
+    m.turn = turn
+  end)
+  m.advance(2)
+  return w, m, ns
+end
+local function has(s)
+  for _, t in ipairs(texts) do if t:find(s, 1, true) then return true end end
+  return false
+end
+
+-- badges on every machine; a spectator sees no notice
+do
+  local _, mock = load({index = 3, team = 1, ai = true, mine = false, phase = "play"})
+  drawn()
+  H.check(has("MENTAT CPU 3 Fremen") and has("MENTAT God"), "badges: " .. table.concat(texts, " | "))
+  H.check(not has("thinking") and not has("locked"), "no notice on a spectator")
+  H.check(#mock.logsOf("error") == 0, "no error")
+end
+
+-- the owner: thinking, then playing, with the lock notice
+do
+  local _, mock, ns = load({index = 3, team = 1, ai = true, mine = false, pilot = true, phase = "play"})
+  drawn()
+  H.check(has("House Varkesh is thinking...") and has("locked while House Varkesh plays"), "owner: thinking and locked")
+  H.check(#mock.logsOf("error") == 0, "no error")
+end
+
+-- the autopilot marker: set by the turn event on every machine, cleared by a turn without the flag
+do
+  local _, mock, ns = load({index = 4, team = 2, ai = true, mine = false, phase = "play"})
+  mock.emit("melange.turn", {index = 4, team = 2, ai = true, fallback = true})
+  texts = {}
+  drawn()
+  H.check(has("AUTOPILOT") and ns.UI.fallback()[2], "autopilot shown")
+  mock.emit("melange.turn", {index = 5, team = 2, ai = true})
+  texts = {}
+  drawn()
+  H.check(not has("AUTOPILOT"), "and gone when the team plays again")
+  mock.emit("melange.turn", {index = 6, team = 2, ai = true, fallback = true})
+  mock.emit("melange.match.end", {})
+  texts = {}
+  drawn()
+  H.check(not has("AUTOPILOT"), "a new match starts clean")
+end
+
+-- the owner in a fallback turn is told, and still locked
+do
+  local _, mock = load({index = 4, team = 2, ai = true, pilot = true, fallback = true, phase = "play"})
+  drawn()
+  H.check(has("House Ordellan is on autopilot") and has("locked"), "owner in the fallback")
+end
+
+-- no computer team: nothing drawn
+do
+  local _, mock = load({index = 1, team = 0, phase = "play"})
+  mock.notes.mentat = {}
+  drawn()
+  H.check(#texts == 0, "nothing without computer teams")
+end
+H.finish("ui")

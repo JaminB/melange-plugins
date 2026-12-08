@@ -4,7 +4,7 @@ local drawn, texts
 local function load(setup)
   return H.load(function(w, m)
     drawn, texts = nil, {}
-    w.draw = {on = function(stage, fn) if stage == "hud" then drawn = fn end end, textSize = function(s, n) return #s * n / 2, n end,
+    w.draw = {on = function(stage, fn) if stage == "hud" and not drawn then drawn = fn end end, textSize = function(s, n) return #s * n / 2, n end,
       hudTris = function(v) H.check(#v % 9 == 0, "whole triangles") end,
       hudText = function(x, y, s) texts[#texts + 1] = s end}
     w.render = {windowSize = function() return 1280, 720 end, worldToScreen = function(p) if p[1] >= 0 then return p[1], 300, 1 end end}
