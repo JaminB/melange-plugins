@@ -8,7 +8,7 @@
 --   FAMILY model.exec(T, plan)         plays an item of that family instead of EXEC.shoot; true when it was used, else nil, why
 --   EXEC.go(T, stance, untilMs)        walks to a stance; true when there, else false, why. mentat-move puts its own here
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
---   EXEC.call, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
+--   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
 -- T, the turn: index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
 -- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
@@ -368,6 +368,18 @@ do
     if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
   end
 
+  -- Takes a weapon. A worm's data still names its last one while its hands are empty, and then wum.pilot.select (0.21) does
+  -- nothing and a press of fire has no effect; so that one is taken by way of another.
+  function EXEC.take(T, item)
+    if KNOW.held(EXEC.me(T)) == item then
+      for _, other in ipairs{"kUtilitySkipGo", "kWeaponBazooka", "kWeaponGrenade"} do
+        if other ~= item and EXEC.call(T, "select " .. other, "select", other) then break end
+      end
+      EXEC.sleep(100)
+    end
+    return EXEC.call(T, "select " .. item, "select", item)
+  end
+
   -- Plays a plan. True when the turn is done with; nil, why when it needs another plan.
   local function follow(T, plan)
     if plan.kind == "skip" or plan.kind == "pass" then
@@ -388,8 +400,7 @@ do
       plan = again(T, plan)                    -- a worm never stands quite where it was meant to
       if not plan then return nil, "no shot from here" end
     end
-    -- always: a worm's data names its last weapon while its hands are still empty
-    local ok, why = EXEC.call(T, "select " .. plan.item, "select", plan.item)
+    local ok, why = EXEC.take(T, plan.item)
     if ok then
       gap(T)
       local model = FAMILY.of(KNOW.get(plan.item))

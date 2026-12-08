@@ -265,6 +265,17 @@ do
   check(g.names() == "select aim fire skip", "dud: " .. g.names())
 end
 
+-- the worm's last weapon again: by way of another
+do
+  local g = game()
+  g.ns.KNOW.held = function() return "kWeaponBazooka" end
+  g.plans = {attack()}
+  g.turn(1)
+  g.frame(500)
+  g.ok("held")
+  check(g.names() == "select select aim fire" and find(g, "select")[2] == "kUtilitySkipGo", "held: " .. g.names())
+end
+
 -- an error in the plan ends in Skip Go, and never in a fault
 do
   local g = game()
