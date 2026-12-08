@@ -6816,10 +6816,12 @@ do
   -- Fitted in the lab (docs/cursor-lab.md): the bombs of a strike are released `height` over the point and `speed` (units a ms)
   -- along the heading, spaced `spacing` units apart.
   CURSOR.P = {
-    air = {n = 6, spacing = 55, height = 700, speed = 0.5},
-    super = {n = 3, spacing = 110, height = 700, speed = 0.5},
-    fat = {n = 1, spacing = 0, height = 700, speed = 0},
-    donkey = {n = 1, spacing = 0, height = 700, speed = 0},
+    -- y0: the height the bombs are released at (absolute; up: over the point), speed along the heading (units a ms), spacing (units
+    -- along the heading). From the first lab run (L-20261208-210407-9858): a bomber's bombs leave at y 681.2 at 0.15, 47.3 apart.
+    air = {n = 6, spacing = 47.3, y0 = 681.2, speed = 0.15},
+    super = {n = 3, spacing = 137, y0 = 739, speed = 0},
+    fat = {n = 1, spacing = 0, y0 = 681.2, speed = 0.15},
+    donkey = {n = 1, spacing = 0, up = 1523, speed = 0},
     alien = {radius = 60, kills = true},
     heading = 0,            -- where a strike goes when the cursor's view is not turned (the view's default)
     homing = {power = 0.53, ticks = 41, speed = nil},
@@ -6872,12 +6874,13 @@ do
     local dx, dz = math.sin(yaw), math.cos(yaw)
     local out = {}
     local g = BALL.accel(world, W).y
-    local fall = math.sqrt(2 * q.height / math.abs(g))
+    local top = q.y0 and math.max(q.y0, p.y + 80) or p.y + q.up
+    local fall = math.sqrt(2 * (top - p.y) / math.abs(g))
     for i = 1, q.n do
       local o = (i - (q.n + 1) / 2) * q.spacing
       local x, z = p.x + dx * o, p.z + dz * o
       if land then
-        local from = {x = x - dx * q.speed * fall, y = p.y + q.height, z = z - dz * q.speed * fall}
+        local from = {x = x - dx * q.speed * fall, y = top, z = z - dz * q.speed * fall}
         local r = CHAIN.fly(world, W, from, {x = dx * q.speed, y = 0, z = dz * q.speed}, {})
         out[#out + 1] = {x = r.pos.x, y = r.pos.y, z = r.pos.z, how = r.how, slot = r.slot}
       else
@@ -7297,7 +7300,7 @@ do
           s.last, s.lastT, s.alive = {x = e.pos.x, y = e.pos.y, z = e.pos.z}, ms(), true
           if switch("trace") and (not s.nextT or ms() >= s.nextT) then
             s.nextT = ms() + 80
-            s.path = s.path .. string.format("%d,%d,%d,%d;", ms() - s.t, e.pos.x + 0.5, e.pos.y + 0.5, e.pos.z + 0.5)
+            s.path = s.path .. string.format("%.0f,%.0f,%.0f,%.0f;", ms() - s.t, e.pos.x, e.pos.y, e.pos.z)
           end
           alive = alive + 1
         end
@@ -7312,6 +7315,38 @@ do
   end
 
   local function pt(p) return p and string.format("%.1f,%.1f,%.1f", p.x, p.y, p.z) or "-" end
+
+  -- A pilot call to its end: ok (true or nil), why, and the event {x, y, z, err, ...} either way.
+  local function call(T, what, name, args)
+    local ok, a2, a3 = EXEC.call(T, what, name, args)
+    if ok then return true, nil, a2 end
+    return nil, a2, a3
+  end
+
+  -- Every change of the land while a use is watched: {t, x, y, z, r}. An explosion is one, and so is a donkey's dig.
+  local carves
+  U.on("Land.NewShape", function(e)
+    if not carves then return end
+    local p = e.pos or {}
+    carves[#carves + 1] = {t = ms(), x = p.x or p[1], y = p.y or p[2], z = p.z or p[3], r = e.radius}
+  end)
+
+  local function healths()
+    local out = {}
+    for _, w in ipairs(wum.game.worms() or {}) do out[w.slot] = {h = w.health, alive = w.alive, x = w.pos.x, y = w.pos.y, z = w.pos.z} end
+    return out
+  end
+  -- What the worms lost, and who is gone, between two readings: {slot = lost}.
+  local function lost(before, after)
+    local out = {}
+    for slot, b in pairs(before) do
+      local a = after[slot]
+      local d = b.h - (a and a.alive and a.h or 0)
+      if d ~= 0 then out[#out + 1] = string.format("%d:%.0f%s", slot, d, (a and a.alive) and "" or "x") end
+    end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
 
   local function strikeLog(T, plan, rec, seen)
     rec.impacts = {}
@@ -7356,7 +7391,7 @@ do
     local live = plan.target.slot and wormPos(plan.target.slot) or plan.target.pos
     local p = {x = (live or c.point).x + ex, y = (live or c.point).y, z = (live or c.point).z + ez}
     local args = {x = p.x, y = p.y, z = p.z, commit = true}
-    if kind == "air" and lv.search.strikeDirection then
+    if (kind == "air" or kind == "super" or kind == "fat") and lv.search.strikeDirection then
       args.dir = {x = math.sin(c.yaw), z = math.cos(c.yaw)}
     end
     if kind == "super" then args.bombs = c.bombs or 3 end
@@ -7364,8 +7399,9 @@ do
       aim = pt(p), yaw = c.yaw, dir = args.dir ~= nil, err = string.format("%.1f,%.1f", ex, ez), t0 = ms(),
       pred = {}}
     for _, i in ipairs(c.impacts or {}) do rec.pred[#rec.pred + 1] = pt(i) end
-    local before = handlesNow()
-    local ok, why, e = EXEC.call(T, string.format("target %s %.0f,%.0f", kind, p.x, p.z), "target", args)
+    local before, hp = handlesNow(), healths()
+    carves = {}
+    local ok, why, e = call(T, string.format("target %s %.0f,%.0f", kind, p.x, p.z), "target", args)
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, ticks = e.ticks, why = e.why} end
     if not ok then
       rec.how = "refused:" .. tostring(why)
@@ -7373,7 +7409,10 @@ do
       return nil, why
     end
     local seen = follow(T, before, kind == "alien" and 9000 or 12000, kind == "alien" and 1500 or 800)
+    EXEC.sleep(1500)
     rec.how = "done"
+    rec.carves, carves = carves, nil
+    rec.lost = lost(hp, healths())
     strikeLog(T, plan, rec, seen)
     return true
   end
@@ -7390,8 +7429,9 @@ do
     if not ok then return nil, why end
     local rec = {kind = "homing", turn = T.index, team = T.team, level = T.level, item = plan.item, slot = plan.target.slot, lock = pt(live),
       yaw = yaw, pitch = pitch, plan = pt(c.at), prob = c.prob, pms = c.t, from = pt(EXEC.me(T).pos), t0 = ms()}
-    local before = handlesNow()
-    local ok2, why2, e = EXEC.call(T, "target homing", "target", {x = live.x, y = live.y, z = live.z, commit = true})
+    local before, hp = handlesNow(), healths()
+    carves = {}
+    local ok2, why2, e = call(T, "target homing", "target", {x = live.x, y = live.y, z = live.z, commit = true})
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, why = e.why} end
     if not ok2 then
       rec.how = "refused:" .. tostring(why2)
@@ -7399,7 +7439,10 @@ do
       return nil, why2
     end
     local seen = follow(T, before, 14000, 1000)
+    EXEC.sleep(1000)
     rec.how = "done"
+    rec.carves, carves = carves, nil
+    rec.lost = lost(hp, healths())
     rec.flights = {}
     for _, s in ipairs(seen) do
       rec.flights[#rec.flights + 1] = {kind = s.kind, label = s.label, first = s.first, vel = s.vel, last = s.last, t = s.t, path = s.path ~= "" and s.path or nil}
@@ -7413,7 +7456,7 @@ do
     local c = plan.option
     local rec = {kind = "girder", turn = T.index, team = T.team, level = T.level, item = plan.item, use = c.kind, plan = pt(c.at), t0 = ms(),
       from = pt(EXEC.me(T).pos)}
-    local ok, why, e = EXEC.call(T, string.format("girder %.0f,%.0f,%.0f", c.at.x, c.at.y, c.at.z), "girder", {pos = c.at})
+    local ok, why, e = call(T, string.format("girder %.0f,%.0f,%.0f", c.at.x, c.at.y, c.at.z), "girder", {pos = c.at})
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, why = e.why, steps = e.steps, snapped = e.angleSnapped} end
     rec.how = ok and "placed" or ("refused:" .. tostring(why))
     U.log("info", "cursor: " .. wum.json.encode(rec))
@@ -7436,12 +7479,16 @@ do
     local p = {x = from.x + dir.x * d, y = from.y + dir.y * d, z = from.z + dir.z * d}
     local rec = {kind = "sniper", turn = T.index, team = T.team, level = T.level, item = plan.item, slot = plan.target.slot, aim = pt(p),
       at = pt(live), err = string.format("%.4f,%.4f", err.yaw, err.pitch), t0 = ms()}
-    local ok, why, e = EXEC.call(T, string.format("scope %.0f,%.0f,%.0f", p.x, p.y, p.z), "target", {x = p.x, y = p.y, z = p.z, commit = true})
+    local hp = healths()
+    local ok, why, e = call(T, string.format("scope %.0f,%.0f,%.0f", p.x, p.y, p.z), "target", {x = p.x, y = p.y, z = p.z, commit = true})
     if e then rec.sent = {err = e.err, why = e.why, x = e.x, y = e.y, z = e.z} end
     rec.how = ok and "done" or ("refused:" .. tostring(why))
+    if ok then
+      EXEC.sleep(1200)
+      rec.lost = lost(hp, healths())
+    end
     U.log("info", "cursor: " .. wum.json.encode(rec))
     if not ok then return nil, why end
-    EXEC.sleep(500)
     return true
   end
 end
