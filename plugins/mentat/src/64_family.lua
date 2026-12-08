@@ -68,11 +68,23 @@ do
     return rows
   end
 
+  -- A test forces this item (MENTAT_TEST.exec): it is used even where it does nothing (a Prod hurts nobody). Never in a real match.
+  local FORCED = 1000
+  local function forced(ctx, item)
+    local f = ctx.force and ctx.force.weapon
+    return f ~= nil and (f == item.name or f == item.k.key)
+  end
+
   function SOLVED.estimate(ctx, item, target)
     local f = SOLVER.family(item.W)
     if not f or not SOLVER.families[f] then return nil end
-    if f == "sentry" then return SCORE.flat(item.W.shotDamage) * item.worth - item.cost end
-    return (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
+    local v
+    if f == "sentry" then
+      v = SCORE.flat(item.W.shotDamage) * item.worth - item.cost
+    else
+      v = (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
+    end
+    return forced(ctx, item) and math.max(v, 1) or v
   end
 
   -- The ground round a worm: eight points 20 units away (full damage there, and the push goes the other way), looked up once.
@@ -161,6 +173,7 @@ do
       -- Assisted Shot decides where a shell really goes: every option that may be played is flown again with it
       if effort ~= "scan" and c.hold then SOLVER.refine(world, shooter, W, target, c) end
       if c.how == "sentry" then c.flat = SCORE.flat(c.shotDamage) end
+      if forced(ctx, item) then c.flat = (c.flat or 0) + FORCED end
       if item.execute and f == "melee" then c.rows[1].kill = item.execute end
       if f == "placed" then      -- the farthest it can run before this goes off
         local ms = item.retreatMs or RETREAT
