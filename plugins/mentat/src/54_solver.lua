@@ -129,7 +129,7 @@ do
       local me = PHYS.worm(world, shooter.slot)
       v = CHAIN.assist(world, W, p, v, shooter.side or me and me.side, fuse)
     end
-    return CHAIN.fly(world, W, p, v, {shooter = shooter.slot, fuse = fuse})
+    return CHAIN.fly(world, W, p, v, {shooter = shooter.slot, fuse = fuse}), v
   end
 
   local function body(target)
@@ -141,7 +141,8 @@ do
   end
   -- Flies a candidate again with Assisted Shot, and replaces what it does.
   local function refine(world, shooter, W, target, c)
-    local f = fly(world, W, shooter, c, c.power, c.fuse and c.fuse * 1000 or nil, true)
+    local f, v = fly(world, W, shooter, c, c.power, c.fuse and c.fuse * 1000 or nil, true)
+    c.launch = v          -- how it will leave: Assisted Shot may bend the aim
     c.t, c.pos, c.how, c.slot, c.bounces, c.rows = f.t, f.pos, f.how, f.slot, #f.bounces, nil
     c.miss = (f.how == "sea" or f.how == "lies") and 1e6 or shellMiss(W, f, target)
   end

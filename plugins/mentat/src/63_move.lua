@@ -4,13 +4,15 @@
 --   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
 --            "here" comes first. id names it across two runs of the same decision.
 --   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
+-- MOVE.jumps = false: no route with jumps (the executor cannot follow one yet).
 -- Neither may use a land query (the work budget is for the shots).
 do
   local PICK = 20        -- a crate is taken from this close
   local FLOOR = 8        -- a route stays this far over the water
 
   local function allowances(world, lv)
-    return {jump = lv.movement.jump, backflip = lv.movement.backflip, floor = world.water + FLOOR}
+    local jumps = MOVE.jumps ~= false
+    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR}
   end
   local function at(g, node)
     local n = g.nodes[node]

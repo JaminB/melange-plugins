@@ -5,7 +5,7 @@ local U, LEVELS, PERSONAS, CATALOG, MAIN = {}, {}, {}, {}, {}
 local ADAPT, KNOW, LEARN = {}, {}, {}
 local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 local RAND, NAV, WORLD, MOVE, FAMILY, SCORE, PLAN, THINK = {}, {}, {}, {}, {}, {}, {}, {}
-local TALK = {}
+local TALK, SKILL, EXEC = {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -18,5 +18,5 @@ if wum._mentatTest then
     ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN,
     PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER,
     RAND = RAND, NAV = NAV, WORLD = WORLD, MOVE = MOVE, FAMILY = FAMILY, SCORE = SCORE, PLAN = PLAN, THINK = THINK,
-    TALK = TALK}
+    TALK = TALK, SKILL = SKILL, EXEC = EXEC}
 end

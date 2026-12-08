@@ -6,7 +6,7 @@ local U, LEVELS, PERSONAS, CATALOG, MAIN = {}, {}, {}, {}, {}
 local ADAPT, KNOW, LEARN = {}, {}, {}
 local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 local RAND, NAV, WORLD, MOVE, FAMILY, SCORE, PLAN, THINK = {}, {}, {}, {}, {}, {}, {}, {}
-local TALK = {}
+local TALK, SKILL, EXEC = {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -19,7 +19,7 @@ if wum._mentatTest then
     ADAPT = ADAPT, KNOW = KNOW, LEARN = LEARN,
     PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER,
     RAND = RAND, NAV = NAV, WORLD = WORLD, MOVE = MOVE, FAMILY = FAMILY, SCORE = SCORE, PLAN = PLAN, THINK = THINK,
-    TALK = TALK}
+    TALK = TALK, SKILL = SKILL, EXEC = EXEC}
 end
 
 -- ==== mod/client/levels.lua ====
@@ -2893,7 +2893,7 @@ do
       local me = PHYS.worm(world, shooter.slot)
       v = CHAIN.assist(world, W, p, v, shooter.side or me and me.side, fuse)
     end
-    return CHAIN.fly(world, W, p, v, {shooter = shooter.slot, fuse = fuse})
+    return CHAIN.fly(world, W, p, v, {shooter = shooter.slot, fuse = fuse}), v
   end
 
   local function body(target)
@@ -2905,7 +2905,8 @@ do
   end
   -- Flies a candidate again with Assisted Shot, and replaces what it does.
   local function refine(world, shooter, W, target, c)
-    local f = fly(world, W, shooter, c, c.power, c.fuse and c.fuse * 1000 or nil, true)
+    local f, v = fly(world, W, shooter, c, c.power, c.fuse and c.fuse * 1000 or nil, true)
+    c.launch = v          -- how it will leave: Assisted Shot may bend the aim
     c.t, c.pos, c.how, c.slot, c.bounces, c.rows = f.t, f.pos, f.how, f.slot, #f.bounces, nil
     c.miss = (f.how == "sea" or f.how == "lies") and 1e6 or shellMiss(W, f, target)
   end
@@ -3373,13 +3374,15 @@ end
 --   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
 --            "here" comes first. id names it across two runs of the same decision.
 --   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
+-- MOVE.jumps = false: no route with jumps (the executor cannot follow one yet).
 -- Neither may use a land query (the work budget is for the shots).
 do
   local PICK = 20        -- a crate is taken from this close
   local FLOOR = 8        -- a route stays this far over the water
 
   local function allowances(world, lv)
-    return {jump = lv.movement.jump, backflip = lv.movement.backflip, floor = world.water + FLOOR}
+    local jumps = MOVE.jumps ~= false
+    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR}
   end
   local function at(g, node)
     local n = g.nodes[node]
@@ -3631,6 +3634,12 @@ do
     all = {parabolic = {powerStep = 100, keep = 12, plain = true}, bounce = {powerStep = 200, keep = 12, plain = true}},
   }
 
+  -- Whether the executor can set a fuse: without wum.pilot.fuse, a worm throws with the 3 s it starts with.
+  function FAMILY.canFuse(n)
+    local P = wum.pilot
+    return not P or P.fuse ~= nil or n == 3
+  end
+
   function SOLVED.solve(ctx, stance, item, target, effort, near)
     local W, world = item.W, ctx.world
     local f = SOLVER.family(W)
@@ -3642,6 +3651,9 @@ do
       for k, v in pairs(near) do out[1][k] = v end
     else
       out = SOLVER.solve(world, shooter, W, target.ground and {pos = target.pos} or target, opt) or {}
+    end
+    for i = #out, 1, -1 do
+      if out[i].fuse and not FAMILY.canFuse(out[i].fuse) then table.remove(out, i) end
     end
     for _, c in ipairs(out) do
       -- Assisted Shot decides where a shell really goes: every option that may be played is flown again with it
@@ -3900,6 +3912,8 @@ end
 --   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
 --                                      rules names of the team's last items), work (instead of the level's)
 --
+--   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those}
+--
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate.
 --
@@ -3921,6 +3935,11 @@ do
   local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
 
   -- ------------------------------------------------------------ the context of one decision
+  local function wanted(force, k)
+    if force.ban and force.ban[k.name] then return false end
+    return not force.weapon or force.weapon == k.name or force.weapon == k.key
+  end
+
   local function items(ctx)
     local world, lv, out = ctx.world, ctx.lv, {}
     local aw = lv.awareness
@@ -3929,7 +3948,7 @@ do
       local k = KNOW.items[name]
       local n = world.ammo[name] or 0
       local model, family = FAMILY.of(k)
-      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" then
+      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" and wanted(ctx.force, k) then
         local own = not k.clone or aw.derived or (k.hint and aw.hints)
         local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
         if W then
@@ -3954,6 +3973,7 @@ do
     local lv = assert(LEVELS.get(o.level), "no such level")
     local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
       nearest = {}, targets = {}, tried = 0, rings = {}}
+    ctx.force = o.force or {}
     ctx.style, ctx.persona = o.style or PERSONAS.style(o.persona), o.persona
     for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
     for _, w in ipairs(world.worms) do
@@ -3972,7 +3992,15 @@ do
     return ctx
   end
 
-  local function targetsOf(ctx, item) return item.model.targets and item.model.targets(ctx, item) or ctx.targets end
+  local function targetsOf(ctx, item)
+    local list, only = item.model.targets and item.model.targets(ctx, item) or ctx.targets, ctx.force.target
+    if not only then return list end
+    local out = {}
+    for _, t in ipairs(list) do
+      if t.slot == only then out[#out + 1] = t end
+    end
+    return out
+  end
 
   -- fn() with the worm standing at the stance. Returns false when the budget ran out in it.
   local function standing(ctx, stance, fn)
@@ -4317,6 +4345,9 @@ do
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
     ctx.stances = MOVE.provider(world, ctx.lv)
+    for i = #ctx.stances, 1, -1 do
+      if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
+    end
     for i, s in ipairs(ctx.stances) do s.index, s.worth = i, -s.ms * SCORE.C.walk end
     standing(ctx, ctx.stances[1], function()
       for _, s in ipairs(ctx.stances) do s.worth = SCORE.place(ctx, s) end
@@ -4473,6 +4504,52 @@ do
   local function reset() job, THINK.listed = nil, nil end
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
+end
+
+-- ==== src/68_skill.lua ====
+-- SKILL: how well and how fast a level's hand works: its aiming errors and its pauses. Every number comes from a RAND source
+-- seeded with (roster seed, team, turn), so a turn can be repeated.
+do
+  -- The level tables hold the stock AI's ShotError* values. These turn one into a spread (a standard deviation): of the aim, in
+  -- radians each way, and of the charge, as a share of a full one. Calibration fits them through the tables.
+  SKILL.ANGLE, SKILL.POWER = 0.25, 0.25
+
+  -- A normal number, cut at 3.5 deviations (which takes less than 0.2 % off the spread).
+  function SKILL.normal(r)
+    local x = math.sqrt(-2 * math.log(1 - r())) * math.cos(2 * math.pi * r())
+    return math.max(-3.5, math.min(3.5, x))
+  end
+
+  -- The spread a level has with an item (PHYS.weapon): {angle (rad), power (share of a full charge)}.
+  function SKILL.spread(lv, W)
+    local e, v = lv.error, 0
+    if W.class == "gun" then
+      v = W.shots > 2 and e.direct or e.directFirst      -- a burst, or single shots
+    elseif W.class == "payload" and (W.powered or W.basePower > 0.05) then
+      v = e.projectile
+    end
+    return {angle = v * SKILL.ANGLE, power = W.powered and v * SKILL.POWER or 0}
+  end
+
+  -- One shot's error: {yaw, pitch (rad), power (share), spread}.
+  function SKILL.miss(lv, W, r)
+    local s = SKILL.spread(lv, W)
+    local yaw, pitch, power = SKILL.normal(r), SKILL.normal(r), SKILL.normal(r)
+    return {yaw = s.angle * yaw, pitch = s.angle * pitch, power = s.power * power, spread = s}
+  end
+
+  -- A pause, in ms: lognormal round its median.
+  function SKILL.pause(median, spread, r) return 1000 * median * math.exp(spread * SKILL.normal(r)) end
+
+  -- The wait before a turn's first input, in ms of sim time: the level's sample, at most its share of the turn time.
+  function SKILL.think(lv, r, turnMs)
+    local p = lv.pacing
+    local ms = SKILL.pause(p.thinkMedianSec, p.thinkSpread, r)
+    if turnMs and turnMs > 0 then ms = math.min(ms, p.turnShare * turnMs) end
+    return ms
+  end
+  function SKILL.gap(lv, r) return SKILL.pause(lv.pacing.gapSec, lv.pacing.thinkSpread, r) end
+  function SKILL.beforeFire(lv, r) return SKILL.pause(lv.pacing.beforeFireSec, lv.pacing.thinkSpread, r) end
 end
 
 -- ==== src/70_talk.lua ====
@@ -4659,6 +4736,575 @@ do
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
   if wum.draw and wum.draw.on then wum.draw.on("hud", U.guard("bubbles", TALK.draw)) end
+end
+
+-- ==== src/75_exec.lua ====
+-- EXEC: plays this machine's computer turns: a plan becomes wum.pilot calls, timed in sim time.
+--
+-- A turn runs as a coroutine, one step a frame: end the hot seat, think (the plan is searched meanwhile), go to the plan's
+-- stance, aim, look again, fire, run. It stops at the turn's end, and wum.pilot refuses whatever would come later. An error
+-- ends in Skip Go, never in a fault. A shot is fired only from a plan: without one the turn is skipped.
+--
+-- The other tasks' parts:
+--   FAMILY model.exec(T, plan)         plays an item of that family instead of EXEC.shoot; true when it was used, else nil, why
+--   EXEC.go(T, stance, untilMs)        walks to a stance; true when there, else false, why. mentat-move puts its own here
+--   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
+--   EXEC.call, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
+--
+-- T, the turn: index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
+-- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
+-- (the inputs, for the log).
+do
+  local OVER = {}                  -- raised when the turn is over
+  local SETTLE = 600               -- ms of the hot seat before it is ended
+  local NEAR = 1                   -- a worm farther than this from where a shot was solved has to solve it again
+  local AIM_OK = 0.003             -- rad an aim may be off before the shot
+  local TAP = 4                    -- ticks of a press that charges nothing
+  local TOP = 5                    -- candidates in the log
+  local KEEP = 3                   -- last items of a team, for variety
+  local RESOLVE = 4000             -- the work budget to solve one shot again
+
+  local turn, co                   -- the turn being played
+  local results = {}               -- wum.pilot call id -> its end
+  local recent = {}                -- team -> rules names of its last items
+  local test = {}                  -- the test switches
+  EXEC.jumps = false
+
+  local function switches() return U.testing() and test or {} end
+  local function ms() return wum.game.tick() * 20 end
+  local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
+
+  -- ------------------------------------------------------------ inside a turn's coroutine
+  local function phase() return (wum.game.turn() or {}).phase end
+  local function frame()
+    coroutine.yield()
+    local t = wum.game.turn()
+    if not (turn and t and t.index == turn.index) then error(OVER, 0) end
+  end
+
+  -- Waits until fn(), at most `limit` ms of sim time. False: it ran out.
+  function EXEC.wait(limit, fn)
+    local till = ms() + limit
+    while not fn() do
+      if ms() >= till then return false end
+      frame()
+    end
+    return true
+  end
+  function EXEC.sleep(t)
+    local till = ms() + t
+    while ms() < till do frame() end
+  end
+
+  -- The worm that plays. Its death is the turn's end.
+  function EXEC.me(T)
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.slot == T.worm and w.alive then return w end
+    end
+    error(OVER, 0)
+  end
+  local function still(T)
+    local w = EXEC.me(T)
+    local v = w.vel
+    return (w.physicsState or 0) == 0 and math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 1
+  end
+
+  -- One wum.pilot call, to its end: true, or nil and why. It waits while the game or the network is paused. what: for the log.
+  function EXEC.call(T, what, name, ...)
+    while true do
+      local id, why = wum.pilot[name](...)
+      if id then
+        T.first = T.first or ms()
+        local n = #T.did + 1
+        T.did[n] = string.format("%.2fs %s", (ms() - (T.start or ms())) / 1000, what)
+        local frames = 0
+        while not results[id] do
+          frames = frames + 1
+          if frames > 3000 then return nil, "no-result" end
+          frame()
+        end
+        local e = results[id]
+        results[id] = nil
+        if e.ok then return true end
+        T.did[n] = T.did[n] .. " (" .. tostring(e.why) .. ")"
+        return nil, e.why
+      end
+      if why ~= "paused" and why ~= "menu" then
+        T.did[#T.did + 1] = what .. " refused (" .. tostring(why) .. ")"
+        return nil, why
+      end
+      frame()
+    end
+  end
+
+  -- Reasons that no other plan can do anything about.
+  local ENDED = {phase = true, ["not-owner"] = true, time = true, ["turn-ended"] = true, ["input-off"] = true, replay = true,
+    fallback = true}
+
+  local function gap(T) EXEC.sleep(SKILL.gap(T.lv, T.pace)) end
+
+  -- ------------------------------------------------------------ thinking
+  local function think(T, more)
+    local o = {}
+    for k, v in pairs(T.spec) do o[k] = v end
+    for k, v in pairs(more or {}) do o[k] = v end
+    local job, why = THINK.start(o)
+    if not job then error("no plan: " .. tostring(why), 0) end
+    job.from = EXEC.me(T).pos
+    return job
+  end
+  local function planned(T, job)
+    while not job.done do frame() end
+    T.plan, T.from = job.plan, job.from
+    return job.plan
+  end
+
+  -- The decision's log: the plan, the best candidates, what it expects.
+  local function tell(T, plan)
+    U.log("info", string.format("decision: turn %d team %d worm %d level %d persona %s seed %s: %s", T.index, T.team, T.worm, T.level,
+      tostring(T.player.persona), tostring(T.spec.seed), PLAN.text(plan)))
+    for i, c in ipairs(plan.ranked or {}) do
+      if i > TOP then break end
+      U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
+        tostring(c.stance), c.score or 0, c.value or 0))
+    end
+    if plan.rows then
+      local s = {}
+      for _, r in ipairs(plan.rows) do
+        s[#s + 1] = string.format("w%d %.0f", r.slot, r.damage + (r.fall or 0))
+          .. ((r.drown or 0) > 0 and string.format(" drown %.2f", r.drown) or "") .. (r.kill and " kill" or "")
+      end
+      U.log("info", "prediction: " .. (#s > 0 and table.concat(s, ", ") or "nothing"))
+    end
+  end
+
+  -- The plan's item (at its target, unless `any`) from where the worm stands now; nil when there is no such shot.
+  local function again(T, plan, any)
+    local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here"}
+    local p = planned(T, think(T, {work = RESOLVE, force = force}))
+    if p.kind ~= "attack" then return nil end
+    p.retreat = p.retreat or plan.retreat
+    U.log("info", "again: " .. PLAN.text(p))
+    return p
+  end
+
+  -- ------------------------------------------------------------ walking
+  -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
+  -- best of the eight directions there are.
+  local STEPS = {[0] = {"MoveForward"}, {"MoveForward", "MoveRight"}, {"MoveRight"}, {"MoveBackward", "MoveRight"}, {"MoveBackward"},
+    {"MoveBackward", "MoveLeft"}, {"MoveLeft"}, {"MoveForward", "MoveLeft"}}
+  local SPEED = 1.225              -- units a tick
+  local side = 1                   -- which way round MoveRight is; learned
+
+  -- One step towards x, z. Returns how far it got.
+  local function stepTo(T, x, z, ticks)
+    local w = EXEC.me(T)
+    local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
+    if T.camera then
+      k = math.floor(side * wrap(want - T.camera) / (math.pi / 4) + 0.5) % 8
+    else
+      ticks = math.min(ticks, 4)
+    end
+    local x0, z0 = w.pos.x, w.pos.z
+    local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
+    if not ok then return nil, why end
+    EXEC.wait(5000, function() return still(T) end)
+    w = EXEC.me(T)
+    local dx, dz = w.pos.x - x0, w.pos.z - z0
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d > 1 then
+      local went, turned = math.atan(dx, dz), k * math.pi / 4
+      if T.camera and k % 4 ~= 0 and math.abs(wrap(went - T.camera - side * turned)) > 0.6
+        and math.abs(wrap(went - T.camera + side * turned)) < 0.3 then
+        side = -side
+      end
+      T.camera = went - side * turned
+    end
+    return d
+  end
+
+  function EXEC.walk(T, stance, untilMs)
+    local g, pts = NAV.graph, {}
+    for _, node in ipairs(g and stance.path or {}) do
+      local n = g.nodes[node]
+      pts[#pts + 1] = {x = n[1], y = n[2], z = n[3]}
+    end
+    if #pts == 0 then pts[1] = stance.pos end
+    local i, stuck = 1, 0
+    while i <= #pts do
+      local p = phase()
+      if p ~= "play" and p ~= "retreat" then return false, "phase" end
+      if ms() >= untilMs then return false, "time" end
+      local w = EXEC.me(T)
+      local function far(q) return math.sqrt((q.x - w.pos.x) ^ 2 + (q.z - w.pos.z) ^ 2) end
+      for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
+        if far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
+          i = j
+          break
+        end
+      end
+      local q = pts[i]
+      local d = far(q)
+      if d < (i == #pts and 2.5 or 5) then
+        i = i + 1
+      else
+        local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
+        local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
+        if not moved then return false, why end
+        stuck = moved < 0.5 and stuck + 1 or 0
+        if stuck == 2 then T.camera = nil end             -- look again which way the inputs go
+        if stuck > 5 then return false, "stuck" end
+      end
+    end
+    return true
+  end
+  EXEC.go = EXEC.walk
+
+  -- ------------------------------------------------------------ shooting
+  -- What was launched, for the log: how it left against how it was meant to. Looked for over the next frames.
+  local watch
+
+  local function shells()
+    local out = {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities{"projectile", "walker", "flyer"} or {}) do out[e.handle] = e end
+    return out
+  end
+  local function angles(v)
+    local s = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    if s < 1e-9 then return nil end
+    return math.atan(v.x, v.z), math.asin(v.y / s), s
+  end
+  local function look()
+    if ms() > watch.till then
+      watch = nil
+      return
+    end
+    for h, e in pairs(shells()) do
+      if not watch.before[h] and (e.v0 or e.vel) then
+        local r = watch.row
+        r.yaw, r.pitch, r.speed = angles(e.v0 or {x = e.vel.x / 1000, y = e.vel.y / 1000, z = e.vel.z / 1000})
+        if r.yaw then
+          U.log("info", "launch: " .. wum.json.encode(r))
+          watch = nil
+          return
+        end
+      end
+    end
+  end
+
+  local function offBy(T, yaw, pitch)
+    local w = EXEC.me(T)
+    return math.max(yaw and math.abs(wrap(w.yaw - yaw)) or 0, pitch and math.abs((w.aim or pitch) - pitch) or 0)
+  end
+  -- Turns to an aim and looks whether it is there: true, or nil and why.
+  local function aim(T, yaw, pitch)
+    local why
+    for _ = 1, 3 do
+      local ok
+      if pitch then
+        ok, why = EXEC.call(T, string.format("aim %.4f %.4f", yaw, pitch), "aim", {yaw = yaw, pitch = pitch, tol = 0.001})
+      else
+        ok, why = EXEC.call(T, string.format("face %.4f", yaw), "face", {yaw = yaw, tol = 0.001})
+      end
+      if ENDED[why] then return nil, why end
+      if offBy(T, yaw, pitch) <= AIM_OK then return true end
+      why = why or "off"
+    end
+    return nil, why
+  end
+
+  -- One press of fire along the plan's option, with the level's error. True when it was made.
+  local function shot(T, plan, W)
+    local c = plan.option
+    local err = SKILL.miss(T.lv, W, T.hand)
+    if switches().exact then err.yaw, err.pitch, err.power = 0, 0, 0 end
+    local dropped = W.class == "sentry" or W.class == "payload" and not W.powered and W.basePower <= 0.05
+    local yaw, pitch = c.yaw + err.yaw, nil
+    if c.pitch and not dropped then
+      pitch = math.max(-1.57, W.aimMin or -1.57, math.min(1.57, W.aimMax or 1.57, c.pitch + err.pitch))
+    end
+    local planTicks, ticks = c.hold and W.powered and c.hold // 20 or TAP, TAP
+    if c.hold and W.powered then
+      local full = PHYS.K.chargeMs // 20
+      ticks = math.max(1, math.min(full, math.floor(c.hold / 20 + err.power * full + 0.5)))
+    end
+    local ok, why = aim(T, yaw, pitch)
+    if not ok then return nil, why end
+    EXEC.sleep(SKILL.beforeFire(T.lv, T.pace))
+    -- the last look, right before the press
+    for try = 1, 4 do
+      if not EXEC.wait(3000, function() return still(T) end) or try == 4 then return nil, "moving" end
+      if offBy(T, yaw, pitch) <= AIM_OK then break end
+      ok, why = aim(T, yaw, pitch)
+      if not ok then return nil, why end
+    end
+    local w = EXEC.me(T)
+    if PHYS.dist(w.pos, T.from) > NEAR then return nil, "moved" end
+    local bentYaw, bentPitch
+    if c.launch then bentYaw, bentPitch = angles(c.launch) end
+    local before = shells()
+    ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = ticks})
+    if not ok then return nil, why end
+    if W.class == "payload" then
+      watch = {before = before, till = ms() + 2500, row = {turn = T.index, team = T.team, level = T.level, item = plan.item,
+        planYaw = c.yaw, planPitch = c.pitch, planTicks = planTicks, errYaw = err.yaw, errPitch = err.pitch, spread = err.spread.angle,
+        wantYaw = yaw, wantPitch = pitch, sawYaw = w.yaw, sawPitch = w.aim, ticks = ticks, bentYaw = bentYaw, bentPitch = bentPitch,
+        base = W.basePower, max = W.maxPower}}
+    end
+    return true
+  end
+
+  -- A gun with two or three shots: each later one is aimed anew, for the first throws its victim about.
+  local function rest(T, plan, W)
+    for _ = 2, W.shots do
+      EXEC.sleep(1200)
+      EXEC.wait(5000, function()
+        for _, w in ipairs(wum.game.worms() or {}) do
+          if w.alive and math.abs(w.vel.x) + math.abs(w.vel.y) + math.abs(w.vel.z) > 1 then return false end
+        end
+        return true
+      end)
+      if phase() ~= "play" then return end
+      local p = again(T, plan) or again(T, plan, true)
+      if not p or not shot(T, p, W) then return end
+    end
+  end
+
+  -- The common items: shells, grenades, guns, melee, things put down. True when the item was used; nil, why when not.
+  function EXEC.shoot(T, plan)
+    local k, aw = KNOW.get(plan.item), T.lv.awareness
+    local own = not k.clone or aw.derived or (k.hint and aw.hints)
+    local W = PHYS.weapon(own and plan.item or k.base, aw.hints and k.hint or nil)
+    if not W then return nil, "no-weapon" end
+    if plan.option.fuse and wum.pilot.fuse then
+      local ok, why = EXEC.call(T, "fuse " .. plan.option.fuse, "fuse", plan.option.fuse)
+      if not ok then return nil, why end
+    end
+    for _ = 1, 3 do
+      local ok, why = shot(T, plan, W)
+      if ok then
+        if W.class == "gun" and W.shots > 1 and W.shots <= 3 then rest(T, plan, W) end
+        return true
+      end
+      if why ~= "moved" then return nil, why end
+      plan = again(T, plan)
+      if not plan then return nil, "no shot from here" end
+    end
+    return nil, "moved"
+  end
+
+  -- ------------------------------------------------------------ the turn
+  -- Ends a turn that nothing is done with. A worm that cannot skip turns a little: without any input, the turn would count as
+  -- that of a dead pilot.
+  local function pass(T, skip)
+    if skip and EXEC.call(T, "skip", "skip") then return end
+    EXEC.call(T, "turn", "face", {yaw = EXEC.me(T).yaw + 0.05})
+  end
+
+  local function run(T, retreat)
+    if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    local ok, why = EXEC.go(T, retreat, ms() + 12000)
+    if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
+  end
+
+  -- Plays a plan. True when the turn is done with; nil, why when it needs another plan.
+  local function follow(T, plan)
+    if plan.kind == "skip" or plan.kind == "pass" then
+      pass(T, plan.kind == "skip")
+      return true
+    end
+    local st, retreat = plan.stance, plan.retreat
+    if st and st.kind ~= "here" then
+      local left = (wum.game.match() or {}).turnMsLeft or 0
+      local there, why = EXEC.go(T, st, ms() + math.max(0, left - (plan.kind == "attack" and 8000 or 1500)))
+      EXEC.wait(5000, function() return still(T) end)
+      if not there then T.did[#T.did + 1] = "walk: " .. tostring(why) end
+      if plan.kind == "move" then
+        pass(T, true)
+        return true
+      end
+      gap(T)
+      plan = again(T, plan)                    -- a worm never stands quite where it was meant to
+      if not plan then return nil, "no shot from here" end
+    end
+    local ok, why = true, nil
+    if KNOW.held(EXEC.me(T)) ~= plan.item then
+      ok, why = EXEC.call(T, "select " .. plan.item, "select", plan.item)
+      if ok then gap(T) end
+    end
+    if ok then
+      local model = FAMILY.of(KNOW.get(plan.item))
+      ok, why = (model and model.exec or EXEC.shoot)(T, plan)
+    end
+    if not ok then
+      if ENDED[why] then return true end
+      T.spec.force.ban[plan.item] = true
+      return nil, why
+    end
+    local r = recent[T.team] or {}
+    recent[T.team] = r
+    table.insert(r, 1, plan.key)
+    r[KEEP + 1] = nil
+    if plan.try then KNOW.markTried(plan.item) end
+    run(T, retreat)
+    return true
+  end
+
+  -- What the plan is made from: the roster's facts (the sim notes them a tick after the turn's start) and the test switches.
+  local function setup(T)
+    for _ = 1, 100 do
+      T.player = PERSONAS.player(T.team, T.worm)
+      if T.player then break end
+      frame()
+    end
+    local s, p = switches(), T.player or {persona = "neutral", level = 3, seed = 0}
+    T.player, T.level = p, s.level or p.level
+    T.lv = assert(LEVELS.get(T.level), "no such level")
+    T.pace = RAND.new(RAND.seed(p.seed, T.team, T.index, "pace"))
+    T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
+    T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
+      recent = recent[T.team], force = {weapon = s.weapon, target = s.target, stance = s.stance, ban = {}}}
+    MOVE.jumps = EXEC.jumps
+  end
+
+  local function play(T)
+    setup(T)
+    local job, t0 = think(T), ms()
+    while phase() ~= "play" do
+      if not T.readied and phase() == "intro" and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
+      frame()
+    end
+    T.start = ms()
+    T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
+    EXEC.sleep(T.wait)
+    local plan = planned(T, job)
+    T.over = THINK.waited(job, T.wait + T.start - job.t0)
+    for try = 1, 3 do
+      tell(T, plan)
+      local done, why = follow(T, plan)
+      if done then return end
+      U.log("info", "another plan: " .. tostring(why))
+      if try == 3 then break end
+      T.spec.force.stance = "here"
+      plan = planned(T, think(T))
+    end
+    pass(T, true)
+  end
+
+  -- ------------------------------------------------------------ shadow: plans a turn and says what it would do, nothing more
+  local function shadow(T)
+    setup(T)
+    local job = think(T)
+    tell(T, planned(T, job))
+    U.log("info", string.format("shadow: turn %d team %d worm %d, planned in %d ms", T.index, T.team, T.worm, job.ms))
+  end
+
+  -- A recorded stock team's inventory cannot be read: the game style's stands in. And assist = false.
+  local capture = WORLD.capture
+  function WORLD.capture()
+    local w, why = capture()
+    local s = switches()
+    if w and s.shadow and next(w.ammo) == nil then
+      for _, r in ipairs(wum.rules.weapons() or {}) do
+        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then w.ammo[r.container] = r.base.ammo end
+      end
+      U.log("info", "shadow: this team's ammo cannot be read; the game style's is used")
+    end
+    if w and s.assist == false then w.assist = nil end
+    return w, why
+  end
+
+  -- ------------------------------------------------------------ running it
+  local function report(T)
+    if T.reported or not T.start then return end
+    T.reported = true
+    U.log("info", string.format("inputs: turn %d team %d level %d think %.0f first %s overrun %.0f: %s", T.index, T.team, T.level or 0,
+      T.wait or 0, T.first and string.format("%.0f", T.first - T.start) or "-", T.over or 0, table.concat(T.did, "; ")))
+  end
+
+  local function stop()
+    if turn then
+      report(turn)
+      THINK.cancel()
+    end
+    turn, co, watch, results = nil, nil, nil, {}
+  end
+
+  local function start(T, fn)
+    turn, co = T, coroutine.create(function() return fn(T) end)
+  end
+
+  local function step()
+    if watch then look() end
+    local T = turn
+    if not T or not co then return end
+    local ok, err = coroutine.resume(co)
+    if coroutine.status(co) ~= "dead" then return end
+    co = nil
+    if ok then
+      report(T)
+    elseif err == OVER then
+      stop()
+    else                             -- an error of ours: let go of everything, and skip the turn
+      U.log("error", "turn " .. T.index .. ": " .. tostring(err))
+      THINK.cancel()
+      if T.failed or T.shadow then return stop() end
+      T.failed, T.start = true, T.start or ms()
+      wum.pilot.cancel()
+      start(T, function()
+        EXEC.wait(15000, function() return phase() == "play" end)
+        pass(T, true)
+      end)
+    end
+  end
+
+  U.on("melange.pilot", function(e)
+    if e.type == "call" then results[e.id] = e end
+  end)
+
+  U.on("melange.turn", function(e)
+    stop()
+    local ui = wum.game.ui and wum.game.ui()
+    if not wum.pilot or not e.ai or not e.team or not e.worm or (ui and ui.attract) then return end
+    THINK.want = true                -- the routes, for the turns to come
+    local s = switches()
+    local T = {index = e.index, team = e.team, worm = e.worm, did = {}, shadow = s.shadow}
+    if s.shadow then return start(T, shadow) end
+    if not e.pilot then return end
+    if (s.silent or 0) > 0 and not e.fallback then
+      s.silent = s.silent - 1
+      U.log("info", string.format("silent (test): turn %d team %d, %d more", e.index, e.team, s.silent))
+      return
+    end
+    if e.fallback then               -- the game's own AI plays, for this one was silent; but it is back
+      local ok, how = wum.pilot.signal("Melange.PilotAlive", tostring(e.team))
+      U.log("info", string.format("alive: team %d turn %d: %s %s", e.team, e.index, ok and "ok" or "refused", tostring(how)))
+      return
+    end
+    start(T, play)
+  end)
+
+  U.on("melange.frame", step)
+
+  local function reset()
+    stop()
+    recent, THINK.want, side = {}, nil, 1
+  end
+  U.on("melange.match.start", reset)
+  U.on("melange.match.end", reset)
+
+  -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
+  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka", target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
+  --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     assist = false (plan without Assisted Shot, for a test that has switched it off)}
+  MENTAT_TEST = MENTAT_TEST or {}
+  function MENTAT_TEST.exec(t)
+    if not U.testing() then return false end
+    test = {}
+    for k, v in pairs(t or {}) do test[k] = v end
+    U.log("info", "test switches: " .. wum.json.encode(test))
+    return true
+  end
 end
 
 -- ==== src/90_main.lua ====

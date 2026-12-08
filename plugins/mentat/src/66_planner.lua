@@ -3,6 +3,8 @@
 --   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
 --                                      rules names of the team's last items), work (instead of the level's)
 --
+--   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those}
+--
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate.
 --
@@ -24,6 +26,11 @@ do
   local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
 
   -- ------------------------------------------------------------ the context of one decision
+  local function wanted(force, k)
+    if force.ban and force.ban[k.name] then return false end
+    return not force.weapon or force.weapon == k.name or force.weapon == k.key
+  end
+
   local function items(ctx)
     local world, lv, out = ctx.world, ctx.lv, {}
     local aw = lv.awareness
@@ -32,7 +39,7 @@ do
       local k = KNOW.items[name]
       local n = world.ammo[name] or 0
       local model, family = FAMILY.of(k)
-      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" then
+      if n ~= 0 and model and not k.taken and k.layer ~= "unknown" and wanted(ctx.force, k) then
         local own = not k.clone or aw.derived or (k.hint and aw.hints)
         local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
         if W then
@@ -57,6 +64,7 @@ do
     local lv = assert(LEVELS.get(o.level), "no such level")
     local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
       nearest = {}, targets = {}, tried = 0, rings = {}}
+    ctx.force = o.force or {}
     ctx.style, ctx.persona = o.style or PERSONAS.style(o.persona), o.persona
     for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
     for _, w in ipairs(world.worms) do
@@ -75,7 +83,15 @@ do
     return ctx
   end
 
-  local function targetsOf(ctx, item) return item.model.targets and item.model.targets(ctx, item) or ctx.targets end
+  local function targetsOf(ctx, item)
+    local list, only = item.model.targets and item.model.targets(ctx, item) or ctx.targets, ctx.force.target
+    if not only then return list end
+    local out = {}
+    for _, t in ipairs(list) do
+      if t.slot == only then out[#out + 1] = t end
+    end
+    return out
+  end
 
   -- fn() with the worm standing at the stance. Returns false when the budget ran out in it.
   local function standing(ctx, stance, fn)
@@ -420,6 +436,9 @@ do
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
     ctx.stances = MOVE.provider(world, ctx.lv)
+    for i = #ctx.stances, 1, -1 do
+      if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
+    end
     for i, s in ipairs(ctx.stances) do s.index, s.worth = i, -s.ms * SCORE.C.walk end
     standing(ctx, ctx.stances[1], function()
       for _, s in ipairs(ctx.stances) do s.worth = SCORE.place(ctx, s) end

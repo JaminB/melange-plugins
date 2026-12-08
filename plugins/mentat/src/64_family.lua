@@ -136,6 +136,12 @@ do
     all = {parabolic = {powerStep = 100, keep = 12, plain = true}, bounce = {powerStep = 200, keep = 12, plain = true}},
   }
 
+  -- Whether the executor can set a fuse: without wum.pilot.fuse, a worm throws with the 3 s it starts with.
+  function FAMILY.canFuse(n)
+    local P = wum.pilot
+    return not P or P.fuse ~= nil or n == 3
+  end
+
   function SOLVED.solve(ctx, stance, item, target, effort, near)
     local W, world = item.W, ctx.world
     local f = SOLVER.family(W)
@@ -147,6 +153,9 @@ do
       for k, v in pairs(near) do out[1][k] = v end
     else
       out = SOLVER.solve(world, shooter, W, target.ground and {pos = target.pos} or target, opt) or {}
+    end
+    for i = #out, 1, -1 do
+      if out[i].fuse and not FAMILY.canFuse(out[i].fuse) then table.remove(out, i) end
     end
     for _, c in ipairs(out) do
       -- Assisted Shot decides where a shell really goes: every option that may be played is flown again with it
