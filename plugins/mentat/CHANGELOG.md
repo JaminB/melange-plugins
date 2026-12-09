@@ -1,5 +1,6 @@
 ## 1.0.0
 
+- Movement: every level walks, drops, jumps (CPU 2 and up) and backflips (CPU 4 and up) along routes of the game's own navigation graph, corrected on the way, picks up crates, and retreats after a shot; God never takes a fall that hurts.
 - Seat takeover: a taken seat is played by Mentat at CPU 3 (a player who left, one who is AFK, or a seat the host takes by hand), with
   Take back, and speech bubbles for it.
 - First version. Needs Melange 0.21.0 and Landsraad 1.3.0.

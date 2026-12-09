@@ -9,7 +9,7 @@ stated as a model or an inference.
 | Part | Does |
 |---|---|
 | `NAV` (61) | Indexes `wum.game.nav()`. `NAV.reach` finds the quickest way to every node in reach with the level's allowances (`jump`, `backflip`), a floor over the water, a time and distance cap, and a ban list. It records the kind of the move into each node (`via`), so a stance carries `path` and `kinds`. |
-| `MOVE.walk` (63) | The stances of one decision: here, at each crate, beside each enemy, where a jump or a backflip leads (one of each), then an even sample of the reach. Under Sandtide's line, a node below it is kept only when nothing above it is in reach. |
+| `MOVE.walk` (63) | The stances of one decision: here, at each crate, beside each enemy, where a jump or a backflip leads (one of each), then an even sample of the reach (up to 900 nodes, nearest first, within the level's `walkBudget`: with fewer, a worm never found a place farther than about 200 units, where stock walks 350 on a turn it moves). Under Sandtide's line, a node below it is kept only when nothing above it is in reach. |
 | `MOVE.retreats` (63) | Where a worm can go after its shot. Used by the planner's retreat. |
 | `PLAN` retreat (66) | A worm backs away after firing only to a spot with less exposure than where it shot from (stock does so on about one attack turn in five). |
 | `EXEC.go` (77) | Follows a stance's route. |
@@ -23,7 +23,7 @@ stated as a model or an inference.
   The worm leaves 15 ticks later; no direction is held in flight (that bends the arc). Before the press the game's own
   `wum.game.sweep` says where the arc lands; a landing more than 1.35 cells from the node, or a damaging one at a level that
   takes no falls, cancels the jump.
-- **Backflip**: `face` away from the landing node, then `JumpBack` twice inside the 300 ms window (`sequence`).
+- **Backflip**: `face` away from the landing node, then `JumpBack` twice inside the 300 ms window (`sequence`, steps `{"JumpBack", at = 0, ticks = 3}` and `{"JumpBack", at = 9, ticks = 3}`: the input is the first, positional element of a step).
 - **Level error**: `movement.jumpError` is the standard deviation of the jump's yaw, times `SKILL.ANGLE` (a starting value
   for calibration, like the aiming error).
 - **Hard rules (H1)**: a level that may not jump forward (CPU 1) or backflip (below CPU 4) never gets a route with such a
@@ -45,3 +45,16 @@ stated as a model or an inference.
 `min` units of route) and ends. Each turn logs `route: {json}` (target miss, moves, what the engine's move state showed:
 `seenJumps`, `seenFlips`, `falls`) and, at the next turn, `route-after: {json}` (the worm's health, since a fall's damage is
 applied at the turn's end).
+
+## Tastes (calibration values)
+
+`movement.hopJump` and `movement.hopFlip` are points a stance gets when its route has a forward jump or a backflip
+(`SCORE.place`). They exist only to fit stock's S3 rates (jumps and backflips per 10 turns); the first values came from the
+planner proxy (`tools/tests/plan_world.lua`) and were then corrected by games (the real rates were 1.4 to 1.8 times the
+proxy's). They are negative where Mentat jumped more than stock.
+
+## A turn's frame
+
+A callback has an instruction budget (500000 a call) and three faults silence the mod for the session. Every search inside a
+turn (`NAV.reach`, `NAV.nearest` for a reroute) gives up the frame at a full slice (`pauser()` in `77_route.lua`); one that did
+not made Mentat go silent after the first few moves of a match.
