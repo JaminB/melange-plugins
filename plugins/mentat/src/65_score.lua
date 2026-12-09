@@ -199,6 +199,11 @@ do
     local world, lv = ctx.world, ctx.lv
     local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
+    if stance.kinds then      -- a level's taste for jumping and flipping (a calibration value: stock's S3 rates)
+      local j, f = false, false
+      for _, k in ipairs(stance.kinds) do j, f = j or k == "jump", f or k == "backflip" end
+      s = s + (j and lv.movement.hopJump or 0) + (f and lv.movement.hopFlip or 0)
+    end
     local m = lv.awareness.mechanics
     if world.line and stance.pos.y < world.line then s = s - C.line * m end
     if world.clock and world.clock < 30000 then s = s - stance.ms * C.clock * m end
