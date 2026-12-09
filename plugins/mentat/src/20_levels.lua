@@ -17,7 +17,7 @@ do
       moveIfNotMoved = W, teleport = W, retreatDefensive = W, retreatOffensive = W},
     error = {projectile = E, direct = E, directFirst = E, strafeScale = U01, strike = num(0, 500), memoryGain = E,
       memoryRadius = num(0, 10000), walker = E, rope = E, flight = E, mortarMaxAngle = num(0, 1.6)},
-    movement = {jump = BOOL, backflip = BOOL, hopJump = num(0, 1000), hopFlip = num(0, 1000), jumpError = U01, walkBudget = num(0, 10000), smallMove = num(0, 10000),
+    movement = {jump = BOOL, backflip = BOOL, hopJump = num(-1000, 1000), hopFlip = num(-1000, 1000), jumpError = U01, walkBudget = num(0, 10000), smallMove = num(0, 10000),
       lateMoveSec = S, reserveSec = S, healthCrateBelow = num(0, 1000), fallRisk = U01, flightLookAhead = num(0, 60)},
     pacing = {thinkMedianSec = S, thinkSpread = num(0, 3), gapSec = S, beforeFireSec = S, turnShare = U01},
     awareness = {hints = BOOL, derived = BOOL, unknown = {t = "string", of = {never = true, ["near-best"] = true,
