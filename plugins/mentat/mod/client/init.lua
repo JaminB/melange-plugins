@@ -7230,13 +7230,19 @@ do
     if #out == 0 and EXEC.switches().girderLab and ctx.nearest[1] then
       local e = ctx.nearest[1]
       local d = math.max(horiz(e.pos, me.pos), 1)
-      for _, s in ipairs{70, 100, 50} do
-        local x, z = me.pos.x + (e.pos.x - me.pos.x) / d * s, me.pos.z + (e.pos.z - me.pos.z) / d * s
-        local py = perch(world, x, z, me.pos.y)
-        if py then
-          local pos = {x = x, y = py, z = z}
-          if roomAt(world, pos) then out[#out + 1] = {id = "gl" .. s, kind = "cover", pos = pos, value = 1} break end
+      local ux, uz = (e.pos.x - me.pos.x) / d, (e.pos.z - me.pos.z) / d
+      for _, turn in ipairs{0, 0.5, -0.5, 1, -1, 2} do
+        local c, s = math.cos(turn), math.sin(turn)
+        local vx, vz = ux * c - uz * s, ux * s + uz * c
+        for _, r in ipairs{70, 100, 50, 130} do
+          local x, z = me.pos.x + vx * r, me.pos.z + vz * r
+          local py = perch(world, x, z, me.pos.y)
+          if py then
+            local pos = {x = x, y = py, z = z}
+            if roomAt(world, pos) then out[#out + 1] = {id = "gl" .. r, kind = "cover", pos = pos, value = 1} break end
+          end
         end
+        if #out > 0 then break end
       end
     end
     -- a bridge: a crate no route reaches, over a gap in the way
