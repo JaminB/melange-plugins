@@ -42,11 +42,13 @@ do
   -- ------------------------------------------------------------ inside a turn's coroutine
   local function phase() return (wum.game.turn() or {}).phase end
   EXEC.phase, EXEC.ms, EXEC.wrap = phase, ms, wrap
-  local function frame()
+  local frame
+  function frame()
     coroutine.yield()
     local t = wum.game.turn()
     if not (turn and t and t.index == turn.index) then error(OVER, 0) end
   end
+  EXEC.frame = frame
 
   -- Waits until fn(), at most `limit` ms of sim time. False: it ran out.
   function EXEC.wait(limit, fn)

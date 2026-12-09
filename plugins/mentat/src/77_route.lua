@@ -225,7 +225,15 @@ do
     return false, "crate"
   end
 
-  local function nop() end
+  -- A search in a turn gives up the frame at a full slice: a call has an instruction budget (500000), and one that runs over
+  -- is a fault; three of them and Melange silences the mod for the session.
+  local function pauser()
+    local load = 0
+    return function(n)
+      load = load + (n or 1)
+      if load >= PHYS.K.slice then load = 0; EXEC.frame() end
+    end
+  end
   local function points(g, path, kinds)
     local pts = {}
     for i, node in ipairs(g and path or {}) do
@@ -270,10 +278,10 @@ do
     local function reroute(why)
       if reroutes >= 3 or not (g and stance.node) then return false end
       reroutes = reroutes + 1
-      local start = NAV.nearest(g, EXEC.me(T).pos, nop)
+      local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
       if not start then return false end
       local water = (wum.game.match() or {}).waterLevel or -1e9
-      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned}, nop)
+      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned}, pauser())
       if not R.ms[stance.node] then return false end
       pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
       fromNode, i, stuck, best = start, 1, 0, nil
