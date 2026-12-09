@@ -43,7 +43,8 @@ local LEVELS_DATA = (function()
 --   error       the stock ShotError* value per family, before calibration turns it into a spread: projectile, direct,
 --               directFirst (ShotErrorDirectNonStrafe), strafeScale, strike (world units), memoryGain and memoryRadius
 --               (MemoryImproveAccuracy*), mortarMaxAngle (rad). walker, rope, flight: design, copied from projectile.
---   movement    jump, backflip: hard rules. jumpError, walkBudget (ReduceMoveScoreFurtherThan), smallMove
+--   movement    jump, backflip: hard rules. jumpError, walkBudget (the farthest a route goes, in units: stock's
+--               ReduceMoveScoreFurtherThan only lowers the score of a place beyond it, and stock walks about 350 units on a turn it moves), smallMove
 --               (RandomSmallMoveRange), lateMoveSec (ReduceMoveScoreIfTimeLeftLessThan), reserveSec
 --               (ForbidMoveIfWouldLeaveTimeLessThan), healthCrateBelow, flightLookAhead. fallRisk 0..1: design.
 --   pacing      sim seconds. thinkMedianSec and thinkSpread: the lognormal wait before the first input (stock's first
@@ -73,7 +74,7 @@ return {
       memoryRadius = 200, walker = 0.3, rope = 0.3, flight = 0.3, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = false, backflip = false, jumpError = 0, walkBudget = 100, smallMove = 100, lateMoveSec = 40,
+      jump = false, backflip = false, jumpError = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 40,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
@@ -104,7 +105,7 @@ return {
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.2, walkBudget = 200, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.2, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
@@ -135,7 +136,7 @@ return {
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.1, walkBudget = 100, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.1, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
@@ -166,7 +167,7 @@ return {
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0.05, walkBudget = 100, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0.05, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
@@ -197,7 +198,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, walkBudget = 100, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
@@ -4378,8 +4379,8 @@ do
     if c.option.retreat or c.safe then return c.option.retreat or c.safe end
     local e = ctx.nearest[1]
     if c.threat or ctx.lv.weights.retreatDefensive <= 0 or not e then return nil end
-    local limit = ctx.world.limit
-    ctx.world.limit = nil           -- a score of 20 rays or so, beyond the search's budget
+    local limit, work = ctx.world.limit, ctx.world.work
+    ctx.world.limit = nil           -- a score of 20 rays or so: they are not counted against the search's budget
     local ok, best = pcall(function()
       local here = SCORE.exposure(ctx, c.stance.pos)
       local pick, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
@@ -4391,7 +4392,7 @@ do
       end
       return pick
     end)
-    ctx.world.limit = limit
+    ctx.world.limit, ctx.world.work = limit, work
     if not ok then error(best, 0) end
     return best
   end

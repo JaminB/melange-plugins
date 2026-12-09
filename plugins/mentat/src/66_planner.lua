@@ -411,8 +411,8 @@ do
     if c.option.retreat or c.safe then return c.option.retreat or c.safe end
     local e = ctx.nearest[1]
     if c.threat or ctx.lv.weights.retreatDefensive <= 0 or not e then return nil end
-    local limit = ctx.world.limit
-    ctx.world.limit = nil           -- a score of 20 rays or so, beyond the search's budget
+    local limit, work = ctx.world.limit, ctx.world.work
+    ctx.world.limit = nil           -- a score of 20 rays or so: they are not counted against the search's budget
     local ok, best = pcall(function()
       local here = SCORE.exposure(ctx, c.stance.pos)
       local pick, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
@@ -424,7 +424,7 @@ do
       end
       return pick
     end)
-    ctx.world.limit = limit
+    ctx.world.limit, ctx.world.work = limit, work
     if not ok then error(best, 0) end
     return best
   end
