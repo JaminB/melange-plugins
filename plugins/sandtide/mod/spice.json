@@ -254,7 +254,7 @@
           { "technique": "heave", "pitchMaxDeg": 40 },
           { "technique": "shard", "pitchMinDeg": 40 }
         ],
-        "advice": "A cursed worm on its own turn presses JUMP, aims into a band, and presses JUMP again between 25 and 200 ticks later. A shot or a backflip in between cancels it. The tail comes off after the show, the worm walks and jumps slower and loses half its health."
+        "advice": "On its own turn a cursed worm presses JUMP, aims into a band, then JUMP again 25 to 200 ticks later. A shot or a backflip cancels it. The freed worm is slower and loses half its health."
       }
     ]
   },
