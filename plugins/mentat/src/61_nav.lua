@@ -2,6 +2,7 @@
 -- a decision made before that plans without it.
 --
 --   NAV.graph = {cell, nodes = {{x, y, z, flags}}, links, head, nxt}; NAV.link(graph, i) -> a, b, kind, ms
+--   NAV.reach(...).via[node] = the kind of the link that reached it; NAV.kinds(reach, node) lists them along NAV.path
 do
   local CODE, NEEDS = {walk = 0, drop = 1, jump = 2, backflip = 3}, {[2] = "jump", [3] = "backflip"}
   local KIND = {[0] = "walk", "drop", "jump", "backflip"}
@@ -54,7 +55,7 @@ do
   -- Everything within reach of a node, nearest (in time) first: {order = {node...}, ms = {}, dist = {}, from = {}} by node.
   -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step).
   function NAV.reach(g, node, opt, pause)
-    local ms, dist, from, done, order = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}
+    local ms, dist, from, done, order, via = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}, {}
     local heap, key, n = {node}, {ms[node]}, 1
     local function less(x, kx, i)   -- ties by number, so the order never depends on anything else
       if kx ~= key[i] then return kx < key[i] end
@@ -100,7 +101,7 @@ do
             local t = ms[a] + (l >> 34)
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
-              ms[b], dist[b], from[b] = t, d, a
+              ms[b], dist[b], from[b], via[b] = t, d, a, KIND[l >> 32 & 3]
               push(b, t)
             end
           end
@@ -109,7 +110,7 @@ do
         if #order % 4 == 0 then pause(2) end
       end
     end
-    return {order = order, ms = ms, dist = dist, from = from}
+    return {order = order, ms = ms, dist = dist, from = from, via = via}
   end
 
   -- The nodes from the start of a reach to a node of it, the start left out.
@@ -117,6 +118,16 @@ do
     local out = {}
     while reach.from[node] do
       table.insert(out, 1, node)
+      node = reach.from[node]
+    end
+    return out
+  end
+
+  -- The kind of each move of NAV.path(reach, node): "walk", "drop", "jump" or "backflip".
+  function NAV.kinds(reach, node)
+    local out = {}
+    while reach.from[node] do
+      table.insert(out, 1, reach.via[node] or "walk")
       node = reach.from[node]
     end
     return out

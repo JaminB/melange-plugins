@@ -6,7 +6,7 @@
 --
 -- The other tasks' parts:
 --   FAMILY model.exec(T, plan)         plays an item of that family instead of EXEC.shoot; true when it was used, else nil, why
---   EXEC.go(T, stance, untilMs)        walks to a stance; true when there, else false, why. mentat-move puts its own here
+--   EXEC.go(T, stance, untilMs)        goes to a stance (77_route.lua: walks, jumps, backflips); true when there, else false, why
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
@@ -27,7 +27,6 @@ do
   local results = {}               -- wum.pilot call id -> its end
   local recent = {}                -- team -> rules names of its last items
   local test = {}                  -- the test switches
-  EXEC.jumps = false
 
   -- The turn this machine plays, for the screen: team, and whether it has made its first input yet. nil between turns.
   function EXEC.current()
@@ -36,11 +35,13 @@ do
   end
 
   local function switches() return U.testing() and test or {} end
+  EXEC.switches = switches
   local function ms() return wum.game.tick() * 20 end
   local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
 
   -- ------------------------------------------------------------ inside a turn's coroutine
   local function phase() return (wum.game.turn() or {}).phase end
+  EXEC.phase, EXEC.ms, EXEC.wrap = phase, ms, wrap
   local function frame()
     coroutine.yield()
     local t = wum.game.turn()
@@ -73,6 +74,7 @@ do
     local v = w.vel
     return (w.physicsState or 0) == 0 and math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 1
   end
+  EXEC.still = still
 
   -- One wum.pilot call, to its end: true, or nil and why. It waits while the game or the network is paused. what: for the log.
   function EXEC.call(T, what, name, ...)
@@ -152,78 +154,6 @@ do
     U.log("info", "again: " .. PLAN.text(p))
     return p
   end
-
-  -- ------------------------------------------------------------ walking
-  -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
-  -- best of the eight directions there are.
-  local STEPS = {[0] = {"MoveForward"}, {"MoveForward", "MoveRight"}, {"MoveRight"}, {"MoveBackward", "MoveRight"}, {"MoveBackward"},
-    {"MoveBackward", "MoveLeft"}, {"MoveLeft"}, {"MoveForward", "MoveLeft"}}
-  local SPEED = 1.225              -- units a tick
-  local side = 1                   -- which way round MoveRight is; learned
-
-  -- One step towards x, z. Returns how far it got.
-  local function stepTo(T, x, z, ticks)
-    local w = EXEC.me(T)
-    local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
-    if T.camera then
-      k = math.floor(side * wrap(want - T.camera) / (math.pi / 4) + 0.5) % 8
-    else
-      ticks = math.min(ticks, 4)
-    end
-    local x0, z0 = w.pos.x, w.pos.z
-    local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
-    if not ok then return nil, why end
-    EXEC.wait(5000, function() return still(T) end)
-    w = EXEC.me(T)
-    local dx, dz = w.pos.x - x0, w.pos.z - z0
-    local d = math.sqrt(dx * dx + dz * dz)
-    if d > 1 then
-      local went, turned = math.atan(dx, dz), k * math.pi / 4
-      if T.camera and k % 4 ~= 0 and math.abs(wrap(went - T.camera - side * turned)) > 0.6
-        and math.abs(wrap(went - T.camera + side * turned)) < 0.3 then
-        side = -side
-      end
-      T.camera = went - side * turned
-    end
-    return d
-  end
-
-  function EXEC.walk(T, stance, untilMs)
-    local g, pts = NAV.graph, {}
-    for _, node in ipairs(g and stance.path or {}) do
-      local n = g.nodes[node]
-      pts[#pts + 1] = {x = n[1], y = n[2], z = n[3]}
-    end
-    if #pts == 0 then pts[1] = stance.pos end
-    local i, stuck, best = 1, 0, nil
-    while i <= #pts do
-      local p = phase()
-      if p ~= "play" and p ~= "retreat" then return false, "phase" end
-      if ms() >= untilMs then return false, "time" end
-      local w = EXEC.me(T)
-      local function far(q) return math.sqrt((q.x - w.pos.x) ^ 2 + (q.z - w.pos.z) ^ 2) end
-      for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
-        if far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
-          i, stuck, best = j, 0, nil
-          break
-        end
-      end
-      local q = pts[i]
-      local d = far(q)
-      if d < (i == #pts and 2.5 or 5) then
-        i, stuck, best = i + 1, 0, nil
-      else
-        if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
-        if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
-        if stuck > 7 then return false, "stuck" end
-        local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
-        local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
-        if not moved then return false, why end
-      end
-    end
-    return true
-  end
-  EXEC.go = EXEC.walk
 
   -- ------------------------------------------------------------ shooting
   -- What was launched, for the log: how it left against how it was meant to. Looked for over the next frames.
@@ -489,6 +419,7 @@ do
 
   local function play(T)
     setup(T)
+    if switches().route then return EXEC.routeTurn(T, switches().route) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -608,14 +539,14 @@ do
 
   local function reset()
     stop()
-    recent, THINK.want, side = {}, nil, 1
+    recent, THINK.want = {}, nil
   end
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
 
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
-  --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)

@@ -3153,6 +3153,7 @@ end
 -- a decision made before that plans without it.
 --
 --   NAV.graph = {cell, nodes = {{x, y, z, flags}}, links, head, nxt}; NAV.link(graph, i) -> a, b, kind, ms
+--   NAV.reach(...).via[node] = the kind of the link that reached it; NAV.kinds(reach, node) lists them along NAV.path
 do
   local CODE, NEEDS = {walk = 0, drop = 1, jump = 2, backflip = 3}, {[2] = "jump", [3] = "backflip"}
   local KIND = {[0] = "walk", "drop", "jump", "backflip"}
@@ -3205,7 +3206,7 @@ do
   -- Everything within reach of a node, nearest (in time) first: {order = {node...}, ms = {}, dist = {}, from = {}} by node.
   -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step).
   function NAV.reach(g, node, opt, pause)
-    local ms, dist, from, done, order = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}
+    local ms, dist, from, done, order, via = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}, {}
     local heap, key, n = {node}, {ms[node]}, 1
     local function less(x, kx, i)   -- ties by number, so the order never depends on anything else
       if kx ~= key[i] then return kx < key[i] end
@@ -3251,7 +3252,7 @@ do
             local t = ms[a] + (l >> 34)
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
-              ms[b], dist[b], from[b] = t, d, a
+              ms[b], dist[b], from[b], via[b] = t, d, a, KIND[l >> 32 & 3]
               push(b, t)
             end
           end
@@ -3260,7 +3261,7 @@ do
         if #order % 4 == 0 then pause(2) end
       end
     end
-    return {order = order, ms = ms, dist = dist, from = from}
+    return {order = order, ms = ms, dist = dist, from = from, via = via}
   end
 
   -- The nodes from the start of a reach to a node of it, the start left out.
@@ -3268,6 +3269,16 @@ do
     local out = {}
     while reach.from[node] do
       table.insert(out, 1, node)
+      node = reach.from[node]
+    end
+    return out
+  end
+
+  -- The kind of each move of NAV.path(reach, node): "walk", "drop", "jump" or "backflip".
+  function NAV.kinds(reach, node)
+    local out = {}
+    while reach.from[node] do
+      table.insert(out, 1, reach.via[node] or "walk")
       node = reach.from[node]
     end
     return out
@@ -3377,7 +3388,8 @@ end
 -- MOVE: where a worm can act from. The planner asks MOVE.provider for stances; mentat-move, mentat-rope and mentat-flight put
 -- better ones in with MOVE.set. This first one stands still or walks (and jumps, where the level may) along the nav graph.
 --
---   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
+--   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), kinds (the move into each
+--            node of path: walk, drop, jump, backflip), from (the node the path starts at), crate (index, picked up), cratePos}
 --            "here" comes first. id names it across two runs of the same decision.
 --   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
 -- MOVE.jumps = false: no route with jumps (the executor cannot follow one yet).
@@ -3409,12 +3421,18 @@ do
     local o = allowances(world, lv)
     o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 300
     local R = NAV.reach(g, start, o, world.pause)
-    local used = {[start] = true}
-    local function add(node, crate)
+    local used, low = {[start] = true}, {}
+    -- Sandtide: a route ends above the line. A node under it is kept for last, when no other place is to be had.
+    local function add(node, crate, anyway)
       if used[node] or #out > want then return end
+      if world.line and not crate and not anyway and g.nodes[node][2] < world.line then
+        low[#low + 1] = node
+        return
+      end
       used[node] = true
       out[#out + 1] = {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
-        path = NAV.path(R, node), crate = crate}
+        path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = start, crate = crate,
+        cratePos = crate and world.crates[crate].pos or nil}
     end
     -- the reachable node, level with pos, whose far(distance) is the smallest under the limit
     local function nearest(pos, up, limit, far)
@@ -3458,6 +3476,9 @@ do
         if i % 10 == 0 then world.pause(1) end
       end
     end
+    if world.line and #out <= 1 then
+      for i = 1, math.min(#low, 2) do add(low[i], nil, true) end
+    end
     return out
   end
 
@@ -3475,7 +3496,7 @@ do
     local out = {}
     for i = #R.order, 2, -1 do
       local node = R.order[i]
-      local p, ok = at(g, node), true
+      local p, ok = at(g, node), not world.line or g.nodes[node][2] >= world.line or stance.pos.y < world.line
       for _, s in ipairs(out) do
         if PHYS.dist(s.pos, p) < 2 * g.cell then
           ok = false
@@ -3484,7 +3505,7 @@ do
       end
       if ok then
         out[#out + 1] = {id = "r" .. node, kind = "walk", node = node, pos = p, ms = R.ms[node], dist = R.dist[node],
-          path = NAV.path(R, node)}
+          path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = start}
         if #out >= 6 then break end
       end
     end
@@ -5105,7 +5126,7 @@ end
 --
 -- The other tasks' parts:
 --   FAMILY model.exec(T, plan)         plays an item of that family instead of EXEC.shoot; true when it was used, else nil, why
---   EXEC.go(T, stance, untilMs)        walks to a stance; true when there, else false, why. mentat-move puts its own here
+--   EXEC.go(T, stance, untilMs)        goes to a stance (77_route.lua: walks, jumps, backflips); true when there, else false, why
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
@@ -5126,7 +5147,6 @@ do
   local results = {}               -- wum.pilot call id -> its end
   local recent = {}                -- team -> rules names of its last items
   local test = {}                  -- the test switches
-  EXEC.jumps = false
 
   -- The turn this machine plays, for the screen: team, and whether it has made its first input yet. nil between turns.
   function EXEC.current()
@@ -5135,11 +5155,13 @@ do
   end
 
   local function switches() return U.testing() and test or {} end
+  EXEC.switches = switches
   local function ms() return wum.game.tick() * 20 end
   local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
 
   -- ------------------------------------------------------------ inside a turn's coroutine
   local function phase() return (wum.game.turn() or {}).phase end
+  EXEC.phase, EXEC.ms, EXEC.wrap = phase, ms, wrap
   local function frame()
     coroutine.yield()
     local t = wum.game.turn()
@@ -5172,6 +5194,7 @@ do
     local v = w.vel
     return (w.physicsState or 0) == 0 and math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 1
   end
+  EXEC.still = still
 
   -- One wum.pilot call, to its end: true, or nil and why. It waits while the game or the network is paused. what: for the log.
   function EXEC.call(T, what, name, ...)
@@ -5251,78 +5274,6 @@ do
     U.log("info", "again: " .. PLAN.text(p))
     return p
   end
-
-  -- ------------------------------------------------------------ walking
-  -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
-  -- best of the eight directions there are.
-  local STEPS = {[0] = {"MoveForward"}, {"MoveForward", "MoveRight"}, {"MoveRight"}, {"MoveBackward", "MoveRight"}, {"MoveBackward"},
-    {"MoveBackward", "MoveLeft"}, {"MoveLeft"}, {"MoveForward", "MoveLeft"}}
-  local SPEED = 1.225              -- units a tick
-  local side = 1                   -- which way round MoveRight is; learned
-
-  -- One step towards x, z. Returns how far it got.
-  local function stepTo(T, x, z, ticks)
-    local w = EXEC.me(T)
-    local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
-    if T.camera then
-      k = math.floor(side * wrap(want - T.camera) / (math.pi / 4) + 0.5) % 8
-    else
-      ticks = math.min(ticks, 4)
-    end
-    local x0, z0 = w.pos.x, w.pos.z
-    local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
-    if not ok then return nil, why end
-    EXEC.wait(5000, function() return still(T) end)
-    w = EXEC.me(T)
-    local dx, dz = w.pos.x - x0, w.pos.z - z0
-    local d = math.sqrt(dx * dx + dz * dz)
-    if d > 1 then
-      local went, turned = math.atan(dx, dz), k * math.pi / 4
-      if T.camera and k % 4 ~= 0 and math.abs(wrap(went - T.camera - side * turned)) > 0.6
-        and math.abs(wrap(went - T.camera + side * turned)) < 0.3 then
-        side = -side
-      end
-      T.camera = went - side * turned
-    end
-    return d
-  end
-
-  function EXEC.walk(T, stance, untilMs)
-    local g, pts = NAV.graph, {}
-    for _, node in ipairs(g and stance.path or {}) do
-      local n = g.nodes[node]
-      pts[#pts + 1] = {x = n[1], y = n[2], z = n[3]}
-    end
-    if #pts == 0 then pts[1] = stance.pos end
-    local i, stuck, best = 1, 0, nil
-    while i <= #pts do
-      local p = phase()
-      if p ~= "play" and p ~= "retreat" then return false, "phase" end
-      if ms() >= untilMs then return false, "time" end
-      local w = EXEC.me(T)
-      local function far(q) return math.sqrt((q.x - w.pos.x) ^ 2 + (q.z - w.pos.z) ^ 2) end
-      for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
-        if far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
-          i, stuck, best = j, 0, nil
-          break
-        end
-      end
-      local q = pts[i]
-      local d = far(q)
-      if d < (i == #pts and 2.5 or 5) then
-        i, stuck, best = i + 1, 0, nil
-      else
-        if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
-        if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
-        if stuck > 7 then return false, "stuck" end
-        local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
-        local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
-        if not moved then return false, why end
-      end
-    end
-    return true
-  end
-  EXEC.go = EXEC.walk
 
   -- ------------------------------------------------------------ shooting
   -- What was launched, for the log: how it left against how it was meant to. Looked for over the next frames.
@@ -5588,6 +5539,7 @@ do
 
   local function play(T)
     setup(T)
+    if switches().route then return EXEC.routeTurn(T, switches().route) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -5707,14 +5659,14 @@ do
 
   local function reset()
     stop()
-    recent, THINK.want, side = {}, nil, 1
+    recent, THINK.want = {}, nil
   end
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
 
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
-  --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)
@@ -6131,6 +6083,390 @@ do
     if not done then error(over, 0) end
     return true
   end
+end
+
+-- ==== src/77_route.lua ====
+-- ROUTE: going to a stance. EXEC.go follows the stance's path of the nav graph by wum.pilot holds, a step at a time, and looks at
+-- where the worm is after every one (pure pursuit): walks, drops off an edge, forward jumps and backflips, then the crate the
+-- stance is for. What a level may do is checked here again (H1: no forward jump at CPU 1, backflips only at CPU 4 and up), and a
+-- worm that is about to take a fall that hurts, or to leave the land, stops, when its level takes no such risk.
+--
+--   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
+--                                 "no-jump", "crate", or a pilot call's refusal
+--   EXEC.jumps = true             the planner may plan routes with jumps
+--   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
+--   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
+--
+-- The model (re-nav, docs/re/hands-nav.md): a worm walks 1.225 units a tick; a forward jump leaves 15 ticks after the press at
+-- (JumpDistance 80 / flight time) along its facing, a backflip the same against it with the flip's numbers; a direction held in
+-- flight bends the arc, so none is. A fall hurts from a drop of 180 units.
+do
+  local SPEED = 1.225              -- units a tick
+  local G = -0.00025               -- units per ms squared
+  local FALL_FROM = 0.3            -- units per ms: a landing faster than this along the normal hurts
+  local ARMS = {jump = {vh = 0.063246, vy = 0.158114, sign = 1}, backflip = {vh = 0.031623, vy = 0.2, sign = -1}}
+  local TAKEOFF = 2.5              -- how near the takeoff node a hop starts, in units
+  local STEPS = {[0] = {"MoveForward"}, {"MoveForward", "MoveRight"}, {"MoveRight"}, {"MoveBackward", "MoveRight"}, {"MoveBackward"},
+    {"MoveBackward", "MoveLeft"}, {"MoveLeft"}, {"MoveForward", "MoveLeft"}}
+  local side = 1                   -- which way round MoveRight is; learned
+  local watch, hurt                -- the worm being watched by the frame; routes whose worm's health is read at the next turn
+
+  EXEC.jumps = true
+
+  local function phase() return EXEC.phase() end
+  local function ms() return EXEC.ms() end
+  local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- The damage of a landing at vertical speed vn (units per ms, negative down): the engine's own.
+  function EXEC.fallDamage(vn, ratio)
+    if vn >= -FALL_FROM then return 0 end
+    return math.floor((-FALL_FROM - vn) * (ratio or 100)) + 1
+  end
+  -- The damage of a free fall of h units from rest.
+  function EXEC.dropDamage(h, ratio)
+    if h <= 0 then return 0 end
+    return EXEC.fallDamage(-math.sqrt(-2 * G * h), ratio)
+  end
+
+  -- The height of the ground under a point; nil when there is none (the sea, a pit). Unknown (no look) reads as "here".
+  local function ground(x, y, z)
+    local ray = wum.game.landRay
+    if not ray then return y end
+    local t, a = ray(x, y + 25, z, x, y - 600, z)
+    if t == nil then
+      if a == nil then return nil end         -- no land below at all
+      return y                                -- no answer now
+    end
+    return y + 25 - t * 625
+  end
+
+  -- Looks ahead along a heading: how far the worm would fall, or "sea"; nil when the ground is safe.
+  local function dangerAhead(T, w, heading, len)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
+    local gy = ground(x, w.pos.y, z)
+    if not gy or gy < water + 4 then return "sea" end
+    local h = w.pos.y - gy
+    local ratio = 100
+    if h > 0 and EXEC.dropDamage(h, ratio) > 0 then return "fall", EXEC.dropDamage(h, ratio) end
+    return nil
+  end
+
+  -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
+  local function observe()
+    local T = watch
+    if not T or not T.moves then return end
+    local w
+    for _, r in ipairs(wum.game.worms() or {}) do
+      if r.slot == T.worm then w = r break end
+    end
+    if not w then return end
+    local st = w.state or ""
+    local m, last = T.moves, watch.last
+    if st ~= last then
+      if st == "jumping" then m.seenJumps = m.seenJumps + 1 end
+      if st == "backflipping" then m.seenFlips = m.seenFlips + 1 end
+      if st == "falling" then
+        watch.fallFrom = w.pos.y
+      elseif last == "falling" and watch.fallFrom then
+        local h = watch.fallFrom - w.pos.y
+        if h > 4 then
+          m.falls = m.falls + 1
+          m.fallHeight = math.max(m.fallHeight, h)
+        end
+        watch.fallFrom = nil
+      end
+      watch.last = st
+    end
+  end
+  U.on("melange.frame", observe)
+
+  -- ------------------------------------------------------------ walking
+  -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
+  -- best of the eight directions there are.
+  -- One step towards x, z. Returns how far it got, or nil and why.
+  local function stepTo(T, x, z, ticks)
+    local w = EXEC.me(T)
+    local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
+    local heading = want
+    if T.camera then
+      k = math.floor(side * EXEC.wrap(want - T.camera) / (math.pi / 4) + 0.5) % 8
+      heading = T.camera + side * k * math.pi / 4
+    else
+      ticks = math.min(ticks, 4)
+    end
+    -- an edge the step would go over: a fall that hurts, or the sea
+    local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    if bad then
+      if bad == "sea" or T.lv.movement.fallRisk <= 0 then
+        T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
+        return nil, bad == "sea" and "sea" or "fall"
+      end
+    end
+    local x0, z0 = w.pos.x, w.pos.z
+    local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
+    if not ok then return nil, why end
+    EXEC.wait(5000, function() return EXEC.still(T) end)
+    w = EXEC.me(T)
+    local dx, dz = w.pos.x - x0, w.pos.z - z0
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d > 1 then
+      local went, turned = math.atan(dx, dz), k * math.pi / 4
+      if T.camera and k % 4 ~= 0 and math.abs(EXEC.wrap(went - T.camera - side * turned)) > 0.6
+        and math.abs(EXEC.wrap(went - T.camera + side * turned)) < 0.3 then
+        side = -side
+      end
+      T.camera = went - side * turned
+    end
+    T.moves.walk = T.moves.walk + d
+    return d
+  end
+
+  -- ------------------------------------------------------------ jumps and flips
+  -- Where a hop would land (a point of the land, and the damage of the landing), from the worm's place and the yaw it faces. nil
+  -- when the game cannot say or no land is met.
+  function EXEC.hopLanding(kind, pos, yaw)
+    local a = ARMS[kind]
+    local sweep = wum.game.sweep
+    if not (a and sweep) then return nil end
+    local v = {x = math.sin(yaw) * a.vh * a.sign, y = a.vy, z = math.cos(yaw) * a.vh * a.sign}
+    local hit = sweep(pos, v, {x = 0, y = G, z = 0}, 4000)
+    if not hit then return nil end
+    return {x = hit.x, y = hit.y, z = hit.z, t = hit.t, damage = EXEC.fallDamage(a.vy + G * hit.t)}
+  end
+
+  local function hop(T, kind, to, cell)
+    local m = T.lv.movement
+    if (kind == "jump" and not m.jump) or (kind == "backflip" and not m.backflip) then return false, "allowance" end
+    local w = EXEC.me(T)
+    local yaw = math.atan(to.x - w.pos.x, to.z - w.pos.z)
+    if kind == "backflip" then yaw = yaw + math.pi end        -- the worm stands with its back to where it goes
+    -- the level's own error, as an angle
+    if (m.jumpError or 0) > 0 then yaw = yaw + SKILL.normal(T.leg) * m.jumpError * SKILL.ANGLE end
+    local land = EXEC.hopLanding(kind, w.pos, yaw)
+    if wum.game.sweep then
+      if not land then return false, "arc" end
+      if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
+      if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+    end
+    local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
+    if not ok then return false, why end
+    if math.abs(EXEC.wrap(EXEC.me(T).yaw - yaw)) > 0.02 then return false, "face" end
+    EXEC.wait(2000, function() return EXEC.still(T) end)
+    local before = EXEC.me(T).pos
+    if kind == "jump" then
+      ok, why = EXEC.call(T, "jump", "hold", {"Jump"}, 3)
+      T.moves.jumps = T.moves.jumps + 1
+    else
+      ok, why = EXEC.call(T, "backflip", "sequence", {{input = "JumpBack", at = 0, ticks = 3}, {input = "JumpBack", at = 9, ticks = 3}})
+      T.moves.backflips = T.moves.backflips + 1
+    end
+    if not ok then return false, why end
+    EXEC.wait(1500, function() return (EXEC.me(T).physicsState or 0) ~= 0 end)       -- the takeoff is 15 ticks after the press
+    EXEC.wait(9000, function() return EXEC.still(T) end)
+    w = EXEC.me(T)
+    if flat(w.pos, before) < 8 then return false, "no-jump" end
+    T.did[#T.did + 1] = string.format("%s landed %.0f from its mark", kind, flat(w.pos, to))
+    return true
+  end
+
+  -- ------------------------------------------------------------ the route
+  local function crateAt(pos)
+    local best, bestD = nil, 30
+    for _, e in ipairs(wum.game.entities and wum.game.entities("crate") or {}) do
+      if e.pos then
+        local d = flat(e.pos, pos)
+        if d < bestD then best, bestD = e, d end
+      end
+    end
+    return best
+  end
+
+  -- Walks to a crate the stance is for, until it is taken.
+  local function fetch(T, pos, untilMs)
+    local still, stuck = 0, 0
+    for _ = 1, 40 do
+      local c = crateAt(pos)
+      if not c then
+        T.moves.crates = T.moves.crates + 1
+        return true
+      end
+      local p = phase()
+      if p ~= "play" and p ~= "retreat" then return false, "phase" end
+      if ms() >= untilMs then return false, "time" end
+      local w = EXEC.me(T)
+      local d = flat(w.pos, c.pos)
+      if d < 2.5 then
+        still = still + 1
+        if still > 2 then return false, "crate" end
+      end
+      local moved, why = stepTo(T, c.pos.x, c.pos.z, math.max(1, math.min(10, math.floor(d / SPEED))))
+      if not moved then return false, why end
+      stuck = moved < 0.5 and stuck + 1 or 0
+      if stuck > 3 then return false, "crate" end
+    end
+    return false, "crate"
+  end
+
+  function EXEC.walk(T, stance, untilMs)
+    T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0}
+    T.leg = T.leg or RAND.new(RAND.seed((T.player or {}).seed or 0, T.team or 0, T.index or 0, "leg"))
+    watch = T
+    watch.last = nil
+    local g, pts = NAV.graph, {}
+    for i, node in ipairs(g and stance.path or {}) do
+      local n = g.nodes[node]
+      pts[i] = {x = n[1], y = n[2], z = n[3], kind = stance.kinds and stance.kinds[i] or "walk"}
+    end
+    local cell = g and g.cell or 20
+    if #pts == 0 then pts[1] = {x = stance.pos.x, y = stance.pos.y, z = stance.pos.z, kind = "walk"} end
+    -- a rule of the level, held here too
+    local m = T.lv.movement
+    for _, q in ipairs(pts) do
+      if (q.kind == "jump" and not m.jump) or (q.kind == "backflip" and not m.backflip) then return false, "allowance" end
+    end
+    local from
+    if g and stance.from and g.nodes[stance.from] then
+      local n = g.nodes[stance.from]
+      from = {x = n[1], y = n[2], z = n[3]}
+    end
+    local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
+    local i, stuck, best, did = 1, 0, nil, false
+    local function result(ok, why)
+      watch = nil
+      return ok, why
+    end
+    while i <= #pts do
+      local p = phase()
+      if p ~= "play" and p ~= "retreat" then return result(false, "phase") end
+      if ms() >= untilMs then return result(false, "time") end
+      local w = EXEC.me(T)
+      local q = pts[i]
+      if isHop(q) then
+        -- the takeoff: the node before, within a few units
+        local a = pts[i - 1] or from
+        if a and flat(a, w.pos) > TAKEOFF + 0.5 and (best == nil or stuck <= 7) then
+          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, flat(a, w.pos) // SPEED, (untilMs - ms()) // 20)))
+          if not moved then return result(false, why) end
+          if best and flat(a, EXEC.me(T).pos) > best - 0.5 then stuck = stuck + 1 else stuck = 0 end
+          best = flat(a, EXEC.me(T).pos)
+          if stuck == 3 then T.camera = nil end
+          if stuck > 7 then return result(false, "stuck") end
+        else
+          local ok, why = hop(T, q.kind, q, cell)
+          if not ok then return result(false, why) end
+          did, stuck, best = true, 0, nil
+          w = EXEC.me(T)
+          if flat(w.pos, q) > 1.4 * cell or math.abs(w.pos.y - q.y) > 40 then return result(false, "landing") end
+          i = i + 1
+        end
+      else
+        local function far(r) return math.sqrt((r.x - w.pos.x) ^ 2 + (r.z - w.pos.z) ^ 2) end
+        for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
+          if not isHop(pts[j]) and far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
+            i, stuck, best = j, 0, nil
+            q = pts[i]
+            break
+          end
+        end
+        local d = far(q)
+        local tol = (i == #pts or isHop(pts[i + 1])) and 2.5 or 5
+        if d < tol then
+          i, stuck, best = i + 1, 0, nil
+        else
+          if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
+          if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
+          if stuck > 7 then return result(false, "stuck") end
+          local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
+          local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
+          if not moved then return result(false, why) end
+        end
+      end
+    end
+    if stance.cratePos then
+      local ok, why = fetch(T, stance.cratePos, untilMs)
+      if not ok then return result(false, why) end
+    end
+    return result(true)
+  end
+  EXEC.go = EXEC.walk
+
+  -- ------------------------------------------------------------ a test turn that only goes to a place
+  -- MENTAT_TEST.exec{route = {seed = n, dist = reach in units (600), min = shortest route (80), want = "jump" | "backflip" | "crate"
+  -- | "any"}}: instead of a plan the worm goes to one of the places its level could reach, with its level's allowances, and the turn
+  -- ends there. One line "route: {json}" for each, and "route-after: {json}" with the health at the next turn (a fall hurts then).
+  function EXEC.routeTurn(T, s)
+    local t0 = ms()
+    while not wum.pilot.available() do
+      if not T.readied and ms() - t0 >= 600 then T.readied = wum.pilot.ready() end
+      EXEC.sleep(20)
+    end
+    T.start = ms()
+    for _ = 1, 600 do
+      if NAV.graph then break end
+      NAV.step()
+      EXEC.sleep(20)
+    end
+    local world = WORLD.capture()
+    local row = {turn = T.index, team = T.team, worm = T.worm, level = T.level, seed = s.seed}
+    local function finish(ok, why)
+      row.ok, row.why = ok and true or false, why
+      local w = EXEC.me(T)
+      row.hp1, row.pos1 = w.health, {x = w.pos.x, y = w.pos.y, z = w.pos.z}
+      for k, v in pairs(T.moves or {}) do row[k] = v end
+      if row.target then row.miss = flat(w.pos, row.target) row.miss3 = PHYS.dist(w.pos, row.target) end
+      row.ms = ms() - (row.t0 or ms())
+      row.did = T.did
+      U.log("info", "route: " .. wum.json.encode(row))
+      hurt = hurt or {}
+      hurt[#hurt + 1] = {slot = T.worm, hp = row.hp0, team = T.team, turn = T.index, level = T.level, aliveHp = w.health}
+      EXEC.call(T, "skip", "skip")
+    end
+    if not world or not world.nav then return finish(false, "no graph") end
+    local me = EXEC.me(T)
+    row.hp0, row.pos0 = me.health, {x = me.pos.x, y = me.pos.y, z = me.pos.z}
+    local lv = {movement = setmetatable({walkBudget = s.dist or 600, reserveSec = 5}, {__index = T.lv.movement}),
+      search = setmetatable({stances = s.count or 40}, {__index = T.lv.search})}
+    local stances = MOVE.walk(world, lv)
+    local r = RAND.new(RAND.seed(s.seed or 1, T.team, T.index, "route"))
+    local pool, want = {}, s.want or "any"
+    for k, st in ipairs(stances) do
+      if st.kind == "walk" and st.path and #st.path > 0 and st.dist >= (s.min or 80) then
+        local kinds = table.concat(st.kinds or {}, ",")
+        local ok = want == "any" or (want == "crate" and st.crate) or (want == "jump" and kinds:find("jump")) or
+          (want == "backflip" and kinds:find("backflip")) or (want == "hop" and (kinds:find("jump") or kinds:find("backflip")))
+        if ok then pool[#pool + 1] = st end
+      end
+    end
+    if #pool == 0 then return finish(false, "no route") end
+    local st = pool[1 + math.floor(r() * #pool)]
+    row.stance, row.kinds, row.dist, row.target = st.id, table.concat(st.kinds or {}, ","), st.dist, st.pos
+    row.crate = st.crate and true or nil
+    row.t0 = ms()
+    local left = (wum.game.match() or {}).turnMsLeft or 30000
+    local ok, why = EXEC.go(T, st, ms() + left - 2000)
+    EXEC.wait(5000, function() return EXEC.still(T) end)
+    return finish(ok, why)
+  end
+
+  -- At the next turn: what a route cost (a fall's damage comes at the turn's end).
+  U.on("melange.turn", function()
+    local list = hurt
+    hurt = nil
+    if not list then return end
+    local now = {}
+    for _, w in ipairs(wum.game.worms() or {}) do now[w.slot] = w end
+    for _, h in ipairs(list) do
+      local w = now[h.slot]
+      U.log("info", "route-after: " .. wum.json.encode({team = h.team, turn = h.turn, level = h.level, worm = h.slot, hpBefore = h.hp,
+        hpEnd = h.aliveHp, hpNow = w and w.health, alive = w and w.alive}))
+    end
+  end)
+  local function reset()
+    side, watch, hurt = 1, nil, nil
+  end
+  U.on("melange.match.start", reset)
+  U.on("melange.match.end", reset)
 end
 
 -- ==== src/90_main.lua ====

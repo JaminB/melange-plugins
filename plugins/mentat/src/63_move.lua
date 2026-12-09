@@ -1,7 +1,8 @@
 -- MOVE: where a worm can act from. The planner asks MOVE.provider for stances; mentat-move, mentat-rope and mentat-flight put
 -- better ones in with MOVE.set. This first one stands still or walks (and jumps, where the level may) along the nav graph.
 --
---   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), crate (index, picked up)}
+--   stance   {id, kind = "here" | "walk", pos, ms (to get there), dist (walked), node, path (nodes), kinds (the move into each
+--            node of path: walk, drop, jump, backflip), from (the node the path starts at), crate (index, picked up), cratePos}
 --            "here" comes first. id names it across two runs of the same decision.
 --   MOVE.retreats(world, lv, stance, ms) -> up to 6 stances the worm can get to from there in ms, the farthest first
 -- MOVE.jumps = false: no route with jumps (the executor cannot follow one yet).
@@ -33,12 +34,18 @@ do
     local o = allowances(world, lv)
     o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 300
     local R = NAV.reach(g, start, o, world.pause)
-    local used = {[start] = true}
-    local function add(node, crate)
+    local used, low = {[start] = true}, {}
+    -- Sandtide: a route ends above the line. A node under it is kept for last, when no other place is to be had.
+    local function add(node, crate, anyway)
       if used[node] or #out > want then return end
+      if world.line and not crate and not anyway and g.nodes[node][2] < world.line then
+        low[#low + 1] = node
+        return
+      end
       used[node] = true
       out[#out + 1] = {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
-        path = NAV.path(R, node), crate = crate}
+        path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = start, crate = crate,
+        cratePos = crate and world.crates[crate].pos or nil}
     end
     -- the reachable node, level with pos, whose far(distance) is the smallest under the limit
     local function nearest(pos, up, limit, far)
@@ -82,6 +89,9 @@ do
         if i % 10 == 0 then world.pause(1) end
       end
     end
+    if world.line and #out <= 1 then
+      for i = 1, math.min(#low, 2) do add(low[i], nil, true) end
+    end
     return out
   end
 
@@ -99,7 +109,7 @@ do
     local out = {}
     for i = #R.order, 2, -1 do
       local node = R.order[i]
-      local p, ok = at(g, node), true
+      local p, ok = at(g, node), not world.line or g.nodes[node][2] >= world.line or stance.pos.y < world.line
       for _, s in ipairs(out) do
         if PHYS.dist(s.pos, p) < 2 * g.cell then
           ok = false
@@ -108,7 +118,7 @@ do
       end
       if ok then
         out[#out + 1] = {id = "r" .. node, kind = "walk", node = node, pos = p, ms = R.ms[node], dist = R.dist[node],
-          path = NAV.path(R, node)}
+          path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = start}
         if #out >= 6 then break end
       end
     end

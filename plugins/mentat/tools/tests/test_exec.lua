@@ -43,6 +43,11 @@ local function game(opt)
     call("face", function(a) g.me.yaw = a.yaw end)
     call("hold", function(keys, ticks)
       if g.wall then return end
+      if keys[1] == "Jump" then       -- a forward jump: 80 units along the facing
+        g.me.pos = {x = g.me.pos.x + 80 * math.sin(g.me.yaw), y = g.me.pos.y, z = g.me.pos.z + 80 * math.cos(g.me.yaw)}
+        g.jumps = (g.jumps or 0) + 1
+        return
+      end
       local x, z = 0, 0
       for _, k in ipairs(keys) do
         if k == "MoveForward" then z = z + 1 elseif k == "MoveBackward" then z = z - 1 elseif k == "MoveRight" then x = x + 1 else x = x - 1 end
@@ -57,6 +62,10 @@ local function game(opt)
       if g.onFire then g.onFire() else g.phase = g.after or "retreat" end
     end)
     call("skip", function() g.phase = "settle" end)
+    call("sequence", function(steps)  -- a backflip: 50.7 units against the facing
+      g.me.pos = {x = g.me.pos.x - 50.7 * math.sin(g.me.yaw), y = g.me.pos.y, z = g.me.pos.z - 50.7 * math.cos(g.me.yaw)}
+      g.flips = (g.flips or 0) + 1
+    end)
     call("selectWorm", function(slot) g.active = slot end)
     call("detonate", function() g.detonated = (g.detonated or 0) + 1 end)
     P.ready = function() g.ready = g.tick g.phase = "play" g.playAt = g.tick return true end
@@ -356,6 +365,66 @@ do                                -- against a wall: it gives up and shoots from
   g.frame(900)
   g.ok("wall")
   check(find(g, "fire"), "shoots all the same: " .. g.names())
+end
+
+-- routes with jumps and backflips, and what a level may do
+do
+  local function route(level, kinds, nodes, opt)
+    local g = game{level = level}
+    g.ns.NAV.graph = {cell = 20, nodes = nodes}
+    local path, ks = {}, {}
+    for i = 1, #kinds do path[i], ks[i] = i, kinds[i] end
+    g.plans = {attack{stance = {id = "n9", kind = "walk", pos = {x = nodes[#kinds][1], y = 50, z = nodes[#kinds][3]}, path = path, kinds = ks,
+      from = #nodes, ms = 1000}}, attack()}
+    if opt and opt.setup then opt.setup(g) end
+    g.turn(1)
+    g.frame(1200)
+    return g
+  end
+  -- 0,0 -walk-> 30,0 -jump-> 110,0 -walk-> 140,0   (the start node is node 4)
+  local nodes = {{30, 50, 0}, {110, 50, 0}, {140, 50, 0}, {0, 50, 0}}
+  local g = route(3, {"walk", "jump", "walk"}, nodes)
+  g.ok("jump route")
+  check(g.jumps == 1 and math.abs(g.me.pos.x - 140) < 3 and find(g, "fire"), "a jump on the way: x " .. g.me.pos.x .. " " .. g.names())
+  check(g.me.yaw ~= nil and find(g, "face"), "it faces the jump first")
+  for _, lv in ipairs{2, 3, 4, 5, 6} do
+    g = route(lv, {"walk", "jump", "walk"}, nodes)
+    check(g.jumps == 1, "level " .. lv .. " jumps")
+  end
+  g = route(1, {"walk", "jump", "walk"}, nodes)
+  g.ok("cpu1")
+  check((g.jumps or 0) == 0 and g.me.pos.x < 40, "level 1 never jumps (H1): x " .. g.me.pos.x)
+  -- a backflip: 0,0 -walk-> 100,0 -backflip-> 49.3,0
+  local back = {{100, 50, 0}, {49.3, 50, 0}, {0, 50, 0}}
+  for _, lv in ipairs{1, 2, 3} do
+    g = route(lv, {"walk", "backflip"}, back)
+    check((g.flips or 0) == 0, "level " .. lv .. " does not backflip (H1)")
+  end
+  for _, lv in ipairs{4, 5, 6} do
+    g = route(lv, {"walk", "backflip"}, back)
+    g.ok("backflip")
+    check(g.flips == 1 and math.abs(g.me.pos.x - 49.3) < 3, "level " .. lv .. " backflips: x " .. g.me.pos.x)
+    local c = find(g, "sequence")
+    check(c and c[2][1].input == "JumpBack" and c[2][2].input == "JumpBack" and c[2][2].at < 15, "two taps inside the window")
+  end
+  -- a jump that does not leave the ground
+  g = route(3, {"walk", "jump", "walk"}, nodes, {setup = function(g) g.noJump = true end})
+  -- the edge of the land: a worm stops before the sea, whatever its level
+  for _, lv in ipairs{3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = function(g) g.wum.game.landRay = function() return nil end end})
+    check(g.me.pos.x < 4 and not find(g, "hold"), "level " .. lv .. " does not walk into the sea: x " .. g.me.pos.x)
+  end
+  -- a drop of 300 units: God stops before it, CPU 3 takes it
+  local function pit(g)
+    g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+      if x0 > 12 then return (y0 - 50 + 300) / (y0 - y1), 0, 1, 0 end
+      return (y0 - 50) / (y0 - y1), 0, 1, 0
+    end
+  end
+  g = route(6, {"walk", "walk", "walk"}, nodes, {setup = pit})
+  check(g.me.pos.x < 20, "God stops before a hurting drop: x " .. g.me.pos.x)
+  g = route(3, {"walk", "walk", "walk"}, nodes, {setup = pit})
+  check(g.me.pos.x > 100, "CPU 3 goes on: x " .. g.me.pos.x)
 end
 
 -- a shotgun's second shot is aimed anew
