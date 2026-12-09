@@ -404,16 +404,28 @@ do
     table.sort(list, byValue)
   end
 
-  -- Where a worm waits after its shot: what the plan needs, what God found, or away from the nearest enemy.
+  -- Where a worm waits after its shot: what the plan needs, what God found, or away from the nearest enemy. Away only where it
+  -- is worth it: the spot has to be less exposed than the shooter's (stock retreats on about one attack turn in five).
+  PLAN.RETREAT = 0.5      -- points of exposure a retreat has to take off
   local function retreat(ctx, c)
     if c.option.retreat or c.safe then return c.option.retreat or c.safe end
     local e = ctx.nearest[1]
     if c.threat or ctx.lv.weights.retreatDefensive <= 0 or not e then return nil end
-    local best, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
-    for _, r in ipairs(MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)) do
-      local d = PHYS.dist(r.pos, e.pos)
-      if d > bestD and (not ctx.world.line or r.pos.y >= ctx.world.line) then best, bestD = r, d end
-    end
+    local limit = ctx.world.limit
+    ctx.world.limit = nil           -- a score of 20 rays or so, beyond the search's budget
+    local ok, best = pcall(function()
+      local here = SCORE.exposure(ctx, c.stance.pos)
+      local pick, bestD = nil, PHYS.dist(e.pos, c.stance.pos) + 20
+      for _, r in ipairs(MOVE.retreats(ctx.world, ctx.lv, c.stance, c.item.retreatMs or 3000)) do
+        local d = PHYS.dist(r.pos, e.pos)
+        if d > bestD and (not ctx.world.line or r.pos.y >= ctx.world.line) and SCORE.exposure(ctx, r.pos) <= here - PLAN.RETREAT then
+          pick, bestD = r, d
+        end
+      end
+      return pick
+    end)
+    ctx.world.limit = limit
+    if not ok then error(best, 0) end
     return best
   end
 

@@ -95,7 +95,7 @@ do
 
   -- ------------------------------------------------------------ walking
   -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
-  -- best of the eight directions there are.
+  -- best of the eight directions there are. Before the first one has shown it, the directions are tried in turn.
   -- One step towards x, z. Returns how far it got, or nil and why.
   local function stepTo(T, x, z, ticks)
     local w = EXEC.me(T)
@@ -106,6 +106,7 @@ do
       heading = T.camera + side * k * math.pi / 4
     else
       ticks = math.min(ticks, 4)
+      k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
     local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
@@ -128,7 +129,9 @@ do
         and math.abs(EXEC.wrap(went - T.camera + side * turned)) < 0.3 then
         side = -side
       end
-      T.camera = went - side * turned
+      T.camera, T.probe = went - side * turned, nil
+    elseif not T.camera then
+      T.probe = (T.probe or 0) + 1                  -- that way is blocked: the next of the eight
     end
     T.moves.walk = T.moves.walk + d
     return d
@@ -157,6 +160,8 @@ do
     if (m.jumpError or 0) > 0 then yaw = yaw + SKILL.normal(T.leg) * m.jumpError * SKILL.ANGLE end
     local land = EXEC.hopLanding(kind, w.pos, yaw)
     if wum.game.sweep then
+      T.did[#T.did + 1] = land and string.format("%s arc lands (%.0f %.0f %.0f) for (%.0f %.0f %.0f) from (%.0f %.0f %.0f)", kind, land.x, land.y, land.z,
+        to.x, to.y, to.z, w.pos.x, w.pos.y, w.pos.z) or (kind .. " arc: no land")
       if not land then return false, "arc" end
       if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
       if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
@@ -220,79 +225,118 @@ do
     return false, "crate"
   end
 
+  local function nop() end
+  local function points(g, path, kinds)
+    local pts = {}
+    for i, node in ipairs(g and path or {}) do
+      local n = g.nodes[node]
+      pts[i] = {x = n[1], y = n[2], z = n[3], kind = kinds and kinds[i] or "walk", node = node}
+    end
+    return pts
+  end
+  local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
+  local REROUTE = {arc = true, landing = true, ["no-jump"] = true, stuck = true, level = true, face = true}
+
   function EXEC.walk(T, stance, untilMs)
-    T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0}
+    T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0,
+      reroutes = 0}
     T.leg = T.leg or RAND.new(RAND.seed((T.player or {}).seed or 0, T.team or 0, T.index or 0, "leg"))
     watch = T
     watch.last = nil
-    local g, pts = NAV.graph, {}
-    for i, node in ipairs(g and stance.path or {}) do
-      local n = g.nodes[node]
-      pts[i] = {x = n[1], y = n[2], z = n[3], kind = stance.kinds and stance.kinds[i] or "walk"}
-    end
+    local g = NAV.graph
     local cell = g and g.cell or 20
-    if #pts == 0 then pts[1] = {x = stance.pos.x, y = stance.pos.y, z = stance.pos.z, kind = "walk"} end
-    -- a rule of the level, held here too
     local m = T.lv.movement
-    for _, q in ipairs(pts) do
-      if (q.kind == "jump" and not m.jump) or (q.kind == "backflip" and not m.backflip) then return false, "allowance" end
+    local pts = points(g, stance.path, stance.kinds)
+    if #pts == 0 then pts[1] = {x = stance.pos.x, y = stance.pos.y, z = stance.pos.z, kind = "walk"} end
+    local function allowed()          -- a rule of the level, held here too
+      for _, q in ipairs(pts) do
+        if (q.kind == "jump" and not m.jump) or (q.kind == "backflip" and not m.backflip) then return false end
+      end
+      return true
     end
-    local from
-    if g and stance.from and g.nodes[stance.from] then
-      local n = g.nodes[stance.from]
-      from = {x = n[1], y = n[2], z = n[3]}
-    end
-    local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
-    local i, stuck, best, did = 1, 0, nil, false
+    if not allowed() then return false, "allowance" end
+    local fromNode = stance.from
+    local i, stuck, best = 1, 0, nil
+    local banned, reroutes = {}, 0
     local function result(ok, why)
       watch = nil
       return ok, why
     end
-    while i <= #pts do
+    -- the way from where the worm is, when the one planned has failed
+    local function ban()
+      local a = pts[i - 1] and pts[i - 1].node or fromNode
+      if a and pts[i] and pts[i].node then banned[a * 65536 + pts[i].node] = true end
+    end
+    local function reroute(why)
+      if reroutes >= 3 or not (g and stance.node) then return false end
+      reroutes = reroutes + 1
+      local start = NAV.nearest(g, EXEC.me(T).pos, nop)
+      if not start then return false end
+      local water = (wum.game.match() or {}).waterLevel or -1e9
+      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned}, nop)
+      if not R.ms[stance.node] then return false end
+      pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
+      fromNode, i, stuck, best = start, 1, 0, nil
+      T.moves.reroutes = T.moves.reroutes + 1
+      T.did[#T.did + 1] = "another way (" .. why .. ")"
+      return true
+    end
+
+    -- One move towards pts[i]. nil when it went well, else why not.
+    local function step()
       local p = phase()
-      if p ~= "play" and p ~= "retreat" then return result(false, "phase") end
-      if ms() >= untilMs then return result(false, "time") end
+      if p ~= "play" and p ~= "retreat" then return "phase" end
+      if ms() >= untilMs then return "time" end
       local w = EXEC.me(T)
       local q = pts[i]
       if isHop(q) then
-        -- the takeoff: the node before, within a few units
-        local a = pts[i - 1] or from
-        if a and flat(a, w.pos) > TAKEOFF + 0.5 and (best == nil or stuck <= 7) then
-          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, flat(a, w.pos) // SPEED, (untilMs - ms()) // 20)))
-          if not moved then return result(false, why) end
-          if best and flat(a, EXEC.me(T).pos) > best - 0.5 then stuck = stuck + 1 else stuck = 0 end
-          best = flat(a, EXEC.me(T).pos)
+        local a = pts[i - 1] or (fromNode and g.nodes[fromNode] and {x = g.nodes[fromNode][1], y = g.nodes[fromNode][2], z = g.nodes[fromNode][3]})
+        if a and flat(a, w.pos) > TAKEOFF + 0.5 then       -- the takeoff first: the node before, within a few units
+          local d0 = flat(a, w.pos)
+          if best and d0 > best - 0.5 then stuck = stuck + 1 else stuck = 0 end
+          best = d0
           if stuck == 3 then T.camera = nil end
-          if stuck > 7 then return result(false, "stuck") end
-        else
-          local ok, why = hop(T, q.kind, q, cell)
-          if not ok then return result(false, why) end
-          did, stuck, best = true, 0, nil
-          w = EXEC.me(T)
-          if flat(w.pos, q) > 1.4 * cell or math.abs(w.pos.y - q.y) > 40 then return result(false, "landing") end
-          i = i + 1
+          if stuck > 7 then return "stuck" end
+          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, d0 // SPEED, (untilMs - ms()) // 20)))
+          return not moved and why or nil
         end
-      else
-        local function far(r) return math.sqrt((r.x - w.pos.x) ^ 2 + (r.z - w.pos.z) ^ 2) end
-        for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
-          if not isHop(pts[j]) and far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
-            i, stuck, best = j, 0, nil
-            q = pts[i]
-            break
-          end
+        local ok, why = hop(T, q.kind, q, cell)
+        if not ok then return why end
+        stuck, best = 0, nil
+        w = EXEC.me(T)
+        if flat(w.pos, q) > 1.4 * cell or math.abs(w.pos.y - q.y) > 40 then return "landing" end
+        i = i + 1
+        return nil
+      end
+      local function far(r) return math.sqrt((r.x - w.pos.x) ^ 2 + (r.z - w.pos.z) ^ 2) end
+      for j = math.min(#pts, i + 3), i + 1, -1 do         -- past a point already, for a later one is here
+        if not isHop(pts[j]) and far(pts[j]) < 6 and math.abs(pts[j].y - w.pos.y) < 12 then
+          i, stuck, best = j, 0, nil
+          q = pts[i]
+          break
         end
-        local d = far(q)
-        local tol = (i == #pts or isHop(pts[i + 1])) and 2.5 or 5
-        if d < tol then
-          i, stuck, best = i + 1, 0, nil
-        else
-          if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
-          if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
-          if stuck > 7 then return result(false, "stuck") end
-          local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
-          local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
-          if not moved then return result(false, why) end
-        end
+      end
+      local d = far(q)
+      if d < 60 and w.pos.y < q.y - 30 then return "level" end    -- it has fallen below the route
+      local tol = (i == #pts or isHop(pts[i + 1])) and 2.5 or 5
+      if d < tol then
+        i, stuck, best = i + 1, 0, nil
+        return nil
+      end
+      if best and d > best - 0.5 then stuck = stuck + 1 else stuck, best = 0, d end
+      if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
+      if stuck > 7 then return "stuck" end
+      local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
+      local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
+      return not moved and why or nil
+    end
+
+    while i <= #pts do
+      local why = step()
+      if why then
+        if not REROUTE[why] then return result(false, why) end
+        ban()
+        if not reroute(why) then return result(false, why) end
       end
     end
     if stance.cratePos then
@@ -341,14 +385,23 @@ do
       search = setmetatable({stances = s.count or 40}, {__index = T.lv.search})}
     local stances = MOVE.walk(world, lv)
     local r = RAND.new(RAND.seed(s.seed or 1, T.team, T.index, "route"))
-    local pool, want = {}, s.want or "any"
-    for k, st in ipairs(stances) do
-      if st.kind == "walk" and st.path and #st.path > 0 and st.dist >= (s.min or 80) then
-        local kinds = table.concat(st.kinds or {}, ",")
-        local ok = want == "any" or (want == "crate" and st.crate) or (want == "jump" and kinds:find("jump")) or
-          (want == "backflip" and kinds:find("backflip")) or (want == "hop" and (kinds:find("jump") or kinds:find("backflip")))
-        if ok then pool[#pool + 1] = st end
+    local want = s.cycle and s.cycle[T.index % #s.cycle + 1] or s.want or "any"
+    local function gather(want)
+      local pool = {}
+      for _, st in ipairs(stances) do
+        if st.kind == "walk" and st.path and #st.path > 0 and st.dist >= (s.min or 80) then
+          local kinds = table.concat(st.kinds or {}, ",")
+          local ok = want == "any" or (want == "crate" and st.crate) or (want == "jump" and kinds:find("jump")) or
+            (want == "backflip" and kinds:find("backflip")) or (want == "hop" and (kinds:find("jump") or kinds:find("backflip")))
+          if ok then pool[#pool + 1] = st end
+        end
       end
+      return pool
+    end
+    local pool = gather(want)
+    row.want = want
+    if #pool == 0 and want ~= "any" then            -- nothing of that kind in reach: any route will do, and the row says so
+      pool, row.fallback = gather("any"), want
     end
     if #pool == 0 then return finish(false, "no route") end
     local st = pool[1 + math.floor(r() * #pool)]

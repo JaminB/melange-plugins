@@ -74,9 +74,26 @@ do
         end
       end
     end
+    -- where a jump or a backflip leads, one place of each: a route with a hop is no shorter, so nothing else would offer one
+    for _, kind in ipairs{"jump", "backflip"} do
+      for i, node in ipairs(R.order) do
+        if R.via[node] == kind and i > 1 then
+          add(node)
+          break
+        end
+        if i % 40 == 0 then world.pause(1) end
+      end
+    end
+    -- an even sample of what can be reached (nearest first, so the stances lie at every distance), then whatever else fits
+    local order, at = R.order, {}
+    for k = 1, want do at[#at + 1] = math.max(2, math.min(#order, math.floor(k * #order / want + 0.5))) end
     for _, gap in ipairs{4, 2.5, 1.5} do
       local far = (gap * g.cell) ^ 2
-      for i, node in ipairs(R.order) do
+      for i, node in ipairs(gap == 4 and (function()
+        local o = {}
+        for _, k in ipairs(at) do o[#o + 1] = order[k] end
+        return o
+      end)() or order) do
         if #out > want then break end
         local n, ok = g.nodes[node], true
         for _, s in ipairs(out) do

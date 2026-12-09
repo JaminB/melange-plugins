@@ -53,7 +53,8 @@ do
   end
 
   -- Everything within reach of a node, nearest (in time) first: {order = {node...}, ms = {}, dist = {}, from = {}} by node.
-  -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step).
+  -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step),
+  -- ban ({[a * 65536 + b] = true}: moves from node a to node b that are not to be used).
   function NAV.reach(g, node, opt, pause)
     local ms, dist, from, done, order, via = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}, {}
     local heap, key, n = {node}, {ms[node]}, 1
@@ -97,7 +98,7 @@ do
           local b = e % 2 == 1 and l >> 16 & 0xffff or l & 0xffff
           local need = NEEDS[l >> 32 & 3]      -- a walk, or a drop off an edge, needs nothing
           local q = g.nodes[b]
-          if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) then
+          if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) and not (opt.ban and opt.ban[a * 65536 + b]) then
             local t = ms[a] + (l >> 34)
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
