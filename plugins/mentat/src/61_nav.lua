@@ -99,7 +99,7 @@ do
           local need = NEEDS[l >> 32 & 3]      -- a walk, or a drop off an edge, needs nothing
           local q = g.nodes[b]
           if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) and not (opt.ban and opt.ban[a * 65536 + b]) then
-            local t = ms[a] + (l >> 34)
+            local t = ms[a] + (l >> 34) + (need and opt.hopMs or 0)      -- a hop is a risk: a walk round it is worth a little time
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
               ms[b], dist[b], from[b], via[b] = t, d, a, KIND[l >> 32 & 3]

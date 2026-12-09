@@ -13,7 +13,7 @@ do
 
   local function allowances(world, lv)
     local jumps = MOVE.jumps ~= false
-    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR}
+    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR, hopMs = 2500}
   end
   local function at(g, node)
     local n = g.nodes[node]

@@ -136,7 +136,7 @@ return {
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.1, hopJump = -3, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
@@ -167,7 +167,7 @@ return {
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0.05, hopJump = -8, hopFlip = 7, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
@@ -198,7 +198,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = -4, hopFlip = 8, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
@@ -229,7 +229,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = -4, hopFlip = 8, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 16, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {
@@ -3251,7 +3251,7 @@ do
           local need = NEEDS[l >> 32 & 3]      -- a walk, or a drop off an edge, needs nothing
           local q = g.nodes[b]
           if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) and not (opt.ban and opt.ban[a * 65536 + b]) then
-            local t = ms[a] + (l >> 34)
+            local t = ms[a] + (l >> 34) + (need and opt.hopMs or 0)      -- a hop is a risk: a walk round it is worth a little time
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
               ms[b], dist[b], from[b], via[b] = t, d, a, KIND[l >> 32 & 3]
@@ -3402,7 +3402,7 @@ do
 
   local function allowances(world, lv)
     local jumps = MOVE.jumps ~= false
-    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR}
+    return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR, hopMs = 2500}
   end
   local function at(g, node)
     local n = g.nodes[node]
@@ -6411,7 +6411,7 @@ do
       local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
       if not start then return false end
       local water = (wum.game.match() or {}).waterLevel or -1e9
-      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned}, pauser())
+      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500}, pauser())
       if not R.ms[stance.node] then return false end
       pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
       fromNode, i, stuck, best = start, 1, 0, nil
