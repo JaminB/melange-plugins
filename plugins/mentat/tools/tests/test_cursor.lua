@@ -32,9 +32,11 @@ check(W and W.class == "payload", "the Airstrike's container is a payload")
 
 do   -- a strike's bombs are a line centred on the point, spaced as fitted
   local w = flat()
-  local q = CURSOR.P.air
+  local q = setmetatable({lead = 0}, {__index = CURSOR.P.air})    -- the fitted lead is a shift of the whole line
   local out = CURSOR.impacts(w, W, q, {x = 100, y = 0, z = 50}, 0, false)
   check(#out == q.n, "one impact for each bomb")
+  local led = CURSOR.impacts(w, W, CURSOR.P.air, {x = 100, y = 0, z = 50}, 0, false)
+  check(math.abs(led[1].z - out[1].z - CURSOR.P.air.lead) < 1e-6, "the lead moves the line along the heading")
   local cx, cz = 0, 0
   for _, i in ipairs(out) do cx, cz = cx + i.x / #out, cz + i.z / #out end
   check(math.abs(cx - 100) < 1e-6 and math.abs(cz - 50) < 1e-6, "centred on the point")
@@ -73,13 +75,13 @@ do   -- the models on the recorded worlds
     local world = PW.world(i)
     local me = world.me
     for _, name in ipairs{"kWeaponAirstrike", "kWeaponSuperAirstrike", "kWeaponConcreteDonkey", "kWeaponFatkins", "kWeaponAlienAbduction",
-      "kWeaponHomingMissile", "kUtilityGirder", "kWeaponSniperRifle"} do
+      "kWeaponHomingMissile", "kUtilityGirder", "kWeaponSniperRifle", "kUtilityBinoculars"} do
       local k = KNOW.get(name)
       local model = FAMILY.of(k)
       check(model, name .. " has a model")
       local item = {k = k, name = name, W = PHYS.weapon(name), worth = 1, cost = 0, model = model}
       local lv = LEVELS.get(PW.level(i))
-      local ctx = {world = world, lv = lv, me = me, bySlot = {}, range = {}, rings = {}, nearest = {}, force = {}, stances = {{id = "here", pos = me.pos}}}
+      local ctx = {world = world, lv = lv, me = me, bySlot = {}, range = {}, rings = {}, nearest = {}, force = {weapon = name}, stances = {{id = "here", pos = me.pos}}}
       for _, w in ipairs(world.worms) do ctx.bySlot[w.slot] = w ctx.range[w.slot] = PHYS.dist(w.pos, me.pos) end
       for _, e in ipairs(world.enemies) do ctx.nearest[#ctx.nearest + 1] = e end
       local list

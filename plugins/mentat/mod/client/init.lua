@@ -6818,11 +6818,11 @@ do
   CURSOR.P = {
     -- y0: the height the bombs are released at (absolute; up: over the point), speed along the heading (units a ms), spacing (units
     -- along the heading). From the first lab run (L-20261208-210407-9858): a bomber's bombs leave at y 681.2 at 0.15, 47.3 apart.
-    air = {n = 6, spacing = 47.3, y0 = 681.2, speed = 0.15},
-    super = {n = 3, spacing = 137, y0 = 739, speed = 0},
+    air = {n = 6, spacing = 47.3, y0 = 681.2, speed = 0.15, lead = -7.4},   -- lead: the bombs land this far along the heading from the model (median of 33)
+    super = {n = 3, spacing = 137, y0 = 739, speed = 0, lead = -4.9},
     fat = {n = 1, spacing = 0, y0 = 681.2, speed = 0.15},
     donkey = {n = 1, spacing = 0, up = 1523, speed = 0},
-    alien = {radius = 60, kills = true},
+    alien = {radius = 175, share = 0.5},   -- lab: a worm in the beam lost half its health
     heading = 0,            -- where a strike goes when the cursor's view is not turned (the view's default)
     homing = {power = 0.53, ticks = 41, speed = nil},
     girder = {w = 94.1, h = 48.1, lift = 1, reach = 280},
@@ -6877,7 +6877,7 @@ do
     local top = q.y0 and math.max(q.y0, p.y + 80) or p.y + q.up
     local fall = math.sqrt(2 * (top - p.y) / math.abs(g))
     for i = 1, q.n do
-      local o = (i - (q.n + 1) / 2) * q.spacing
+      local o = (i - (q.n + 1) / 2) * q.spacing + (q.lead or 0)
       local x, z = p.x + dx * o, p.z + dz * o
       if land then
         local from = {x = x - dx * q.speed * fall, y = top, z = z - dz * q.speed * fall}
@@ -6890,11 +6890,13 @@ do
     return out
   end
 
+  -- The beam takes half the health of each worm within its radius that has open sky over it (lab: 172 in, 185 out; the
+  -- worms under a roof of land lost nothing).
   local function alienRows(ctx, p)
     local rows = {}
     for _, w in ipairs(ctx.world.worms) do
-      if horiz(w.pos, p) <= P.alien.radius and math.abs(w.pos.y - p.y) < 120 then
-        rows[#rows + 1] = {slot = w.slot, damage = P.alien.kills and w.health or 0, drown = 0, fall = 0, kill = P.alien.kills and 1 or nil}
+      if horiz(w.pos, p) <= P.alien.radius and not ctx.world.ray(w.pos.x, w.pos.y + 25, w.pos.z, w.pos.x, w.pos.y + 900, w.pos.z) then
+        rows[#rows + 1] = {slot = w.slot, damage = math.floor(w.health * P.alien.share), drown = 0, fall = 0}
       end
     end
     return rows
@@ -6949,7 +6951,7 @@ do
 
   function STRIKE.estimate(ctx, item, target)
     local kind = kindOf(item)
-    if kind == "bino" then return forced(ctx, item) and 0.05 or nil end
+    if kind == "bino" then return forced(ctx, item) and 1 or nil end
     local best = 0
     for _, h in ipairs(headings(ctx, item, kind, target)) do
       local v = value(ctx, item, kind, target.pos, h)
@@ -6985,6 +6987,7 @@ do
     end
     c.family, c.how, c.kind, c.bombs = "strike", kind, kind, kind == "super" and P.super.n or nil
     c.target = target.slot
+    if kind == "bino" then c.flat = 1 end    -- a look has no damage: only a forced turn asks for it
     return {c}
   end
 
@@ -7121,6 +7124,21 @@ do
     if t and t > 0 then return y + up - (up + down) * t end
   end
 
+  -- The height of a girder's centre over x, z: its underside a little over the highest land under its footprint, or nil on a
+  -- footprint whose land varies more than a worm climbs.
+  local function perch(world, x, z, y)
+    local G = P.girder
+    local lo, hi
+    for _, o in ipairs{{0, 0}, {-G.w / 2, -G.w / 2}, {G.w / 2, -G.w / 2}, {-G.w / 2, G.w / 2}, {G.w / 2, G.w / 2}} do
+      local g = ground(world, x + o[1], y, z + o[2], 60, 80)
+      if g then
+        lo, hi = math.min(lo or g, g), math.max(hi or g, g)
+      end
+    end
+    if not hi or hi - lo > 70 or math.abs(hi - y) > 60 then return nil end
+    return hi + G.h / 2 + G.lift
+  end
+
   -- Whether the box at pos (the girder's centre) has the room: nothing of the land in it, none of the worms.
   local function roomAt(world, pos, noLand)
     local G = P.girder
@@ -7131,7 +7149,8 @@ do
       end
     end
     if noLand then return true end
-    for _, o in ipairs{{0, 0}, {-hw + 4, -hw + 4}, {hw - 4, -hw + 4}, {-hw + 4, hw - 4}, {hw - 4, hw - 4}} do
+    for _, o in ipairs{{0, 0}, {-hw + 2, -hw + 2}, {hw - 2, -hw + 2}, {-hw + 2, hw - 2}, {hw - 2, hw - 2}, {0, -hw + 2}, {0, hw - 2}, {-hw + 2, 0}, {hw - 2, 0},
+      {-hw / 2, -hw / 2}, {hw / 2, -hw / 2}, {-hw / 2, hw / 2}, {hw / 2, hw / 2}} do
       local x, z = pos.x + o[1], pos.z + o[2]
       local t = world.ray(x, pos.y + hh, z, x, pos.y - hh + 2.5, z)
       if t then return false end
@@ -7184,9 +7203,9 @@ do
         local ux, uz = (e.pos.x - me.pos.x) / d, (e.pos.z - me.pos.z) / d
         for _, s in ipairs{60, 85} do
           local x, z = me.pos.x + ux * s, me.pos.z + uz * s
-          local g = ground(world, x, me.pos.y, z, 60, 80)
-          if g and math.abs(g - me.pos.y) < 40 and horiz({x = x, z = z}, e.pos) > G.w / 2 + 15 then
-            local pos = {x = x, y = g + G.h / 2 + G.lift, z = z}
+          local py = perch(world, x, z, me.pos.y)
+          if py and horiz({x = x, z = z}, e.pos) > G.w / 2 + 15 then
+            local pos = {x = x, y = py, z = z}
             if horiz(pos, me.pos) <= G.reach and roomAt(world, pos) then
               local blocks, now = 0, 0
               for j = 1, math.min(3, #ctx.nearest) do
@@ -7204,6 +7223,19 @@ do
               end
             end
           end
+        end
+      end
+    end
+    -- the lab (a forced girder turn): one pose toward the nearest enemy, wanted or not, so the use can be measured
+    if #out == 0 and EXEC.switches().girderLab and ctx.nearest[1] then
+      local e = ctx.nearest[1]
+      local d = math.max(horiz(e.pos, me.pos), 1)
+      for _, s in ipairs{70, 100, 50} do
+        local x, z = me.pos.x + (e.pos.x - me.pos.x) / d * s, me.pos.z + (e.pos.z - me.pos.z) / d * s
+        local py = perch(world, x, z, me.pos.y)
+        if py then
+          local pos = {x = x, y = py, z = z}
+          if roomAt(world, pos) then out[#out + 1] = {id = "gl" .. s, kind = "cover", pos = pos, value = 1} break end
         end
       end
     end
@@ -7323,29 +7355,44 @@ do
     return nil, a2, a3
   end
 
-  -- Every change of the land while a use is watched: {t, x, y, z, r}. An explosion is one, and so is a donkey's dig.
+  -- Every explosion while a use is watched: {t, x, y, z, r (the worm damage radius), blast}.
   local carves
-  U.on("Land.NewShape", function(e)
-    if not carves then return end
-    local p = e.pos or {}
-    carves[#carves + 1] = {t = ms(), x = p.x or p[1], y = p.y or p[2], z = p.z or p[3], r = e.radius}
+
+  U.on("Explosion", function(e)
+    if not carves or type(e.damageEpicentre) ~= "table" then return end
+    local c = e.damageEpicentre
+    carves[#carves + 1] = {t = ms(), blast = true, x = c[1], y = c[2], z = c[3], r = e.wormDamageRadius}
   end)
 
-  local function healths()
+  -- The worms' health when the item was used, kept until the turn ends (damage is booked then): see "cursor-result".
+  local pendingHp
+  U.on("melange.turn", function()
+    if not pendingHp then return end
+    local after = {}
+    for _, w in ipairs(wum.game.worms() or {}) do after[w.slot] = {h = w.health, alive = w.alive} end
     local out = {}
-    for _, w in ipairs(wum.game.worms() or {}) do out[w.slot] = {h = w.health, alive = w.alive, x = w.pos.x, y = w.pos.y, z = w.pos.z} end
-    return out
-  end
-  -- What the worms lost, and who is gone, between two readings: {slot = lost}.
-  local function lost(before, after)
-    local out = {}
-    for slot, b in pairs(before) do
+    for slot, b in pairs(pendingHp.hp) do
       local a = after[slot]
       local d = b.h - (a and a.alive and a.h or 0)
       if d ~= 0 then out[#out + 1] = string.format("%d:%.0f%s", slot, d, (a and a.alive) and "" or "x") end
     end
     table.sort(out)
-    return table.concat(out, " ")
+    U.log("info", "cursor-result: " .. wum.json.encode({kind = pendingHp.kind, turn = pendingHp.turn, team = pendingHp.team, lost = table.concat(out, " ")}))
+    pendingHp = nil
+  end)
+
+  -- One line for the use, one for its long parts (the log cuts a line at about 8000 characters).
+  local function emit(rec)
+    local long = {turn = rec.turn, team = rec.team, kind = rec.kind, carves = rec.carves, impacts = rec.impacts, flights = rec.flights}
+    rec.carves, rec.impacts, rec.flights = nil, nil, nil
+    U.log("info", "cursor: " .. wum.json.encode(rec))
+    if long.carves or long.impacts or long.flights then U.log("info", "cursor-detail: " .. wum.json.encode(long)) end
+  end
+
+  local function healths()
+    local out = {}
+    for _, w in ipairs(wum.game.worms() or {}) do out[w.slot] = {h = w.health, alive = w.alive, x = w.pos.x, y = w.pos.y, z = w.pos.z} end
+    return out
   end
 
   local function strikeLog(T, plan, rec, seen)
@@ -7356,26 +7403,38 @@ do
           label = s.label, t = s.t}
       end
     end
-    local list = {}
-    for _, i in ipairs(rec.impacts) do
-      if i.last then list[#list + 1] = i.last end
+    -- where it went off: the main blasts (the biggest radius of the use), else where each flyer was last seen
+    local list, rmax = {}, 0
+    for _, b in ipairs(rec.carves or {}) do
+      if b.blast and b.r and b.r > rmax then rmax = b.r end
+    end
+    for _, b in ipairs(rec.carves or {}) do
+      if b.blast and rmax > 0 and b.r >= rmax * 0.9 then list[#list + 1] = b end
+    end
+    rec.blasts = #list
+    if #list == 0 then
+      for _, i in ipairs(rec.impacts) do
+        if i.last then list[#list + 1] = i.last end
+      end
     end
     local cx, cz = 0, 0
     for _, p in ipairs(list) do cx, cz = cx + p.x / #list, cz + p.z / #list end
     if #list > 0 then rec.centre = {x = cx, z = cz} end
     local pred = plan.option.impacts or {}
+    local shift = {x = (rec.aimPt and rec.aimPt.x or plan.option.point.x) - plan.option.point.x, z = (rec.aimPt and rec.aimPt.z or plan.option.point.z) - plan.option.point.z}
     -- each predicted impact against the nearest observed one
     local errs = {}
     for _, q in ipairs(pred) do
       local best
       for _, p in ipairs(list) do
-        local d = horiz(p, q)
+        local d = horiz(p, {x = q.x + shift.x, z = q.z + shift.z})
         if not best or d < best then best = d end
       end
       if best then errs[#errs + 1] = string.format("%.1f", best) end
     end
-    rec.predErr = table.concat(errs, ",")
-    U.log("info", "cursor: " .. wum.json.encode(rec))
+    rec.predErr = table.concat(errs, ",")    -- the pattern moved by the level's aim error: what the model is asked
+    rec.aimPt = nil
+    emit(rec)
   end
 
   local function normal(T) return SKILL.normal(T.hand) end
@@ -7390,29 +7449,34 @@ do
     if switch("exact") then ex, ez = 0, 0 end
     local live = plan.target.slot and wormPos(plan.target.slot) or plan.target.pos
     local p = {x = (live or c.point).x + ex, y = (live or c.point).y, z = (live or c.point).z + ez}
-    local args = {x = p.x, y = p.y, z = p.z, commit = true}
+    local args = {x = p.x, y = p.y, z = p.z, commit = true, ytol = 0}
     if (kind == "air" or kind == "super" or kind == "fat") and lv.search.strikeDirection then
       args.dir = {x = math.sin(c.yaw), z = math.cos(c.yaw)}
     end
     if kind == "super" then args.bombs = c.bombs or 3 end
     local rec = {kind = kind, turn = T.index, team = T.team, level = T.level, item = plan.item, slot = plan.target.slot, plan = pt(c.point),
-      aim = pt(p), yaw = c.yaw, dir = args.dir ~= nil, err = string.format("%.1f,%.1f", ex, ez), t0 = ms(),
+      aimPt = p, aim = pt(p), yaw = c.yaw, dir = args.dir ~= nil, err = string.format("%.1f,%.1f", ex, ez), t0 = ms(),
       pred = {}}
     for _, i in ipairs(c.impacts or {}) do rec.pred[#rec.pred + 1] = pt(i) end
     local before, hp = handlesNow(), healths()
     carves = {}
+    rec.near = {}
+    for slot, h in pairs(hp) do
+      local d = horiz(h, p)
+      if d < (kind == "alien" and 900 or 260) then rec.near[#rec.near + 1] = string.format("%d:%.0f:%.0f:%.0f", slot, d, h.y - p.y, h.h) end
+    end
     local ok, why, e = call(T, string.format("target %s %.0f,%.0f", kind, p.x, p.z), "target", args)
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, ticks = e.ticks, why = e.why} end
     if not ok then
       rec.how = "refused:" .. tostring(why)
-      U.log("info", "cursor: " .. wum.json.encode(rec))
+      emit(rec)
       return nil, why
     end
     local seen = follow(T, before, kind == "alien" and 9000 or 12000, kind == "alien" and 1500 or 800)
     EXEC.sleep(1500)
     rec.how = "done"
     rec.carves, carves = carves, nil
-    rec.lost = lost(hp, healths())
+    pendingHp = {hp = hp, kind = kind, turn = T.index, team = T.team}
     strikeLog(T, plan, rec, seen)
     return true
   end
@@ -7435,20 +7499,20 @@ do
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, why = e.why} end
     if not ok2 then
       rec.how = "refused:" .. tostring(why2)
-      U.log("info", "cursor: " .. wum.json.encode(rec))
+      emit(rec)
       return nil, why2
     end
     local seen = follow(T, before, 14000, 1000)
     EXEC.sleep(1000)
     rec.how = "done"
     rec.carves, carves = carves, nil
-    rec.lost = lost(hp, healths())
+    pendingHp = {hp = hp, kind = "homing", turn = T.index, team = T.team}
     rec.flights = {}
     for _, s in ipairs(seen) do
-      rec.flights[#rec.flights + 1] = {kind = s.kind, label = s.label, first = s.first, vel = s.vel, last = s.last, t = s.t, path = s.path ~= "" and s.path or nil}
+      rec.flights[#rec.flights + 1] = {kind = s.kind, label = s.label, first = s.first, vel = s.vel, last = s.last, t = s.t, path = s.path ~= "" and s.path:sub(-2500) or nil}
       if s.last and s.kind == "flyer" then rec.end_ = pt(s.last) rec.dist = PHYS.dist(s.last, live) end
     end
-    U.log("info", "cursor: " .. wum.json.encode(rec))
+    emit(rec)
     return true
   end
 
@@ -7456,10 +7520,18 @@ do
     local c = plan.option
     local rec = {kind = "girder", turn = T.index, team = T.team, level = T.level, item = plan.item, use = c.kind, plan = pt(c.at), t0 = ms(),
       from = pt(EXEC.me(T).pos)}
-    local ok, why, e = call(T, string.format("girder %.0f,%.0f,%.0f", c.at.x, c.at.y, c.at.z), "girder", {pos = c.at})
+    local ok, why, e
+    rec.tries = 0
+    for _, up in ipairs{0, 12, 24} do    -- the kit stays up after an overlap: the same place a little higher
+      rec.tries = rec.tries + 1
+      local at = {x = c.at.x, y = c.at.y + up, z = c.at.z}
+      ok, why, e = call(T, string.format("girder %.0f,%.0f,%.0f", at.x, at.y, at.z), "girder", {pos = at})
+      rec.asked = pt(at)
+      if ok or why ~= "overlap" then break end
+    end
     if e then rec.sent = {x = e.x, y = e.y, z = e.z, err = e.err, why = e.why, steps = e.steps, snapped = e.angleSnapped} end
     rec.how = ok and "placed" or ("refused:" .. tostring(why))
-    U.log("info", "cursor: " .. wum.json.encode(rec))
+    emit(rec)
     if not ok then return nil, why end
     EXEC.sleep(300)
     return true
@@ -7485,9 +7557,9 @@ do
     rec.how = ok and "done" or ("refused:" .. tostring(why))
     if ok then
       EXEC.sleep(1200)
-      rec.lost = lost(hp, healths())
+      pendingHp = {hp = hp, kind = rec.kind, turn = T.index, team = T.team}
     end
-    U.log("info", "cursor: " .. wum.json.encode(rec))
+    emit(rec)
     if not ok then return nil, why end
     return true
   end
