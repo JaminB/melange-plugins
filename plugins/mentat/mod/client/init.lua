@@ -160,7 +160,7 @@ return {
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0.1, humans = 1.2,
       explosiveSecondary = 0.8, explosiveThreat = 2, strikeSecondary = 1, punchThroughLand = 10,
       multipleUse = 1.5, variety = 0.4, crate = 30000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      crateUtility = 1, move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0.05, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
@@ -191,7 +191,7 @@ return {
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
       variety = 0.4, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
@@ -222,7 +222,7 @@ return {
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
       variety = 0, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
@@ -3758,7 +3758,7 @@ end
 --            one's own times 1 + wormExchange; and a little for an item that runs out
 --   place    a crate picked up, Sandtide's line and clock, the walk; against it, how exposed the worm ends
 --
--- Weights that no term reads yet: move, moveIfNotMoved, teleport, retreatOffensive, strikeSecondary, distance,
+-- Weights that no term reads yet: move, teleport, retreatOffensive, strikeSecondary, distance,
 -- punchThroughLand, multipleUse, nearbyWorms, wormValue. They belong to the movement and family tasks.
 do
   local REF = {damage = 0.04, kill = 200}
@@ -3777,6 +3777,7 @@ do
     edge = 10,            -- the sea all round
     line = 40,            -- under Sandtide's line at the turn's end
     walk = 1 / 3000,      -- a point per 3 s of walking
+    moveFirst = 0.25,     -- a point per point of weights.moveIfNotMoved, for any place but here (calibrated: stock's S2 move share)
     clock = 1 / 1000,     -- per ms of walking, when Sandtide's clock is nearly out
     drum = {damage = 40, damageRadius = 70, impulse = 0.15, impulseRadius = 90, impulseOffset = 0},   -- a guess, not measured
     persona = 0.25,       -- the most a persona changes an effect's value, up or down
@@ -3950,6 +3951,7 @@ do
     local world, lv = ctx.world, ctx.lv
     local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
+    if stance.kind ~= "here" then s = s + lv.weights.moveIfNotMoved * C.moveFirst end
     if stance.kinds then      -- a level's taste for jumping and flipping (a calibration value: stock's S3 rates)
       local j, f = false, false
       for _, k in ipairs(stance.kinds) do j, f = j or k == "jump", f or k == "backflip" end
