@@ -405,7 +405,7 @@ do
     g.ok("backflip")
     check(g.flips == 1 and math.abs(g.me.pos.x - 49.3) < 3, "level " .. lv .. " backflips: x " .. g.me.pos.x)
     local c = find(g, "sequence")
-    check(c and c[2][1].input == "JumpBack" and c[2][2].input == "JumpBack" and c[2][2].at < 15, "two taps inside the window")
+    check(c and c[2][1][1] == "JumpBack" and c[2][2][1] == "JumpBack" and c[2][2].at < 15, "two taps inside the window")
   end
   -- a jump that does not leave the ground
   g = route(3, {"walk", "jump", "walk"}, nodes, {setup = function(g) g.noJump = true end})

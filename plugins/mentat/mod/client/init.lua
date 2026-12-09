@@ -6303,7 +6303,7 @@ do
       ok, why = EXEC.call(T, "jump", "hold", {"Jump"}, 3)
       T.moves.jumps = T.moves.jumps + 1
     else
-      ok, why = EXEC.call(T, "backflip", "sequence", {{input = "JumpBack", at = 0, ticks = 3}, {input = "JumpBack", at = 9, ticks = 3}})
+      ok, why = EXEC.call(T, "backflip", "sequence", {{"JumpBack", at = 0, ticks = 3}, {"JumpBack", at = 9, ticks = 3}})
       T.moves.backflips = T.moves.backflips + 1
     end
     if not ok then return false, why end
