@@ -243,7 +243,7 @@ do
     return pts
   end
   local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
-  local REROUTE = {arc = true, landing = true, ["no-jump"] = true, stuck = true, level = true, face = true}
+  local REROUTE = {arc = true, landing = true, fall = true, ["no-jump"] = true, stuck = true, level = true, face = true}
 
   function EXEC.walk(T, stance, untilMs)
     T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0,
