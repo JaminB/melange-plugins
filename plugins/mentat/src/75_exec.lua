@@ -27,6 +27,7 @@ do
   local results = {}               -- wum.pilot call id -> its end
   local recent = {}                -- team -> rules names of its last items
   local test = {}                  -- the test switches
+  local tally = {}                 -- test: level and item -> turns it was used in
   EXEC.jumps = false
 
   -- The turn this machine plays, for the screen: team, and whether it has made its first input yet. nil between turns.
@@ -36,6 +37,7 @@ do
   end
 
   local function switches() return U.testing() and test or {} end
+  EXEC.switches = switches
   local function ms() return wum.game.tick() * 20 end
   local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
 
@@ -465,6 +467,7 @@ do
     recent[T.team] = r
     table.insert(r, 1, plan.key)
     r[KEEP + 1] = nil
+    if T.order then tally[T.level .. plan.item] = (tally[T.level .. plan.item] or 0) + 1 end
     if plan.try then KNOW.markTried(plan.item) end
     run(T, retreat)
     return true
@@ -483,7 +486,20 @@ do
     T.pace = RAND.new(RAND.seed(p.seed, T.team, T.index, "pace"))
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
-      recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon, target = s.target, stance = s.stance, ban = {}}}
+      recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon
+      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}}
+    if s.quota then
+      local left, all = {}, {}
+      for i, name in ipairs(s.weapons or {}) do
+        local n = tally[T.level .. name] or 0
+        local e = {name = name, n = n * 100 + i}
+        all[#all + 1] = e
+        if n < s.quota then left[#left + 1] = e end
+      end
+      T.order = #left > 0 and left or all
+      table.sort(T.order, function(a, b) return a.n < b.n end)
+      T.spec.force.weapon = table.remove(T.order, 1).name
+    end
     MOVE.jumps = EXEC.jumps
   end
 
@@ -498,6 +514,10 @@ do
     T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
+    while T.order and T.order[1] and plan.kind ~= "attack" do
+      T.spec.force.weapon = table.remove(T.order, 1).name
+      plan = planned(T, think(T))
+    end
     T.over = THINK.waited(job, T.wait + T.start - job.t0)
     for try = 1, 4 do
       tell(T, plan)
@@ -614,7 +634,9 @@ do
   U.on("melange.match.end", reset)
 
   -- Test runs only ([Testing] Enabled=1), through the mod's environment. False outside one. Each call sets all of them:
-  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
+  --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon;
+  --     or weapons = {names}: the turn's index picks one; with
+  --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
