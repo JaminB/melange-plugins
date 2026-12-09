@@ -1,3 +1,16 @@
+## 1.2.0
+
+Eight teams, and hints for computer players. Needs Melange 0.18.0 or later; 5 to 8 teams need Melange 0.21.
+
+- Sandtide plays with up to 8 teams: every team has its own glass and its own pill, and the pills shrink to fit a row of
+  up to 8. With 4 teams or fewer nothing changes: the match and the clock message are exactly Sandtide 1.1's, so old
+  recordings still replay.
+- A team's pill, hourglass and the name of a cursed worm use the colour of the team's alliance, so a human and its ally
+  share one.
+- New for computer players (Melange 0.21): the `ai` hints in the manifest (the sand line, the team clock, the curse and
+  the break-out with its aim bands) and the notes `sandtide.line`, `sandtide.clock` and `sandtide.curse`. Presentation
+  only: the match plays the same with or without them.
+
 ## 1.1.1
 
 - Worms 17-32 get the sand curse and freed state when the core plays 32 worms (Melange 0.20). Their sand coat is not drawn

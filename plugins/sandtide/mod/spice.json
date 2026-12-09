@@ -1,7 +1,7 @@
 {
   "spiceVersion": 1,
   "id": "sandtide",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "name": "Sandtide",
   "authors": [
     "Melange"
@@ -213,6 +213,51 @@
       ]
     }
   ],
+  "ai": {
+    "version": 1,
+    "mechanics": [
+      {
+        "id": "sandtide.line",
+        "mode": "sandtide/sandworms",
+        "kind": "zone",
+        "avoid": "below",
+        "note": "sandtide.line",
+        "advice": "End the turn with every worm above the line. A worm resting below it at the end of its team's turn is cursed once that team's glass is empty."
+      },
+      {
+        "id": "sandtide.clock",
+        "mode": "sandtide/sandworms",
+        "kind": "team-clock",
+        "note": "sandtide.clock",
+        "runsOn": "own-turn",
+        "advice": "Decide fast: turn time costs the team's clock, and the intro, the shot and the retreat cost nothing."
+      },
+      {
+        "id": "sandtide.curse",
+        "mode": "sandtide/sandworms",
+        "kind": "curse",
+        "note": "sandtide.curse",
+        "advice": "The latest curse: its team, its worms (slots) and its status. A cursed worm is anchored for the match unless it breaks out."
+      },
+      {
+        "id": "sandtide.breakout",
+        "mode": "sandtide/sandworms",
+        "kind": "break-out",
+        "when": "own-turn-cursed",
+        "press": ["jump", "aim", "jump"],
+        "windowTicks": 200,
+        "minGapTicks": 25,
+        "endsTurn": true,
+        "bands": [
+          { "technique": "gnaw", "pitchMaxDeg": -25 },
+          { "technique": "rend", "pitchMaxDeg": 10 },
+          { "technique": "heave", "pitchMaxDeg": 40 },
+          { "technique": "shard", "pitchMinDeg": 40 }
+        ],
+        "advice": "A cursed worm on its own turn presses JUMP, aims into a band, and presses JUMP again between 25 and 200 ticks later. A shot or a backflip in between cancels it. The tail comes off after the show, the worm walks and jumps slower and loses half its health."
+      }
+    ]
+  },
   "settings": [
     {
       "key": "cameraTour",

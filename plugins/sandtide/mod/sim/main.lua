@@ -139,7 +139,7 @@ local POLL       = 50      -- ticks between reads of the land and RoundTime unti
 local CLK_POLL   = 5       -- ticks between turn-clock reads while a turn is live (0.1 s)
 local D_MAX      = 140     -- the largest decrease one poll may debit: CLK_POLL * 20 ms plus 40 ms of slack
 local SEND_EVERY = 50      -- ticks between Sandtide.Clock sends while a glass runs
-local TEAMS      = 4       -- team slots 0 .. TEAMS - 1
+local TEAMS      = 8       -- team slots 0 .. TEAMS - 1 (Melange 0.21 plays up to 8 teams; older cores only ever have 0..3)
 
 local function info(...) wum.log.info(unpack(arg)) end
 local function warn(...) wum.log.warn(unpack(arg)) end
@@ -334,22 +334,56 @@ local function send(name, value)
     if not ok then warnOnce("send " .. name, "sandtide:", name, "not sent:", why) end
 end
 
+-- The notes for computer players (Melange 0.21: wum.sim.note; an older core has none and these are skipped). Presentation
+-- only, like the messages: nothing here is stored, hashed or read back, so a match plays the same with or without them.
+-- A refused note is logged once per key.
+local function note(key, value)
+    if not wum.sim.note then return end
+    local ok, why = wum.sim.note(key, value)
+    if not ok then warnOnce("note " .. key, "sandtide: the", key, "note was refused:", why) end
+end
+
 local function sendLine()
     if not S.line then return end
     send("Sandtide.Line", string.format("%.2f|%.2f|%.2f|%d|%d|%d", S.line, S.minY, S.maxY, CFG.teamClockMs,
         S.roundMs or 0, S.phase))
+    -- sandtide.line: the sand line (world Y, the same for the whole match), the land's range, the glass and the phase.
+    note("line", { y = tonumber(string.format("%.2f", S.line)), minY = tonumber(string.format("%.2f", S.minY)),
+        maxY = tonumber(string.format("%.2f", S.maxY)), phase = S.phase, roundMs = S.roundMs or 0 })
+end
+
+-- The number of team slots on the wire: one past the highest team that has a glass, but never below 4 (v1's width).
+local function clockWidth()
+    local n = 4
+    for k = TEAMS - 1, 4, -1 do
+        if S.clk[k] ~= nil then
+            n = k + 1
+            break
+        end
+    end
+    return n
 end
 
 local function sendClock()
+    local n = clockWidth()
     local c, flags, bit = {}, 0, 1
-    for k = 0, TEAMS - 1 do
+    local ms, empty, cursed = {}, {}, {}
+    for k = 0, n - 1 do
         c[k + 1] = string.format("%d", S.clk[k] or -1)
+        ms[k + 1] = S.clk[k] or -1
+        empty[k + 1] = S.empty[k] and 1 or 0
+        cursed[k + 1] = S.cursedBy[k] or 0
         if S.empty[k] then flags = flags + bit end
         if S.cursedBy[k] and S.cursedBy[k] > 0 then flags = flags + bit * 2 end
         bit = bit * 4
     end
-    send("Sandtide.Clock", string.format("v1|%d|%s|%d|%d|%d", S.turnTeam, table.concat(c, ","), flags,
+    -- v1 (up to 4 teams) is byte for byte what Sandtide 1.1 sent. v2 (5 to 8 teams) has the same fields; the number of
+    -- clocks is the number of commas in field 3 plus one, and the flags use 2 bits a team (up to 16 bits).
+    local ver = n > 4 and "v2" or "v1"
+    send("Sandtide.Clock", string.format("%s|%d|%s|%d|%d|%d", ver, S.turnTeam, table.concat(c, ","), flags,
         wum.sim.tick(), CFG.teamClockMs))
+    -- sandtide.clock: ms and the empty and cursed flags by team slot (arrays, index = slot + 1; -1 ms: no such team).
+    note("clock", { active = S.turnTeam, ms = ms, empty = empty, cursed = cursed, full = CFG.teamClockMs })
 end
 
 local function sendCurse()
@@ -357,6 +391,10 @@ local function sendCurse()
     if not c then return end
     send("Sandtide.Curse", c.slots .. "|" .. string.format("%d|%d|%d,%d,%d|", c.hold, c.tick, INTRO, c.per, OUTRO) ..
         c.status .. "|" .. string.format("%d|%d", c.team, c.seq))
+    -- sandtide.curse: the latest curse (the slots it took, as an array of numbers; empty when it spared everyone).
+    local slots = {}
+    for v in string.gfind(c.slots, "%d+") do table.insert(slots, tonumber(v)) end
+    note("curse", { team = c.team, seq = c.seq, status = c.status, slots = slots, tick = c.tick })
 end
 
 -- The break-out playing, as its "s" line of Sandtide.Break (see the break-out section); "-" while there is none.

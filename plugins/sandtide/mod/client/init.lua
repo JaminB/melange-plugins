@@ -613,8 +613,31 @@ for i = 0, 8 do HGN.drop[i] = string.format("hud/hg_drop_%02d", i) end
 local COLS = {
     bone = 0xF4E2BC, amber = 0xFFB050, ember = 0xFF6A2A, red = 0xFF3B2E, water = 0x8FD4FF, deep = 0x5AA8FF,
     sand = 0xE8C890, white = 0xFFFFFF, black = 0x000000, shadow = 0x1A0E06,
-    team = { [0] = 0xFF5A4A, 0x5AA0FF, 0x6BE06B, 0xFFD94A },
+    team = { [0] = 0xFF5A4A, 0x5AA0FF, 0x6BE06B, 0xFFD94A },    -- the four alliance colours (the game's red, blue, green, yellow)
 }
+
+-- A team's colour is its alliance's: allied teams (a human and its AI ally, up to 8 teams in 4 alliances, Melange 0.21)
+-- share one. wum.game.teams() gives each team's `alliance`; without it (an older core, or an alliance outside 0..3) the
+-- team's own number picks the colour, as before. The map is read again at each clock message, so a late join sees it.
+local ALLI = {}
+local function refreshAlliances()
+    if not (wum.game and wum.game.teams) then return end
+    local ok, list = pcall(wum.game.teams)
+    if not (ok and type(list) == "table") then return end
+    for _, t in ipairs(list) do
+        local slot, al = math.tointeger(tonumber(t.slot)), math.tointeger(tonumber(t.alliance))
+        if slot and al and al >= 0 and al <= 3 then ALLI[slot] = al end
+    end
+end
+-- The index into COLS.team for team k, or nil for an unknown team.
+local function colourOf(k)
+    if k == nil then return nil end
+    return ALLI[k] or (k % 4)
+end
+local function teamRgb(k)
+    local c = colourOf(k)
+    return c and COLS.team[c] or nil
+end
 
 function HG.reset()
     HG.state = "hidden"      -- hidden, run, empty, shatter, water, flood
@@ -668,7 +691,7 @@ end
 function HG.strike(live, team, again)
     AU.stop("pour")
     if not live then return end
-    HG.beatTeam, HG.beatRgb = team, team and COLS.team[team] or nil
+    HG.beatTeam, HG.beatRgb = team, team and teamRgb(team) or nil
     if again then
         HG.jolt = max(HG.jolt, 0.8)
         AU.play("glass_crack", 0.9, 0.9)
@@ -955,7 +978,7 @@ function HG.draw()
     end
     x0, y0 = x0 + jx, y0 + jy
     local st = HG.state
-    local tc = COLS.team[HG.team] or COLS.bone
+    local tc = teamRgb(HG.team) or COLS.bone
     HG.img("hud/hg_shadow", R.full, x0, y0, s, a * 0.9)
     local bu = st == "shatter" and (G.now - HG.shAt) or 0     -- seconds into the strike beat
 
@@ -1074,7 +1097,8 @@ end
 
 function MSG.clock(p)
     local f = U.split(tostring(p and p.value or ""), "|")
-    if f[1] ~= "v1" then return end
+    if f[1] ~= "v1" and f[1] ~= "v2" then return end   -- v1: up to 4 teams; v2: 5 to 8 (the count is the field's length)
+    refreshAlliances()
     local act = math.tointeger(tonumber(f[2])) or -1
     if act >= 0 and TM.active < 0 then
         U.log(string.format("sandtide: hud turn start team=%d clock=%s", act, tostring(f[3])))
@@ -1092,7 +1116,7 @@ function MSG.clock(p)
         end
     end
     local cs = U.split(f[3] or "", ",")
-    for k = 0, 3 do
+    for k = 0, 7 do
         local v = tonumber(cs[k + 1])
         TM.c[k] = (v and v >= 0) and v or nil
     end
@@ -1162,8 +1186,10 @@ function PL.draw(x0, y0, s0, a)
     if a <= 0.01 then return end
     local s = s0 * PL.K    -- well over the art's nominal size: the pills are the chess clock, read at a glance at 720p
     local ks = {}
-    for k = 0, 3 do if TM.c[k] then ks[#ks + 1] = k end end
+    for k = 0, 7 do if TM.c[k] then ks[#ks + 1] = k end end
     if #ks == 0 then return end
+    -- Up to 4 pills in one row at PL.K; 5 to 8 shrink so the row stays about as wide as 5 big ones (at 8 teams: 0.88).
+    if #ks > 4 then s = s0 * PL.K * 4.4 / #ks end
     local gap, total = 6 * s, 0
     for _, k in ipairs(ks) do total = total + 64 * s * (k == HG.team and 1.25 or 1) end
     total = total + gap * (#ks - 1)
@@ -1176,7 +1202,7 @@ function PL.draw(x0, y0, s0, a)
         local ms = TM.ms(k) or 0
         local spent = TM.cursedTeam(k)
         local empty = TM.spent(k) or TM.empty(k) or ms <= 0
-        local tc = COLS.team[k] or COLS.bone
+        local tc = teamRgb(k) or COLS.bone
         local body = spent and U.mix(tc, 0x6A5A40, 0.65) or (empty and U.mix(tc, 0x2A0A06, 0.55) or tc)
         local pa = a * (act and 1 or 0.85)
         if act then
@@ -2817,7 +2843,7 @@ function BAN.draw()
             local rec, a = c.rec, c.a
             local y = H * 0.72
             local name = tostring(rec.name or "")
-            local rgb = COLS.team[rec.team or 0] or COLS.bone
+            local rgb = teamRgb(rec.team or 0) or COLS.bone
             if TX.font() then
                 -- the worm's name in its team's colour, large, "TURNED TO SAND" under it (no box: the face is outlined)
                 HG.text(W / 2, y, name, 54 * s, rgb, a)
@@ -5099,7 +5125,7 @@ DIR.reset()
 -- SANDTIDE_HUD() returns what the HUD shows: the shown team, every team's displayed ms, the flags and the sim's last clock.
 function SANDTIDE_HUD()
     local d = {}
-    for k = 0, 3 do d[#d + 1] = TM.c[k] and string.format("%.0f", TM.ms(k)) or "-" end
+    for k = 0, 7 do d[#d + 1] = TM.c[k] and string.format("%.0f", TM.ms(k)) or "-" end
     return string.format("shown=%s active=%s disp=%s flags=%s state=%s remain=%.0f acc=%.0f tick=%s fill=%.2f hint=%s arm=%s flood=%s elapsed=%.0f",
         tostring(TM.shown), tostring(TM.active), table.concat(d, ","), tostring(TM.flags), tostring(HG.state),
         HG.remain or -1, TM.acc, tostring(TM.tick), HG.frac or -1, tostring(HN.slot()), tostring(HN.arm ~= nil),
