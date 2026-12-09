@@ -1,0 +1,1 @@
+{ "spiceVersion": 1, "id": "st12-watch", "version": "1.0.0", "name": "sandtide-12 watch", "description": "Test only: logs melange.note and reads the Sandtide registry entry.", "authors": ["Melange"], "melange": { "range": ">=0.20.0" }, "kind": "client-only", "entry": { "client": "client/init.lua" } }

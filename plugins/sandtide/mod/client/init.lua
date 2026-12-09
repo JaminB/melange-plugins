@@ -5131,6 +5131,15 @@ function SANDTIDE_HUD()
         HG.remain or -1, TM.acc, tostring(TM.tick), HG.frac or -1, tostring(HN.slot()), tostring(HN.arm ~= nil),
         tostring(WG.flood), HG.elapsed or -1)
 end
+-- SANDTIDE_COLOURS() returns the colour each team of the match is drawn in: "slot:alliance:RRGGBB ..." (the alliance colour, test aid).
+function SANDTIDE_COLOURS()
+    refreshAlliances()
+    local d = {}
+    for k = 0, 7 do
+        if TM.c[k] then d[#d + 1] = string.format("%d:%s:%06X", k, tostring(ALLI[k]), teamRgb(k) or 0) end
+    end
+    return table.concat(d, " ")
+end
 -- SANDTIDE_ARM(slot) opens the break-out armed window on a worm without the sim (a look check of the hint and the fan).
 function SANDTIDE_ARM(slot)
     HN.arm = slot and { id = 0, slot = math.tointeger(tonumber(slot)), tick = G.tick, win = 200 } or nil
