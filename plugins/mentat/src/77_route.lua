@@ -162,9 +162,11 @@ do
     if wum.game.sweep then
       T.did[#T.did + 1] = land and string.format("%s arc lands (%.0f %.0f %.0f) for (%.0f %.0f %.0f) from (%.0f %.0f %.0f)", kind, land.x, land.y, land.z,
         to.x, to.y, to.z, w.pos.x, w.pos.y, w.pos.z) or (kind .. " arc: no land")
-      if not land then return false, "arc" end
-      if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
-      if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+      if not T.forceArc then          -- (a test can ask for the hop anyway, to see where it really goes)
+        if not land then return false, "arc" end
+        if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
+        if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+      end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
     if not ok then return false, why end
@@ -392,6 +394,19 @@ do
     local lv = {movement = setmetatable({walkBudget = s.dist or 600, reserveSec = 5}, {__index = T.lv.movement}),
       search = setmetatable({stances = s.count or 40}, {__index = T.lv.search})}
     local stances = MOVE.walk(world, lv)
+    if s.flips then                  -- test: the places only a backflip reaches, and the hop made whatever the arc check says
+      T.forceArc = true
+      local g, st0 = world.nav, NAV.nearest(world.nav, me.pos, world.pause)
+      local R = st0 and NAV.reach(g, st0, {jump = false, backflip = true, floor = world.water + 8, maxDist = s.dist or 600, max = 900}, world.pause)
+      for _, node in ipairs(R and R.order or {}) do
+        if R.via[node] == "backflip" then
+          local n = g.nodes[node]
+          stances[#stances + 1] = {id = "f" .. node, kind = "walk", node = node, pos = PHYS.v(n[1], n[2], n[3]), ms = R.ms[node], dist = R.dist[node],
+            path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = st0}
+        end
+      end
+      row.flipStances = #stances
+    end
     local r = RAND.new(RAND.seed(s.seed or 1, T.team, T.index, "route"))
     local want = s.cycle and s.cycle[T.index % #s.cycle + 1] or s.want or "any"
     local function gather(want)
