@@ -79,7 +79,7 @@ return {
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.2, hopJump = 5, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.2, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
@@ -110,7 +110,7 @@ return {
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.1, hopJump = 5, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
@@ -141,7 +141,7 @@ return {
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0.05, hopJump = 5, hopFlip = 20, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
@@ -172,7 +172,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 8, hopFlip = 25, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 18, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
@@ -203,7 +203,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 8, hopFlip = 25, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 18, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {

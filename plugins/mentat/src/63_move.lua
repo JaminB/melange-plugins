@@ -32,7 +32,7 @@ do
     if not start then return out end
     out[1].node = start
     local o = allowances(world, lv)
-    o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 300
+    o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 900
     local R = NAV.reach(g, start, o, world.pause)
     local used, low = {[start] = true}, {}
     -- Sandtide: a route ends above the line. A node under it is kept for last, when no other place is to be had.
