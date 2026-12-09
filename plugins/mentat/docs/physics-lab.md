@@ -43,6 +43,29 @@ the likely cause.
 - The Shotgun's second shot must be aimed again: the first throws the target.
 - The game tries up to four random variations of a push and takes the first that lands, so drowning is a probability.
 
+## Walkers and flyers (src/76_walkers.lua)
+
+Measured in forced-weapon turns on W, C and A, 2026-12-09 (runs g1 to g7 of mentat-walkers), with the payload's live position.
+
+| What | Result |
+| --- | --- |
+| Sheep at God, set off within its radius (116.8) | 19 of 22 (86 %), 8 maps; CPU 3: 18 of 21 |
+| Super Sheep at God, within its radius (111) | 20 of 22 (91 %); ICE 5/5, SCHOOLS 5/5, leek 4/4; CPU 3: 17 of 21 |
+| Old Woman at God, set off within its radius (108) | 12 of 14 |
+| Scouser at God, on the target (20 units) | 10 of 12 |
+
+Worth knowing:
+- A Sheep (and a Super Sheep) leaves level at 0.1 units/ms, 5 ahead and 15 up, and only hops once it lands: off a ledge it
+  flies on. The model throws it level first; a hop is the big one where the small one lands within 100 ms (MinTimeForSafeJump).
+- A Super Sheep takes off about 45 units ahead of the worm; the climb is 45 degrees.
+- A flyer's turn rate grows only while its key is held and loses a share at every gap between two holds (yaw 1e-6 rad/ms2,
+  inertia 0.85 a tick). Holds of 4 ticks with a tick between them level off at about 0.3 rad/s, so a big turn is held for 8.
+- A walker turns 0.0175 rad a tick at 0.03 units/ms: its turning circle is 34 units across the side. A target inside it is
+  circled for ever, so the executor goes on straight until it is outside.
+- The Starburst cannot be aimed below 0.52 rad (MinAimAngle).
+- Failures left: a Sheep's hops near cliffs (it still falls in now and then), long Super Sheep flights (over 900 units) and
+  take-offs turned far from the target; things the land rays do not see (mines, barrels, crates).
+
 ## Not measured
 
 The Sentry Gun, the spread of bomblets against the expected damage, the poison cloud's radius, and Assisted Shot at the
