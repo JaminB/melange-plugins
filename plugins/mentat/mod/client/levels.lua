@@ -17,7 +17,7 @@
 --   error       the stock ShotError* value per family, before calibration turns it into a spread: projectile, direct,
 --               directFirst (ShotErrorDirectNonStrafe), strafeScale, strike (world units), memoryGain and memoryRadius
 --               (MemoryImproveAccuracy*), mortarMaxAngle (rad). walker, rope, flight: design, copied from projectile.
---   movement    jump, backflip: hard rules. hopJump, hopFlip: score points for a place reached by a jump / a backflip (calibrated to stock's S3 rates). jumpError, walkBudget (the farthest a route goes, in units: stock's
+--   movement    jump, backflip: hard rules. ropeTaste: score points for a place reached by the rope (negative: the level ropes only for a clearly better place). hopJump, hopFlip: score points for a place reached by a jump / a backflip (calibrated to stock's S3 rates). jumpError, walkBudget (the farthest a route goes, in units: stock's
 --               ReduceMoveScoreFurtherThan only lowers the score of a place beyond it, and stock walks about 350 units on a turn it moves), smallMove
 --               (RandomSmallMoveRange), lateMoveSec (ReduceMoveScoreIfTimeLeftLessThan), reserveSec
 --               (ForbidMoveIfWouldLeaveTimeLessThan), healthCrateBelow, flightLookAhead. fallRisk 0..1: design.
@@ -48,7 +48,7 @@ return {
       memoryRadius = 200, walker = 0.3, rope = 0.3, flight = 0.3, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = false, backflip = false, jumpError = 0, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 40,
+      jump = false, backflip = false, jumpError = 0, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 40,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
@@ -79,7 +79,7 @@ return {
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.2, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.2, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
@@ -110,7 +110,7 @@ return {
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
@@ -141,7 +141,7 @@ return {
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
@@ -172,7 +172,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
@@ -203,7 +203,7 @@ return {
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 16, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 16, ropeTaste = 0, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {

@@ -201,6 +201,7 @@ do
     local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
     if stance.kind ~= "here" then s = s + lv.weights.moveIfNotMoved * C.moveFirst end
+    if stance.kind == "rope" then s = s + lv.movement.ropeTaste end    -- the rope: calibrated like the hops (stock never roped)
     if stance.kinds then      -- a level's taste for jumping and flipping (a calibration value: stock's S3 rates)
       local j, f = false, false
       for _, k in ipairs(stance.kinds) do j, f = j or k == "jump", f or k == "backflip" end

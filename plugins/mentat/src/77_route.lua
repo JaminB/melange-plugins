@@ -356,6 +356,7 @@ do
     return result(true)
   end
   EXEC.go = EXEC.walk
+  EXEC.fetch = fetch
 
   -- ------------------------------------------------------------ a test turn that only goes to a place
   -- MENTAT_TEST.exec{route = {seed = n, dist = reach in units (600), min = shortest route (80), want = "jump" | "backflip" | "crate"

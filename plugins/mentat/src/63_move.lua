@@ -112,8 +112,16 @@ do
     return out
   end
 
-  MOVE.provider = MOVE.walk
-  function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
+  -- More ways to a place (rope, flight): MOVE.extra(fn) adds fn(world, lv, out), which appends stances to the list the walk made.
+  local extras = {}
+  function MOVE.extra(fn) extras[#extras + 1] = fn end
+  function MOVE.stances(world, lv)
+    local out = MOVE.walk(world, lv)
+    for _, fn in ipairs(extras) do fn(world, lv, out) end
+    return out
+  end
+  MOVE.provider = MOVE.stances
+  function MOVE.set(fn) MOVE.provider = fn or MOVE.stances end
 
   local function retreats(world, lv, stance, ms)
     local g = world.nav
