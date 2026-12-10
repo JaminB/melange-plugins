@@ -437,6 +437,7 @@ do
   local function play(T)
     setup(T)
     if switches().route then return EXEC.routeTurn(T, switches().route) end
+    if switches().flight then return EXEC.flightTurn(T, switches().flight) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -569,7 +570,7 @@ do
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon;
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
-  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)

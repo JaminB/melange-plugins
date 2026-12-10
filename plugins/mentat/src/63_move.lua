@@ -112,8 +112,16 @@ do
     return out
   end
 
-  MOVE.provider = MOVE.walk
-  function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
+  -- The stances are the base provider's (MOVE.walk, or the one MOVE.set puts in) and then whatever the extras add: each extra is
+  -- fn(world, lv, stances) and appends to the list (flight stances, rope stances).
+  MOVE.base, MOVE.extras = MOVE.walk, {}
+  function MOVE.provider(world, lv)
+    local out = MOVE.base(world, lv)
+    for _, f in ipairs(MOVE.extras) do f(world, lv, out) end
+    return out
+  end
+  function MOVE.set(fn) MOVE.base = fn or MOVE.walk end
+  function MOVE.extra(fn) MOVE.extras[#MOVE.extras + 1] = fn end
 
   local function retreats(world, lv, stance, ms)
     local g = world.nav

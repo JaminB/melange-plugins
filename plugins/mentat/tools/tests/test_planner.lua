@@ -155,8 +155,11 @@ do
   check(p.kind == "pass", "and without Skip Go it waits")
   p = decide(20, K, nil, {level = 5, persona = "neutral", seed = 1, work = 1})
   check(p.kind and p.stance, "with no budget at all there is still a plan")
+  local extras = MOVE.extras
+  MOVE.extras = {}                                  -- the flight stances are tested in test_flight
   MOVE.set(function(w) return {{id = "here", kind = "here", pos = w.me.pos, ms = 0, dist = 0}, {id = "x", kind = "walk", pos = w.me.pos, ms = 0, dist = 0}} end)
   check(decide(20, K, nil, {level = 5, persona = "neutral", seed = 1}).stances == 2, "the stances come from MOVE.set's provider")
+  MOVE.extras = extras
   MOVE.set()
 end
 
