@@ -8326,7 +8326,8 @@ do
     for i = 0, (opt.max or 1500) - 1 do
       if not opened and ((openAt and i >= openAt) or vy < K.auto) then
         opened, openTick = true, i
-        cx, cy, cz = x, y + K.hang + K.openLift, z
+        -- the canopy lifts the worm by up to K.openLift units, none from a fall slower than 0.6 units a tick (s22, s25)
+        cx, cy, cz = x, y + K.hang + min(K.openLift, max(0, 9 * (-vy * K.tick - 0.6))), z
       else
         if opened then
           local dx, dy, dz = tx - vx, gy0 - vy, tz - vz
@@ -8641,7 +8642,7 @@ do
       -- the press: once the worm falls, work out the tick of the press and post it as a sequence step, which is exact in ticks
       if not opened and not pressed and ww.pos and (ww.physicsState or 0) ~= 0 and opt.open ~= false then
         local s = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000}
-        if s.vy < 0 or opt.anyway then
+        if s.vy < -0.09 or opt.anyway then   -- near the apex the canopy lift is not known (s23-s25: misses of 30 to 260 only from there)
           -- worked out over several frames from the state of this tick; the press is counted from it
           local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
           -- the fall is followed until the press is a few ticks away: the model's drift over a long fall is then not in the plan
@@ -8793,7 +8794,7 @@ do
     if FLIGHT.castPath(climb, env, pauser(), 2) then return nil, "blocked climb" end
     -- the glide's reach from there, for a target: tried over places in all directions
     local best
-    for _ = 1, 150 do
+    for _ = 1, s.tries or 400 do
       local a, d = r() * 2 * math.pi, (s.min or 120) + r() * ((s.dist or 600) - (s.min or 120))
       local t = {x = w.pos.x + sin(a) * d, z = w.pos.z + cos(a) * d}
       t.y = env.ground(t.x, w.pos.y + 150, t.z)
@@ -8802,7 +8803,7 @@ do
         local st = climb[min(#climb, up + 30)] or climb[#climb]
         local vy = (climb[min(#climb, up + 30)][2] - climb[min(#climb, up + 29)][2]) / K.tick
         local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150, pause = pauser()})
-        if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 2 and plan.open <= 140 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
+        if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 14 and plan.open <= 140 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
           local gp = {}
           FLIGHT.chuteFly({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, plan.yaw, plan.open, env, {max = 1200, path = gp})
           if not FLIGHT.castPath(gp, env, pauser(), 2) then
