@@ -8638,6 +8638,8 @@ do
         if s.vy < 0 or opt.anyway then
           -- worked out over several frames from the state of this tick; the press is counted from it
           local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
+          -- the fall is followed until the press is a few ticks away: the model's drift over a long fall is then not in the plan
+          if plan and now + plan.open - tick() > lag + 8 then plan = nil end
           if plan then
             local at = max(0, now + plan.open - lag - tick())
             local id, why2 = post(T, "sequence", {{"FireUtil", at = at, ticks = 2}})
