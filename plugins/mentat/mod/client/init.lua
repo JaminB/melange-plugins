@@ -8070,7 +8070,8 @@ do
     relax = 0.05,              -- the most the canopy's speed changes in a tick
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
-    run = 33,                  -- units a parachute landing runs on past the model's touch-down
+    openLift = 8,              -- the worm is this much higher after the canopy opens than the free fall puts it (s22: 5 to 9 units, every descent)
+    run = 4,                   -- units a parachute landing runs on past the model's touch-down
     slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
@@ -8105,7 +8106,12 @@ do
         if t == nil then
           v = false
         elseif t <= 0 then
-          v = y0                                   -- the start is inside land
+          -- the start is inside land: a roof above the worm (the surface under the worm is looked for from the worm itself), or
+          -- the worm is in the land
+          local t2 = y + 2 > low and R(x, y + 2, z, x, low, z) or nil
+          if t2 == nil then v = false
+          elseif t2 <= 0 then v = y + 2
+          else v = (y + 2) + t2 * (low - (y + 2)) end
         else
           v = y0 + t * (low - y0)
         end
@@ -8217,7 +8223,7 @@ do
 
   -- A place to land on: open above (no overhang) and level about it (a ledge's edge touches the cliff on the way down).
   function FLIGHT.flatSpot(env, x, gy, z)
-    if abs((env.ground(x, gy - 30, z) or -1e9) - gy) >= 12 then return false end
+    if abs((env.ground(x, gy + 30, z) or -1e9) - gy) >= 8 then return false end     -- nothing over it
     for k = 0, 7 do
       local q = env.ground(x + sin(k * 0.7854) * 16, gy + 40, z + cos(k * 0.7854) * 16) or -1e9
       if abs(q - gy) > 7 then return false end
@@ -8320,7 +8326,7 @@ do
     for i = 0, (opt.max or 1500) - 1 do
       if not opened and ((openAt and i >= openAt) or vy < K.auto) then
         opened, openTick = true, i
-        cx, cy, cz = x, y + K.hang, z
+        cx, cy, cz = x, y + K.hang + K.openLift, z
       else
         if opened then
           local dx, dy, dz = tx - vx, gy0 - vy, tz - vz
@@ -8705,12 +8711,7 @@ do
       local x, z = w.pos.x + sin(a) * d, w.pos.z + cos(a) * d
       local gy = env.ground(x, w.pos.y + 150, z)
       if gy and gy > env.water + 14 then
-        -- a place to land on: open above (no overhang) and level about it (a ledge's edge touches the cliff on the way down)
-        local flatOk = abs((env.ground(x, gy - 30, z) or -1e9) - gy) < 12
-        for k = 0, 7 do
-          local q = (env.ground(x + sin(k * 0.7854) * 16, gy + 40, z + cos(k * 0.7854) * 16) or -1e9)
-          if abs(q - gy) > 7 then flatOk = false end
-        end
+        local flatOk = FLIGHT.flatSpot(env, x, gy, z)
         if flatOk then out[#out + 1] = {x = x, y = gy, z = z, a = a, d = d} end
       end
     end
