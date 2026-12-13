@@ -3,7 +3,10 @@
 --   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
 --                                      rules names of the team's last items), work (instead of the level's)
 --
---   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those}
+--   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those; order = true: a
+--            player's choice (the phone): taken whatever the level thinks of it, where it does anything at all}
+--
+--   PLAN.options(world, o) -> {{name, key, ammo, targets = {slot...}}...}: the weapon and enemy pairs the search accepts
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate.
@@ -245,6 +248,7 @@ do
         d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
         d.full = true
         best = math.max(best, d.score)
+        ctx.hit = ctx.hit or d.gain > 0.5
       end
       if not d or d.gain <= 0.5 then
         c.gain = 0        -- it turned out to do nothing
@@ -265,10 +269,11 @@ do
         e = q.pop()
         world.pause(0.4)
       end
-      if not e or e.v < best * STOP then break end
+      if not e or (not ctx.force.order and e.v < best * STOP) then break end
       world.did(1)
       local step = e.c and further or e.stance and shots or aims
       if not standing(ctx, (e.c or e).stance or here, function() step(e) end) then break end
+      if ctx.force.first and ctx.hit then break end
     end
 
     local out = {}
@@ -295,7 +300,8 @@ do
       local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
       if not seen[key] and (c.score > 0 or ctx.force.weapon) then
         seen[key] = true
-        local v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known)
+        local v, try
+        if ctx.force.order then v = c.score else v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known) end
         if v then
           c.value, c.try = v, try == "try"
           out[#out + 1] = c
@@ -303,7 +309,7 @@ do
       end
     end
     for _, s in ipairs(ctx.stances) do     -- a crate alone can be worth the turn
-      if s.crate and s.worth > 0 then
+      if s.crate and s.worth > 0 and not ctx.force.order then
         out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
       end
     end
@@ -495,6 +501,36 @@ do
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
+  end
+
+  -- The pairs a player may order: every weapon aimed at an enemy (REMOTE.aimable) against every enemy, each searched as an
+  -- order is until one confirmed shot is found, or PLAN.PAIR work is spent.
+  PLAN.PAIR = 600
+  PLAN.SLICE = 70       -- a smaller slice than a decision's: its pairs are short and heavy, and a call has its budget
+  function PLAN.options(world, o)
+    world.slice = PLAN.SLICE
+    local work = o.work
+    o.work = math.huge
+    local ctx = prepare(world, o)
+    o.work = work
+    local all, out = ctx.items, {}
+    for _, item in ipairs(all) do
+      if REMOTE.aimable(item.k) then
+        local slots = {}
+        for _, t in ipairs(ctx.targets) do
+          ctx.items, ctx.hit = {item}, false
+          ctx.force = {target = t.slot, order = true, first = true}
+          world.limit = world.work + PLAN.PAIR
+          if #search(ctx, 1) > 0 then slots[#slots + 1] = t.slot end
+          world.pause(2)
+        end
+        if #slots > 0 then
+          table.sort(slots)
+          out[#out + 1] = {name = item.name, key = item.k.key, ammo = world.ammo[item.name], targets = slots}
+        end
+      end
+    end
+    return out
   end
 
   -- For the tests: every item, target, stance and charge, precisely. Returns the best candidate (nil: none) and the context.

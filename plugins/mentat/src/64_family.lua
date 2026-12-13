@@ -71,8 +71,8 @@ do
   -- A test forces this item (MENTAT_TEST.exec): it is used even where it does nothing (a Prod hurts nobody). Never in a real match.
   local FORCED = 1000
   local function forced(ctx, item)
-    local f = ctx.force and ctx.force.weapon
-    return f ~= nil and (f == item.name or f == item.k.key)
+    local f = ctx.force and not ctx.force.order and ctx.force.weapon     -- a player's order gets no test bonus
+    return f ~= nil and f ~= false and (f == item.name or f == item.k.key)
   end
 
   function SOLVED.estimate(ctx, item, target)
@@ -84,7 +84,7 @@ do
     else
       v = (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
     end
-    return forced(ctx, item) and math.max(v, 1) or v
+    return (forced(ctx, item) or ctx.force and ctx.force.order) and math.max(v, 1) or v
   end
 
   -- The ground round a worm: eight points 20 units away (full damage there, and the push goes the other way), looked up once.

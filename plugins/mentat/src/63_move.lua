@@ -112,6 +112,28 @@ do
     return out
   end
 
+  -- The way towards a chosen point: the place the level's allowances reach within `limit` units and maxMs that is nearest to it
+  -- (the point's own node where it can be reached). A stance; "here" when nowhere is nearer.
+  function MOVE.toward(world, lv, dest, limit, maxMs)
+    local me, g = world.me, world.nav
+    local here = {id = "here", kind = "here", pos = me.pos, ms = 0, dist = 0}
+    if not g or not canWalk(me) or maxMs <= 0 then return here end
+    local start = NAV.nearest(g, me.pos, world.pause)
+    if not start then return here end
+    local o = allowances(world, lv)
+    o.maxMs, o.maxDist, o.max = maxMs, limit, #g.nodes
+    local R = NAV.reach(g, start, o, world.pause)
+    local best, bestD = nil, PHYS.dist(me.pos, dest)
+    for i, node in ipairs(R.order) do
+      local d = PHYS.dist(at(g, node), dest)
+      if d < bestD then best, bestD = node, d end
+      if i % 60 == 0 then world.pause(1) end
+    end
+    if not best or best == start then return here end
+    return {id = "goto", kind = "walk", node = best, pos = at(g, best), ms = R.ms[best], dist = R.dist[best], path = NAV.path(R, best),
+      kinds = NAV.kinds(R, best), from = start, limit = limit}
+  end
+
   MOVE.provider = MOVE.walk
   function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
 

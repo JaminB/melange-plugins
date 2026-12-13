@@ -6,7 +6,7 @@ do
   H.check(ns.MAIN.ready, "the tables load")
   mock.advance(5)
   local info = mock.logsOf("info")
-  H.check(#info == 1 and info[1]:find("1.0.0: catalogue in the registry, 6 levels, 10 personas", 1, true),
+  H.check(#info == 1 and info[1]:find("1.0.0: catalogue in the registry, 6 levels, 11 personas", 1, true),
     "the catalogue line: " .. tostring(info[1]))
   H.check(#mock.logsOf("error") == 0 and #mock.logsOf("warn") == 0 and #mock.faults == 0, "no error")
 end
