@@ -6081,8 +6081,10 @@ do
     local chosen = order and order.weapon or REMOTE.DEFAULT
     T.want = chosen
     for _, weapon in ipairs(chosen == REMOTE.DEFAULT and {chosen} or {chosen, REMOTE.DEFAULT}) do
-      for _, target in ipairs{slot or false, false} do
-        if left() < LATE or phase() ~= "play" then break end
+      for i, target in ipairs{slot or false, false} do
+        -- a second go at the chosen weapon only while the bazooka keeps the time for a searched shot of its own
+        local need = (i > 1 and weapon ~= REMOTE.DEFAULT) and 2 * LATE or LATE
+        if left() < need or phase() ~= "play" then break end
         local p = planned(T, think(T, {force = {weapon = weapon, target = target or nil, stance = "here", order = true}}))
         if attempt(T, p) then return end
       end

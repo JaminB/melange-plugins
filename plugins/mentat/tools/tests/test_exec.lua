@@ -738,6 +738,25 @@ do
   r = result(g)
   check(find(g, "fire") and r.weapon == "kWeaponBazooka" and r.reason == "fallback_shot", "bazooka: " .. g.names())
 
+  -- the chosen weapon fails with little time left (a homing lock the game refuses): no second go, the bazooka is searched
+  g = phone()
+  take = g.ns.EXEC.take
+  g.ns.EXEC.take = function(T, item)
+    if item == "kWeaponGrenade" then
+      g.playAt = g.tick - (120000 - 14000) // 20
+      return nil, "hidden"
+    end
+    return take(T, item)
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("little time")
+  local searched = {}
+  for _, s in ipairs(g.specs) do
+    if s.force then searched[#searched + 1] = s.force.weapon end
+  end
+  check(table.concat(searched, " ") == "kWeaponGrenade kWeaponBazooka" and find(g, "fire")
+    and result(g).weapon == "kWeaponBazooka", "no second go: " .. table.concat(searched, " "))
+
   -- nothing at all can be fired: still an input
   g = phone()
   g.refuse = {select = "no-ammo"}
