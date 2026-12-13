@@ -28,7 +28,7 @@ do
     robust = 2,           -- ticks either side of the let-go that must also land close
     timeCost = 0.015,     -- units of landing error a tick of waiting is worth (a second is about 1 unit)
     releaseJitter = 12,   -- ticks of error in the let-go for each unit of the level's rope error
-    near = 45,            -- a let-go this many ticks ahead is sent with its keys; a later one waits for the next plan
+    near = 50,            -- a let-go this many ticks ahead is sent with its keys; a later one waits for the next plan
     minRelease = 40,      -- no let-go from a rope shorter than this: it whips, and a tick off turns the flight a lot
   }
   ROPE.K = K
@@ -127,14 +127,13 @@ do
     for _, n in ipairs{0, 120} do ROPE.COARSE[#ROPE.COARSE + 1] = {n = n, from = short, short = short > 0 and short or nil} end
   end
 
-  -- The policies worth trying from state s: no shorten that would leave the rope under K.minRelease, none at all with noShort
-  -- (the land refused the last one).
+  -- The policies worth trying from a state: all of ROPE.POLICIES, or with noShort (the land refused the last shorten) those without
+  -- one. (A let-go from a rope under K.minRelease is never offered: ROPE.search skips those ticks.)
   function ROPE.policiesFor(s, noShort)
+    if not noShort then return ROPE.POLICIES end
     local list = {}
-    for _, short in ipairs{0, 10, 20, 40, 60, 90} do
-      if short == 0 or (not noShort and s.L - short * K.short >= K.minRelease) then
-        for _, n in ipairs{0, 40, 80, 140, 220} do list[#list + 1] = {n = n, from = short, short = short > 0 and short or nil} end
-      end
+    for _, pol in ipairs(ROPE.POLICIES) do
+      if not pol.short then list[#list + 1] = pol end
     end
     return list
   end
@@ -182,7 +181,9 @@ do
     for pi, pol in ipairs(o.pols or ROPE.POLICIES) do
       local best
       local ent = {}
-      ROPE.run(s0, pol, kg, o.maxT or 700, function(t, s, u, dl)
+      local maxT = o.maxT or 700
+      if o.limits then maxT = math.min(maxT, o.limits[pol] or -1) end
+      ROPE.run(s0, pol, kg, maxT, function(t, s, u, dl)
         if t < (o.minT or 1) then return false end
         if s.L < K.minRelease and s.L < s0.L then return false end
         local p, v = ROPE.letgo(s, 0, 0, kg)        -- the keys end at the tick of the let-go
@@ -197,6 +198,7 @@ do
       end, o.pause)
       -- a release is only as good as its neighbours: the let-go may be a tick or two off (the rope whips fast at a short length)
       local R = o.robust or K.robust
+      local cands = {}
       for t, c in pairs(ent) do
         local rob = c.err
         for d = -R, R do
@@ -205,12 +207,26 @@ do
           if n.err > rob then rob = n.err end
         end
         if rob then
-          c.err0, c.err = c.err, rob
-          if not best or rob + K.timeCost * t < best.err + K.timeCost * best.t then best = c end
+          c.rob = rob
+          cands[#cands + 1] = c
         end
       end
-      if best then
-        out[#out + 1] = best
+      for _, c in ipairs(cands) do c.err0, c.err = c.err, c.rob end
+      table.sort(cands, function(a, b)
+        local ca, cb = a.err + K.timeCost * a.t, b.err + K.timeCost * b.t
+        if ca ~= cb then return ca < cb end
+        return a.t < b.t
+      end)
+      -- the best `per` releases of the policy, at least 8 ticks apart (other passes of the swing)
+      local took = {}
+      for _, c in ipairs(cands) do
+        if #took >= (o.per or 1) then break end
+        local near = false
+        for _, x in ipairs(took) do if math.abs(x.t - c.t) < 8 then near = true break end end
+        if not near then
+          took[#took + 1] = c
+          out[#out + 1] = c
+        end
       end
     end
     table.sort(out, function(a, b)
@@ -262,7 +278,7 @@ do
   end
 
   -- Whether the swing of a plan is free of land: the worm's way (a ray between places every `every` ticks, 9 units over the feet)
-  -- and the rope's line. Returns true, or false and the tick it is blocked at.
+  -- and the rope's line. Returns true, or false, the tick it is blocked at and what blocks it ("way", "ground" or "rope").
   function ROPE.clear(world, s0, pol, kg, t, every)
     every = every or 6
     local s = ROPE.copy(s0)
@@ -271,19 +287,51 @@ do
       local u, dl = inputs(pol, i, s)
       if i > 0 and (i % every == 0 or i == t) then
         local p = ROPE.where(s)
-        if world.ray(last.x, last.y + 9, last.z, p.x, p.y + 9, p.z) then return false, i end
+        if world.ray(last.x, last.y + 9, last.z, p.x, p.y + 9, p.z) then return false, i, "way" end
         -- a worm on the ground is not hanging: the pump does nothing and the swing the model plans never happens
-        if i >= (pol.short or 0) + 12 and world.ray(p.x, p.y + 9, p.z, p.x, p.y - 8, p.z) then return false, i end
-        if (i // every) % 2 == 0 then      -- the rope: from just off the anchor to the worm
-          local dx, dy, dz = p.x - s.ax, p.y + 9 - s.ay, p.z - s.az
+        if i >= 12 and not pol.short and world.ray(p.x, p.y + 9, p.z, p.x, p.y - 8, p.z) then return false, i, "ground" end
+        if (i // every) % 2 == 0 then      -- the rope: from the worm to the anchor; land in its last units is the anchor's own
+          local dx, dy, dz = s.ax - p.x, s.ay - p.y - 9, s.az - p.z
           local l = sqrt(dx * dx + dy * dy + dz * dz)
-          if l > 12 and world.ray(s.ax + dx / l * 4, s.ay + dy / l * 4, s.az + dz / l * 4, p.x, p.y + 9, p.z) then return false, i end
+          if l > 20 then
+            local h = world.ray(p.x, p.y + 9, p.z, s.ax, s.ay, s.az)
+            if h and h * l < l - 12 then return false, i, "rope" end
+          end
         end
         last = p
       end
       ROPE.step(s, u, dl, kg)
     end
     return true
+  end
+
+  -- How far the swing of a policy stays clear of land (ROPE.clear's tests, every `every` ticks, up to maxT): the last tick that is
+  -- known clear, and what blocks it after that (nil when nothing does).
+  function ROPE.reach(world, s0, pol, kg, maxT, every)
+    every = every or 6
+    local s = ROPE.copy(s0)
+    local last = ROPE.where(s)
+    local good = 0
+    for i = 0, maxT do
+      local u, dl = inputs(pol, i, s)
+      if i > 0 and i % every == 0 then
+        local p = ROPE.where(s)
+        if world.ray(last.x, last.y + 9, last.z, p.x, p.y + 9, p.z) then return good, "way" end
+        if i >= 12 and not pol.short and world.ray(p.x, p.y + 9, p.z, p.x, p.y - 8, p.z) then return good, "ground" end
+        if (i // every) % 2 == 0 then
+          local dx, dy, dz = s.ax - p.x, s.ay - p.y - 9, s.az - p.z
+          local l = sqrt(dx * dx + dy * dy + dz * dz)
+          if l > 20 then
+            local h = world.ray(p.x, p.y + 9, p.z, s.ax, s.ay, s.az)
+            if h and h * l < l - 12 then return good, "rope" end
+          end
+        end
+        last = p
+        good = i
+      end
+      ROPE.step(s, u, dl, kg)
+    end
+    return maxT
   end
 
   -- ---------------------------------------------------------------- planning a rope to a place
@@ -444,8 +492,11 @@ do
     local took, usedYaw, tries = 0, {}, 0
     stat.found = #found
     local cell = world.nav.cell
+    local cut = {}                     -- hook and policy -> the tick its swing was found blocked at
     local function pass(c)
       if usedYaw[c.yaw] then return false end
+      local key = c.yaw .. ":" .. c.pitch .. ":" .. (c.pol.short or 0) .. ":" .. c.pol.n
+      if cut[key] and c.t >= cut[key] then return false, true end
       local land = ROPE.land(world, c.p, c.v, g)
       if not land then stat.noland = (stat.noland or 0) + 1 return false end
       if land.vn > safe + 0.03 or land.y <= world.water + 20 then stat.hard = (stat.hard or 0) + 1 return false end
@@ -453,7 +504,12 @@ do
       for _, st in ipairs(out) do
         if PHYS.dist(st.pos, pos) < 1.5 * cell then return false end
       end
-      if not ROPE.clear(world, c.f, c.pol, kg, c.t, 6) then stat.blocked = (stat.blocked or 0) + 1 return false end
+      local okc, at = ROPE.clear(world, c.f, c.pol, kg, c.t, 6)
+      if not okc then
+        stat.blocked = (stat.blocked or 0) + 1
+        cut[key] = math.max(0, (at or 0) - 6)
+        return false
+      end
       local node = NAV.nearest(world.nav, pos, world.pause)
       if not node then stat.nonode = (stat.nonode or 0) + 1 return false end
       local ms = 700 + (10 + K.lag + c.t) * K.tick + land.t + 1200
@@ -465,9 +521,12 @@ do
       return true
     end
     for _, c in ipairs(found) do
-      if took >= want or tries >= 3 * want then break end
-      tries = tries + 1
-      if pass(c) then took = took + 1 end
+      if took >= want or tries >= 10 * want then break end
+      if not usedYaw[c.yaw] then
+        local ok, skipped = pass(c)
+        if ok then took = took + 1 end
+        if not skipped then tries = tries + 1 end
+      end
     end
   end
 
@@ -567,6 +626,11 @@ do
       attached = hanging()
       if attached then
         rec.hookYaw, rec.attachAt = me.yaw, EXEC.ms() - t0
+        local m = ROPE.hook(world, me.pos, me.yaw, me.aim)
+        if m and attached.anchor then
+          rec.anchor = {dx = fixed(attached.anchor.x - m.ax, 2), dy = fixed(attached.anchor.y - m.ay, 2), dz = fixed(attached.anchor.z - m.az, 2),
+            dL = fixed(attached.length - m.L, 2), dth = fixed(attached.angle - m.th, 4)}
+        end
         break
       end
       T.did[#T.did + 1] = "hook missed"
@@ -579,6 +643,8 @@ do
     T.moves.rope = (T.moves.rope or 0) + 1
     return ROPE.swing(T, stance, untilMs, rec, out)
   end
+
+  local FREE = {n = 0, from = 0}
 
   -- Hanging at the anchor: the swing, the let-go, the landing. `out` closes the record.
   --
@@ -608,6 +674,7 @@ do
     local diag = {}
     rec.diag, rec.parts = diag, {}
     local noShort = false
+    local planTicks = 45              -- ticks a plan takes to make (measured, for the next)
     local tr = EXEC.switches().trace and {} or nil
     local trSteps = {}
     if tr then
@@ -630,12 +697,32 @@ do
       local maxT = math.min(700, ticksLeft())
       if maxT < 20 then return nil, "no time" end
       local pols = ROPE.policiesFor(f, noShort)
+      -- each policy only as far as its swing stays clear of land: the releases searched are all on a free swing
+      local limits = {}
+      for _, pol in ipairs(pols) do
+        local r, kind = ROPE.reach(world, f, pol, kg, maxT, 6)
+        limits[pol] = r - K.robust
+        if kind then diag[kind] = (diag[kind] or 0) + 1 end
+      end
       local chosen, aim, any = nil, goal, false
+      -- the landing of a let-go at tick t of the policy, by the game's sweep (nil: the sea)
+      local function landAt(pol, t)
+        local x = ROPE.copy(f)
+        for i = 0, t - 1 do
+          local u, dl = ROPE.inputs(pol, i, x)
+          ROPE.step(x, u, dl, kg)
+        end
+        local p, v = ROPE.letgo(x, 0, 0, kg)
+        return ROPE.land(world, p, v, g)
+      end
       for round = 1, 3 do
-        local list = ROPE.search(f, aim, {kg = kg, g = g, maxT = maxT, pols = pols, pause = world.pause, keep = 12, safe = safe})
+        -- several passes of each policy's swing, ranked by the formula at the goal's height; then the best 40 landed by the sweep
+        local list = ROPE.search(f, aim, {kg = kg, g = g, maxT = maxT, pols = pols, pause = world.pause, keep = 40, per = 4, safe = safe,
+          limits = limits})
         diag.found = (diag.found or 0) + #list
         if #list > 0 then any = true end
         local rbest
+        local landed = {}
         for _, c in ipairs(list) do
           local land = ROPE.land(world, c.p, c.v, g)
           if not land then
@@ -644,67 +731,78 @@ do
             diag.hard = (diag.hard or 0) + 1
             diag.vn = fixed(land.vn, 3)
           else
-            local ok, at = ROPE.clear(world, f, c.pol, kg, c.t, 6)
+            local ok, at, kind = ROPE.clear(world, f, c.pol, kg, c.t, 6)
             if not ok then
               diag.blocked = (diag.blocked or 0) + 1
               diag.at = at
+              diag[kind or "?"] = (diag[kind or "?"] or 0) + 1
             else
               c.land = land
               c.miss = sqrt((land.x - goal.x) ^ 2 + (land.z - goal.z) ^ 2)
               c.aim = aim
-              if not rbest or c.miss < rbest.miss then rbest = c end
+              c.limit = limits[c.pol]
+              landed[#landed + 1] = c
             end
           end
         end
-        if rbest and (not chosen or rbest.miss < chosen.miss) then chosen = rbest end
-        if not rbest or chosen.miss < 6 then break end
+        -- the best few by the sweep, each as good as its neighbours a tick either side (by the sweep too)
+        table.sort(landed, function(a, b) return a.miss + K.timeCost * a.t < b.miss + K.timeCost * b.t end)
+        for i = 1, math.min(5, #landed) do
+          local c = landed[i]
+          local worst = c.miss
+          for _, d in ipairs{-1, 1} do
+            local l2 = c.t + d >= 1 and landAt(c.pol, c.t + d)
+            local m2 = l2 and sqrt((l2.x - goal.x) ^ 2 + (l2.z - goal.z) ^ 2) or 1e9
+            if m2 > worst then worst = m2 end
+          end
+          c.robMiss = worst
+          if not rbest or worst + K.timeCost * c.t < rbest.robMiss + K.timeCost * rbest.t then rbest = c end
+        end
+        if rbest and (not chosen or rbest.robMiss < chosen.robMiss) then chosen = rbest end
+        if not rbest or chosen.robMiss < 6 then break end
         aim = {x = aim.x + (goal.x - rbest.land.x), y = aim.y, z = aim.z + (goal.z - rbest.land.z)}
       end
-      if chosen and chosen.miss >= 90 then
+      if chosen and chosen.robMiss >= 90 then
         diag.far = fixed(chosen.miss)
         chosen = nil
+      end
+      if not chosen and not diag.own and stance.rope and stance.rope.pol then
+        -- what the stance's own policy does from here (for the log)
+        local c = ROPE.search(f, goal, {kg = kg, g = g, maxT = maxT, pols = {stance.rope.pol}, keep = 1, safe = safe, robust = 0})[1]
+        if c then
+          local land = ROPE.land(world, c.p, c.v, g)
+          local ok, at, kind = ROPE.clear(world, f, c.pol, kg, c.t, 6)
+          diag.own = {t = c.t, want = stance.rope.t, err = fixed(c.err), ok = ok, at = at, kind = kind, vn = land and fixed(land.vn, 3),
+            miss = land and fixed(sqrt((land.x - goal.x) ^ 2 + (land.z - goal.z) ^ 2))}
+        else
+          diag.own = {none = true}
+        end
       end
       if not chosen then return nil, any and "no safe landing" or "no swing" end
       return chosen
     end
 
-    -- 0. the lift: a worm that stands on the land when it hangs does not swing (the formula's swing goes into the land), so first the
-    -- rope is shortened as the stance planned it, with no plan of where the worm goes meanwhile; the plans start once it hangs free
-    local function onLand()
-      local w = EXEC.me(T)
-      return world.ray(w.pos.x, w.pos.y + 9, w.pos.z, w.pos.x, w.pos.y - 10, w.pos.z) ~= nil
-    end
-    for li = 1, 3 do
-      if noShort or not onLand() then break end
-      local r = stance.rope or {}
-      local uL = hanging()
-      if not uL then break end
-      local k = math.min(li == 1 and (r.pol and r.pol.short) or 15, math.floor((uL.length - K.minRelease - 20) / K.short))
-      if k <= 0 then break end
-      do
-        local u0 = uL
-        local pr = {part = 0, lift = k, tick = wum.game.tick(), L = fixed(u0.length, 1)}
-        rec.parts[#rec.parts + 1] = pr
-        trSteps[#trSteps + 1] = "RopeShorten@" .. pr.tick .. "+" .. k
-        local ok, why = EXEC.call(T, "lift " .. k, "sequence", {{"RopeShorten", at = 0, ticks = k}})
-        pr.call = ok and "ok" or tostring(why)
-        if not ok and (why == "turn-ended" or why == "time") then closeTrace() return out(false, why) end
-        local u2 = hanging()
-        if u2 then
-          pr.lifted = fixed(u0.length - u2.length, 1)
-          if u0.length - u2.length < k * K.short / 2 then noShort = true end
-        end
-        pr.onLand = onLand()
-      end
-    end
     local sent, why0 = false, nil
     for part = 1, 10 do
       if ticksLeft() < 30 then why0 = "no time" break end
       local u = hanging()
       if not u then why0 = "gone" break end
       -- 1. the plan, from where the state will be when the search is done (it takes a few frames; the start is refreshed below)
-      local chosen, why = planFrom(ROPE.free(stateOf(u, yaw), K.lag + 3, kg))
+      -- the plan is for the state D ticks ahead (the search takes about that long; no key is held meanwhile, so the formula knows
+      -- that state), and it is sent at exactly that tick when the search is done in time
+      local tickPlan = wum.game.tick()
+      local sNow = stateOf(u, yaw)
+      local D = planTicks
+      -- only while the free swing is clear of land: a worm that touches it (as one does when it has just hooked) bounces, and the
+      -- formula does not know where it is after that
+      local contact = ROPE.reach(world, sNow, FREE, kg, K.lag + D, 3) < K.lag + D
+      if contact then D = 3 end
+      local fP = ROPE.free(sNow, K.lag + D, kg)
+      local chosen, why = planFrom(fP)
       if not chosen then why0 = why break end
+      local took = wum.game.tick() - tickPlan
+      planTicks = math.max(6, math.min(150, math.floor(took * 1.3) + 4))
+      while wum.game.tick() < tickPlan + D do EXEC.frame() end
       -- 2. read the state afresh and send in the same frame, so that the keys start at a known tick
       local done
       for try = 1, 3 do
@@ -712,11 +810,20 @@ do
         if not u then break end
         local tick = wum.game.tick()
         local f2 = ROPE.free(stateOf(u, yaw), K.lag, kg)
-        local best = ROPE.search(f2, chosen.aim or goal, {kg = kg, g = g, maxT = math.min(700, ticksLeft()), pols = {chosen.pol}, keep = 1, safe = safe})[1]
+        local best
+        if tick == tickPlan + D and math.abs(f2.th - fP.th) < 2e-3 and math.abs(f2.om - fP.om) < 2e-4 and math.abs(f2.L - fP.L) < 0.5 then
+          best, f2 = chosen, fP            -- on time: the plan as it was made
+        else
+          -- late: the same pass of the swing as the plan's (its let-go tick less the ticks gone since; a worm held by the land, as one
+          -- that has just hooked, has not moved on meanwhile)
+          local expect = contact and chosen.t or chosen.t - (tick - tickPlan - D)
+          best = expect >= 1 and ROPE.search(f2, chosen.aim or goal, {kg = kg, g = g, maxT = math.min(expect + 8, ticksLeft()), minT = math.max(1, expect - 8),
+            pols = {chosen.pol}, keep = 1, safe = safe})[1]
+        end
         local bland = best and ROPE.land(world, best.p, best.v, g)
         if bland and sqrt((bland.x - goal.x) ^ 2 + (bland.z - goal.z) ^ 2) > chosen.miss + 12 then best = nil end
         if best and best.err <= math.max(chosen.err + 10, 14) then
-          local pr = {part = part, tick = tick, t = best.t, pol = best.pol.n, short = best.pol.short, err = fixed(best.err), miss = fixed(chosen.miss),
+          local pr = {part = part, tick = tick, late = tick - tickPlan - D, took = took, contact = contact, t = best.t, pol = best.pol.n, short = best.pol.short, err = fixed(best.err), miss = fixed(chosen.miss),
             L = fixed(f2.L, 1), th = fixed(f2.th, 4), om = fixed(f2.om, 6)}
           rec.parts[#rec.parts + 1] = pr
           local steps, chunk

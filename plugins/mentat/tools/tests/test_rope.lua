@@ -121,10 +121,7 @@ do   -- fewer than 64 steps even for a long pump
 end
 
 do   -- the closed loop's pieces: policies that keep the rope long enough, a first part without the let-go
-  local short = ROPE.policiesFor({L = 100})
-  for _, pol in ipairs(short) do
-    check(100 - (pol.short or 0) * ROPE.K.short >= ROPE.K.minRelease, "no policy shortens a 100 unit rope under the let-go minimum")
-  end
+  check(#ROPE.policiesFor({L = 300}) == #ROPE.POLICIES, "every policy without a refused shorten")
   for _, pol in ipairs(ROPE.policiesFor({L = 300}, true)) do check(pol.short == nil, "noShort: no shorten at all") end
   local w = world({y = 260, x0 = 80, x1 = 400})
   local s = ROPE.free(ROPE.hook(w, {x = 0, y = 0, z = 0}, math.pi / 2, 0.8), 3, KG)
@@ -133,7 +130,26 @@ do   -- the closed loop's pieces: policies that keep the rope long enough, a fir
   for _, st in ipairs(part) do check(st[1] ~= "FireUtil", "a first part has no let-go") end
   -- a search never lets go from a rope it shortened under the minimum
   local found = ROPE.search(s, {x = 150, y = 0, z = 0}, {kg = KG, g = w.gravity, maxT = 500, keep = 5, pols = {{n = 0, from = 60, short = 60}}})
-  for _, c in ipairs(found) do check(c.t < 60 or s.L - 60 * ROPE.K.short >= ROPE.K.minRelease, "no let-go under the minimum") end
+  for _, c in ipairs(found) do local x = ROPE.copy(s)
+    for i = 0, c.t - 1 do ROPE.step(x, 0, i < 60 and -1 or 0, KG) end
+    check(x.L >= ROPE.K.minRelease, "no let-go under the minimum: " .. x.L) end
+end
+
+do   -- reach: a swing under a ceiling is clear to the end; one that runs into a wall stops before it
+  local w = world({y = 260, x0 = 80, x1 = 400})
+  local s = ROPE.free(ROPE.hook(w, {x = 0, y = 0, z = 0}, math.pi / 2, 0.8), 3, KG)
+  local pol = {n = 0, from = 40, short = 40}
+  check(ROPE.reach(w, s, pol, KG, 200) == 200, "clear under the ceiling")
+  local wall = world({y = 260, x0 = 80, x1 = 400})
+  local ray0 = wall.ray
+  wall.ray = function(x0, y0, z0, x1, y1, z1)
+    if (x0 - 150) * (x1 - 150) <= 0 and math.max(y0, y1) < 200 then return 0.5, -1, 0, 0 end
+    return ray0(x0, y0, z0, x1, y1, z1)
+  end
+  local r, kind = ROPE.reach(wall, s, pol, KG, 600)
+  check(r < 600 and kind == "way", "a wall at x = 150 stops the swing: " .. r .. " " .. tostring(kind))
+  local found = ROPE.search(s, {x = 300, y = 0, z = 0}, {kg = KG, g = w.gravity, maxT = 600, keep = 1, pols = {pol}, limits = {[pol] = r}})
+  for _, c in ipairs(found) do check(c.t <= r, "no let-go after the swing is blocked") end
 end
 
 H.finish("rope")
