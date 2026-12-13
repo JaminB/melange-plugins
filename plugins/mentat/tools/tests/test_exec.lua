@@ -47,6 +47,7 @@ local function game(opt)
     call("select", function() g.me.weapon = g.weaponId end)
     call("aim", function(a) g.me.yaw, g.me.aim = a.yaw, a.pitch + (g.drift or 0) g.drift = nil end)
     call("face", function(a) g.me.yaw = a.yaw end)
+    call("target", function() end)
     call("hold", function(keys, ticks)
       if g.wall then return end
       if keys[1] == "Jump" then       -- a forward jump: 80 units along the facing
@@ -756,6 +757,18 @@ do
   end
   check(table.concat(searched, " ") == "kWeaponGrenade kWeaponBazooka" and find(g, "fire")
     and result(g).weapon == "kWeaponBazooka", "no second go: " .. table.concat(searched, " "))
+
+  -- a weapon that fires with its cursor's or scope's click (sniper, homing, a strike) is told as fired, and nothing follows
+  g = phone()
+  local of = g.ns.FAMILY.of
+  g.ns.FAMILY.of = function(k)
+    return {exec = function(T) return g.ns.EXEC.call(T, "scope", "target", {x = 300, y = 50, z = 0, commit = true}) end}, of(k)
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("scope")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok" and find(g, "target") and not find(g, "skip"),
+    "a scope shot is a shot: " .. tostring(r.reason) .. " " .. g.names())
 
   -- nothing at all can be fired: still an input
   g = phone()

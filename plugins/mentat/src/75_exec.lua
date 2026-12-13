@@ -96,7 +96,8 @@ do
         local e = results[id]
         results[id] = nil
         if e.ok then
-          if name == "fire" then T.pressed = true end
+          -- the item was used: the fire key, or a cursor, scope or homing lock that fires with its click
+          if name == "fire" or (name == "target" and (...).commit) then T.pressed = true end
           return true, e
         end
         T.did[n] = T.did[n] .. " (" .. tostring(e.why) .. ")"
