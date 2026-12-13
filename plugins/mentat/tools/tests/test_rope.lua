@@ -120,4 +120,20 @@ do   -- fewer than 64 steps even for a long pump
   check(#steps <= 20, "a long pump is a few steps: " .. #steps)
 end
 
+do   -- the closed loop's pieces: policies that keep the rope long enough, a first part without the let-go
+  local short = ROPE.policiesFor({L = 100})
+  for _, pol in ipairs(short) do
+    check(100 - (pol.short or 0) * ROPE.K.short >= ROPE.K.minRelease, "no policy shortens a 100 unit rope under the let-go minimum")
+  end
+  for _, pol in ipairs(ROPE.policiesFor({L = 300}, true)) do check(pol.short == nil, "noShort: no shorten at all") end
+  local w = world({y = 260, x0 = 80, x1 = 400})
+  local s = ROPE.free(ROPE.hook(w, {x = 0, y = 0, z = 0}, math.pi / 2, 0.8), 3, KG)
+  local part = ROPE.script(s, {n = 100, from = 20, short = 20}, KG, 20, true)
+  check(#part == 1 and part[1][1] == "RopeShorten" and part[1].ticks == 20, "the first part of a lift is the shorten alone")
+  for _, st in ipairs(part) do check(st[1] ~= "FireUtil", "a first part has no let-go") end
+  -- a search never lets go from a rope it shortened under the minimum
+  local found = ROPE.search(s, {x = 150, y = 0, z = 0}, {kg = KG, g = w.gravity, maxT = 500, keep = 5, pols = {{n = 0, from = 60, short = 60}}})
+  for _, c in ipairs(found) do check(c.t < 60 or s.L - 60 * ROPE.K.short >= ROPE.K.minRelease, "no let-go under the minimum") end
+end
+
 H.finish("rope")
