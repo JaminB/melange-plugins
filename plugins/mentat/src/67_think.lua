@@ -25,6 +25,7 @@ do
   end
 
   function THINK.cancel() job = nil end
+  function THINK.busy() return job ~= nil end
 
   -- One slice of the search; i: which of the frame's.
   function THINK.step(i)

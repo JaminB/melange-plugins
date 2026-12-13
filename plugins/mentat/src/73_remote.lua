@@ -48,6 +48,7 @@ do
     end
     return found
   end
+  REMOTE.team = phoneTeam
 
   -- Living worms of another alliance than `team`'s, by slot.
   function REMOTE.enemies(team)
