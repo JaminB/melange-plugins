@@ -35,6 +35,7 @@ do
     relax = 0.05,              -- the most the canopy's speed changes in a tick
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
+    slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
   FLIGHT.K = K
@@ -76,7 +77,12 @@ do
       end
       return v or nil
     end
-    return {ground = ground, water = water, g = g, wind = wind, ray = R}
+    -- the highest surface within the worm's reach of a point (a collider of about 7 units): a cliff beside the path is touched
+    local function near(x, y, z)
+      local a = ground(x, y, z) or -1e9
+      return max(a, ground(x + 7, y, z) or -1e9, ground(x - 7, y, z) or -1e9, ground(x, y, z + 7) or -1e9, ground(x, y, z - 7) or -1e9)
+    end
+    return {ground = ground, near = near, water = water, g = g, wind = wind, ray = R}
   end
 
   -- ------------------------------------------------------------ the jetpack
@@ -123,6 +129,10 @@ do
       x, y, z = x + vx * K.tick, y + vy * K.tick, z + vz * K.tick
       if path then path[#path + 1] = {x, y, z} end
       local gy = ground(x, y, z)
+      if gy and vy < 0 and i >= 8 and y - gy < 40 and env.near then
+        local gn = env.near(x, y, z)
+        if gn > gy then gy = gn end
+      end
       if gy == nil then
         if y <= water then return {x = x, y = y, z = z, t = i + 1, fuel = fuel, how = "sea", vx = vx, vy = vy, vz = vz} end
       elseif i >= 3 and y <= gy + off then
@@ -135,6 +145,34 @@ do
   end
 
   local function flat(a, b) return sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- Does the flight of the plan run into land on the way (a wall, a ledge, an overhang)? The model only knows the surface under the
+  -- worm, so a straight segment of every 3 ticks is cast against the land; the last ticks (the landing) are not.
+  function FLIGHT.blocked(base, plan, env, pause)
+    local ray = env.ray
+    if not ray then return false end
+    local path = {}
+    FLIGHT.jetFly(base, plan, env, {path = path, max = 520})
+    local n = #path
+    local px, py, pz
+    -- the worm is about 14 units across and tall: its centre and the points 7 units to either side and above and below
+    local offs = {{0, 5}, {7, 5}, {-7, 5}, {0, 12}}
+    for i = 18, n - 7, 3 do
+      local p = path[i]
+      if px then
+        local dx, dz = p[1] - px, p[3] - pz
+        local dl = sqrt(dx * dx + dz * dz)
+        local sx, sz = dl > 0 and -dz / dl or 0, dl > 0 and dx / dl or 0
+        for _, o in ipairs(offs) do
+          local t = ray(px + sx * o[1], py + o[2], pz + sz * o[1], p[1] + sx * o[1], p[2] + o[2], p[3] + sz * o[1])
+          if pause then pause(1) end
+          if type(t) == "number" and t < 1 then return true end
+        end
+      end
+      px, py, pz = p[1], p[2], p[3]
+    end
+    return false
+  end
 
   -- The pilot's steps for a plan.
   function FLIGHT.steps(plan)
@@ -164,7 +202,7 @@ do
     local pause = opt.pause
     local function fly(plan)
       local r = FLIGHT.jetFly(base, plan, env, {max = opt.max or 520})
-      if pause then pause(r.t / 15) end
+      if pause then pause(r.t / 10) end
       return r
     end
     local function miss(r) return flat(r, target) end
@@ -173,6 +211,7 @@ do
       if r.how ~= "land" then return end
       local m = miss(r)
       local cost = m + 0.02 * ((plan.up or 0) + (plan.fwd or 0)) + (r.crash and 50 or 0)
+      if (not best or cost < best.cost) and opt.clear ~= false and FLIGHT.blocked(base, plan, env, pause) then return end
       if not best or cost < best.cost then
         best = {up = plan.up, fwd = plan.fwd, coast = plan.coast, turn = 0, land = r, miss = m, cost = cost, ticks = r.t,
           fuelTicks = (plan.up or 0) + (plan.fwd or 0)}
@@ -267,7 +306,12 @@ do
     local dx, dz = target.x - s.x, target.z - s.z
     local d = sqrt(dx * dx + dz * dz)
     local yaw = yaw0 or atan(dx, dz)
-    local function at(n, yw) return FLIGHT.chuteFly(s, yw, n, env, {max = opt.max or 1200}) end
+    local pause = opt.pause
+    local function at(n, yw)
+      local r = FLIGHT.chuteFly(s, yw, n, env, {max = opt.max or 1200})
+      if pause then pause(r.t / 10) end
+      return r
+    end
     local best
     for _ = 1, opt.rounds or 3 do
       -- the range falls with the tick: the latest opening that still reaches d
@@ -305,6 +349,20 @@ do
   end
 
   -- ------------------------------------------------------------ playing it
+  -- A search in a turn gives up the frame at a full slice: a call has an instruction budget (500000), and one that runs over is a
+  -- fault; three of them and Melange silences the mod for the session. pause(n): n of load (a rollout of t ticks is t / 10).
+  local function pauser()
+    local load = 0
+    return function(n)
+      load = load + (n or 1)
+      if load >= PHYS.K.slice then
+        load = 0
+        EXEC.frame()
+      end
+    end
+  end
+  FLIGHT.pauser = pauser
+
   local res = {}                 -- wum.pilot call id -> its end (melange.pilot)
   U.on("melange.pilot", function(e)
     if e.type == "call" and e.id then res[e.id] = e end
@@ -363,7 +421,7 @@ do
     local u = utility()
     w = me(T)
     local gy = env.ground(w.pos.x, w.pos.y + 4, w.pos.z)
-    local s = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = fuelBound(u), off = gy and max(-1, min(1, w.pos.y - gy)) or 0}
+    local s = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = fuelBound(u), off = gy and max(-1, min(4, w.pos.y - gy)) or 0}
     local bearing = atan(dest.x - s.x, dest.z - s.z)
     local err = opt.err or 0
     local faceTo = bearing + err
@@ -372,19 +430,49 @@ do
     EXEC.wait(2000, function() return EXEC.still(T) end)
     w = me(T)
     s.x, s.y, s.z, s.yaw = w.pos.x, w.pos.y, w.pos.z, w.yaw
-    local plan, pwhy = FLIGHT.jetPlan(s, dest, env, opt.plan or {})
+    local camYaw
+    do
+      local okc, cam = pcall(function() return wum.render and wum.render.gameCamera and wum.render.gameCamera() end)
+      if okc and cam and cam.fwd then
+        local f = cam.fwd
+        camYaw = atan(f.x or f[1] or 0, f.z or f[3] or 0)
+      end
+    end
+    local po = {}
+    for k, v in pairs(opt.plan or {}) do po[k] = v end
+    po.pause = pauser()
+    -- the worm slides on after it touches down: flights measured 7 units short of the plan along the way (s4, s5)
+    local pdest = dest
+    do
+      local ex, ez = dest.x - s.x, dest.z - s.z
+      local ed = sqrt(ex * ex + ez * ez)
+      if ed > 100 then pdest = {x = dest.x + ex / ed * K.slide, y = dest.y, z = dest.z + ez / ed * K.slide} end
+    end
+    local plan, pwhy = FLIGHT.jetPlan(s, pdest, env, po)
     if not plan then return nil, pwhy end
     local steps = FLIGHT.steps(plan)
     local lastY = w.pos.y
-    local info = {from = {x = s.x, y = s.y, z = s.z}, to = {x = dest.x, y = dest.y, z = dest.z}, yaw = s.yaw, face = faceTo, fuel = s.fuel,
+    local info = {camYaw = camYaw, from = {x = s.x, y = s.y, z = s.z}, to = {x = dest.x, y = dest.y, z = dest.z}, yaw = s.yaw, face = faceTo, fuel = s.fuel,
       plan = {up = plan.up, fwd = plan.fwd, coast = plan.coast}, predicted = {x = plan.land.x, y = plan.land.y, z = plan.land.z,
       ticks = plan.land.t, miss = plan.miss}}
+    do
+      local mp = {}
+      FLIGHT.jetFly({x = s.x, y = s.y, z = s.z, vx = 0, vy = 0, vz = 0, yaw = s.yaw, fuel = s.fuel, off = s.off}, plan, env, {path = mp, max = 700})
+      local out = {}
+      for i = 5, #mp, 5 do out[#out + 1] = string.format("%d:%.0f,%.0f,%.0f", i, mp[i][1], mp[i][2], mp[i][3]) end
+      info.mpath = table.concat(out, ";")
+    end
     local id, sw = post(T, "sequence", steps)
     if not id then return nil, sw end
     local t0, took = tick(), nil
     local rows, seen, landedAt = {}, false, nil
     local limit = t0 + plan.land.t + 220
     local lastSample = -10
+    local keyEnd, braked, extended, trims = nil, false, 0, {}
+    local trimPause = pauser()
+    local ux, uz = dest.x - s.x, dest.z - s.z
+    local ud = sqrt(ux * ux + uz * uz)
+    ux, uz = ux / ud, uz / ud
     while true do
       EXEC.frame()
       local ww = me(T)
@@ -394,7 +482,38 @@ do
         sample(T, rows, t0)
       end
       if ww.physicsState ~= 0 or ww.state == "jetpacking" then
+        if not seen then keyEnd = now + plan.up + plan.fwd + plan.coast end
         seen = seen or now
+      end
+      -- the trim: once the thrust is over, where would it land if the forward key went on for c more ticks? The key goes on for
+      -- c* (more than planned: a press is added; fewer: the keys are let go when c* is 0)
+      if opt.trim == true and seen and not braked and not landedAt and ww.state == "jetpacking" and now >= seen + plan.up + plan.fwd + 2 then
+        local st = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000, yaw = ww.yaw, fuel = 0,
+          off = s.off}
+        local function signed(c)
+          local r = FLIGHT.jetFly(st, {up = 0, fwd = 0, coast = c}, env, {max = 400})
+          trimPause(r.t / 10)
+          return (r.x - dest.x) * ux + (r.z - dest.z) * uz, r
+        end
+        local lo, hi = 0, 260
+        local f0, fh = signed(0), signed(hi)
+        local c
+        if f0 >= 0 then c = 0 elseif fh <= 0 then c = hi else
+          while hi - lo > 1 do
+            local mid = (lo + hi) // 2
+            if signed(mid) < 0 then lo = mid else hi = mid end
+          end
+          c = (abs(signed(lo)) <= abs(signed(hi))) and lo or hi
+        end
+        local rem = keyEnd - now
+        if c <= 0 and rem > 0 then
+          wum.pilot.cancel()
+          braked = true
+          trims[#trims + 1] = string.format("%d:brake(rem %d)", now - t0, rem)
+        elseif c > rem + 1 and extended < 12 then
+          local id2 = wum.pilot.hold("MoveForward", c - rem)
+          if id2 then keyEnd = now + c extended = extended + 1 trims[#trims + 1] = string.format("%d:+%d", now - t0, c - rem) end
+        end
       end
       if seen and not landedAt and (ww.physicsState or 0) == 0 and now - seen > 3 then landedAt = now end
       if landedAt and now - landedAt >= 2 then break end
@@ -413,6 +532,7 @@ do
     info.model = flat(w.pos, plan.land)
     info.hp = w.health
     info.path = table.concat(rows, ";")
+    info.trims = table.concat(trims, " ")
     return true, info
   end
 
@@ -458,9 +578,10 @@ do
       if not opened and not pressed and ww.pos and (ww.physicsState or 0) ~= 0 and opt.open ~= false then
         local s = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000}
         if s.vy < 0 or opt.anyway then
-          local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150})
+          -- worked out over several frames from the state of this tick; the press is counted from it
+          local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
           if plan then
-            local at = max(0, plan.open - lag)
+            local at = max(0, now + plan.open - lag - tick())
             local id, why2 = post(T, "sequence", {{"FireUtil", at = at, ticks = 2}})
             pressed = {tick = now, at = at, id = id}
             info.press = {tick = now - t0, at = at, plan = {open = plan.open, miss = plan.miss, along = plan.along, side = plan.side,
@@ -513,7 +634,15 @@ do
       local a, d = r() * 2 * math.pi, lo + r() * (hi - lo)
       local x, z = w.pos.x + sin(a) * d, w.pos.z + cos(a) * d
       local gy = env.ground(x, w.pos.y + 150, z)
-      if gy and gy > env.water + 14 then out[#out + 1] = {x = x, y = gy, z = z, a = a, d = d} end
+      if gy and gy > env.water + 14 then
+        -- a place to land on: open above (no overhang) and level about it (a ledge's edge touches the cliff on the way down)
+        local flatOk = abs((env.ground(x, gy - 30, z) or -1e9) - gy) < 12
+        for k = 0, 7 do
+          local q = (env.ground(x + sin(k * 0.7854) * 16, gy + 40, z + cos(k * 0.7854) * 16) or -1e9)
+          if abs(q - gy) > 7 then flatOk = false end
+        end
+        if flatOk then out[#out + 1] = {x = x, y = gy, z = z, a = a, d = d} end
+      end
     end
     return out
   end
@@ -543,11 +672,12 @@ do
     local world = WORLD.capture()
     local env = FLIGHT.env(world)
     if kind == "jet" then
-      local list = candidates(T, env, r, w, s.min or 120, s.dist or 600, 40)
+      local list = candidates(T, env, r, w, s.min or 120, s.dist or 600, 90)
       local base = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = K.fuelFull - 250}
+      local pause = pauser()
       local pick
       for _, c in ipairs(list) do
-        local plan = FLIGHT.jetPlan({x = base.x, y = base.y, z = base.z, yaw = atan(c.x - base.x, c.z - base.z), fuel = base.fuel}, c, env, {})
+        local plan = FLIGHT.jetPlan({x = base.x, y = base.y, z = base.z, yaw = atan(c.x - base.x, c.z - base.z), fuel = base.fuel}, c, env, {pause = pause, ups = {0, 30, 70}, tol = 4})
         if plan and plan.miss <= 4 and plan.land.y > env.water + 8 then pick = c break end
       end
       if not pick then
@@ -559,14 +689,14 @@ do
       local sigma = T.lv.error.flight * SKILL.ANGLE
       local err = SKILL.normal(T.hand) * sigma
       row.err = err
-      local ok, info = FLIGHT.jet(T, pick, {err = err, world = world})
-      row.ok, row.why = ok and true or false, ok and nil or info
-      if ok then for k, v in pairs(info) do row[k] = v end end
+      local ok, info = FLIGHT.jet(T, pick, {err = err, world = world, trim = true})
+      row.ok = ok and true or false
+      if ok then for k, v in pairs(info) do row[k] = v end else row.why = info end
       return finish(T, row)
     elseif kind == "lift" then
       local ok, info = EXEC.flightLift(T, s, r, w, env, world)
-      row.ok, row.why = ok and true or false, ok and nil or info
-      if ok then for k, v in pairs(info) do row[k] = v end end
+      row.ok = ok and true or false
+      if ok then for k, v in pairs(info) do row[k] = v end else row.why = info end
       return finish(T, row)
     end
     row.ok, row.why = false, "unknown kind"
@@ -582,7 +712,7 @@ do
     local fuel = fuelBound(utility())
     local base = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = fuel, off = 0}
     local gy = env.ground(w.pos.x, w.pos.y + 4, w.pos.z)
-    base.off = gy and max(-1, min(1, w.pos.y - gy)) or 0
+    base.off = gy and max(-1, min(4, w.pos.y - gy)) or 0
     local up = s.up or (50 + floor(r() * 30))
     -- where the climb ends: the model's state when the thrust has stopped, and a few ticks more (the pick-up of the canopy)
     local climb = {}
@@ -598,7 +728,7 @@ do
         -- from the state some ticks after the thrust (the pick-up takes about 30 ticks)
         local st = climb[min(#climb, up + 30)] or climb[#climb]
         local vy = (climb[min(#climb, up + 30)][2] - climb[min(#climb, up + 29)][2]) / K.tick
-        local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150})
+        local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150, pause = pauser()})
         if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 2 and plan.open <= 140 then
           best = {t = t, plan = plan, d = d}
           break
