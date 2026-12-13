@@ -8191,8 +8191,8 @@ do
     local n = #path
     local px, py, pz
     -- the worm is about 14 units across and tall: its centre and the points 7 units to either side and above and below
-    local offs = {{0, 5}, {7, 5}, {-7, 5}, {0, 12}}
-    for i = 18, n - 7, 3 do
+    local offs = {{0, 6}, {8, 6}, {-8, 6}, {14, 6}, {-14, 6}, {0, 16}, {0, 26}, {0, 2}}
+    for i = 10, n - 2, 2 do
       local p = path[i]
       if px then
         local dx, dz = p[1] - px, p[3] - pz
@@ -8724,7 +8724,7 @@ do
       local sigma = T.lv.error.flight * SKILL.ANGLE
       local err = SKILL.normal(T.hand) * sigma
       row.err = err
-      local ok, info = FLIGHT.jet(T, pick, {err = err, world = world, trim = true})
+      local ok, info = FLIGHT.jet(T, pick, {err = err, world = world})
       row.ok = ok and true or false
       if ok then for k, v in pairs(info) do row[k] = v end else row.why = info end
       return finish(T, row)
