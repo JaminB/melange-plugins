@@ -728,6 +728,7 @@ do
     if r.ok then
       local d = ST.ROSTER.describe(doc)
       r.mentats, r.sides, r.preview, r.turns = d.mentats, d.sides, d.preview, d.turns
+      r.turnTime = msg
     end
     return r
   end)

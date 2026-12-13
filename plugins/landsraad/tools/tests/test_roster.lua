@@ -331,4 +331,78 @@ do
   H.noErrors(mock, "mcp")
 end
 
+-- 10. a Phone player, offline: one click, fixed values, the 120 s turn and what is said about it
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  local function turn() return ns.ST.fieldState("TurnTime").value end
+  local function told(text)
+    for _, l in ipairs(mock.logsOf("info")) do if l:find(text, 1, true) then return true end end
+    return false
+  end
+  openTab(mock, ns)
+  check(turn() == 45000, "the mode's turn")
+  check(press(mock, "teams.addphone"), "Add a Phone player")
+  local a = ns.ST.doc().teams.ai[1]
+  check(a.persona == "companion" and a.level == 1 and a.name == "Phone" and a.owner == nil and a.worms == 4, "the entry: " .. dump(a))
+  check(turn() == 120000 and wum.rules.validate(ns.ST.doc()) == true, "a 120 s turn")
+  mock.frame()
+  check(told("Turn time is now 120 s (it was 45 s)"), "said so")
+  ns.ST.undo()
+  check(ns.ST.doc().teams == nil and turn() == 45000, "one undo step takes both back")
+  ns.ST.redo()
+  mock.frames(5)
+  check(anywhere(mock, "open Connect phone") and anywhere(mock, "Phone player"), "how to connect")
+  check(anywhere(mock, "With 2 teams + 1 Phone player:"), "the preview")
+  for _, c in ipairs{"name", "level", "persona"} do check(not press(mock, "teams.m1." .. c), "no " .. c .. " picker") end
+  for _, c in ipairs{"level", "persona", "name"} do check(R.update(1, c, c == "level" and 6 or "smuggler") == false, c .. " is fixed") end
+  R.add{persona = "smuggler"}
+  check(R.update(2, "persona", "companion") == false, "a Mentat does not turn into one")
+  for _ = 1, 40 do
+    R.update(2, "persona", "random")
+    check(ns.ST.doc().teams.ai[2].persona ~= "companion", "Random never picks it")
+  end
+  for _, p in ipairs(R.personas()) do check(p.id ~= "companion", "not in the persona list") end
+  -- the host changes the turn: respected, said, and one button puts it back
+  ns.ST.setField("TurnTime", 60000)
+  check(turn() == 60000, "a manual change stays")
+  check(anywhere(mock, "Turn time is 60 s: Phone players are meant to have 120 s."), "said")
+  check(press(mock, "teams.phoneturn") and turn() == 120000, "put back")
+  -- another mode, a reset and a preset keep the Phone player's turn
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "reset") and turn() == 120000, "mode switch")
+  check(ns.ST.resetToMode() and turn() == 120000, "reset to the mode")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and ns.ST.loadBuiltin("quick") and turn() == 120000, "preset")
+  check(wum.rules.validate(ns.ST.doc()) == true, "still valid")
+  -- a second one shares the phone
+  R.add{persona = "companion"}
+  check(ns.ST.doc().teams.ai[3].name == "Phone 2", "names differ")
+  check(anywhere(mock, "share one phone"), "said")
+  H.noErrors(mock, "phone offline")
+end
+
+-- 11. in a lobby the host picks whose PC; a peer cannot ask for one; the MCP side keeps it
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  openTab(mock, ns)
+  check(press(mock, "teams.addphone") and ns.ST.doc().teams == nil, "the button asks whose PC")
+  mock.click(3, 3)
+  mock.frames(40)
+  check(R.add{persona = "companion", owner = key(B)}, "on Player2's PC")
+  check(ns.ST.doc().teams.ai[1].owner == key(B), "owned by Player2")
+  check(anywhere(mock, "on Player2's PC, open Connect phone"), "told where")
+  mock.channel.presences[B] = {ai = {{3, 1, "companion", 4, 0}}}
+  mock.frames(120)
+  check(#R.pending() == 0, "requests do not carry Phone players")
+  local nd = R.apply(ns.ST.doc(), {mentats = {{name = "Phone", owner = "Player2"}}})
+  check(nd and nd.teams.ai[1].persona == "companion" and nd.teams.ai[1].level == 1, "kept by name alone")
+  local nd2, note = R.apply({format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}, {mentats = {{persona = "companion", level = 6}}})
+  check(nd2 and nd2.teams.ai[1].level == 1 and nd2.scheme.TurnTime == 120000 and note:find("120 s", 1, true), "added by the tool: " .. tostring(note))
+  local d = R.describe(nd2)
+  check(d.phoneAvailable and d.mentats[1].phone, "described")
+  H.noErrors(mock, "phone lobby")
+end
+
 H.finish("test_roster")

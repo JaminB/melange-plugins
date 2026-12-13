@@ -175,6 +175,7 @@ function M.install(mock, wum)
     {id = "sardaukar", label = "Sardaukar", teamNames = {"Iron Legion", "Grey Cohort"}},
     {id = "tactician", label = "Tactician", teamNames = {"Cold Calculus", "Quiet Ledger"}},
     {id = "smuggler", label = "Smuggler", teamNames = {"Night Cargo", "Dune Runners"}},
+    {id = "companion", label = "Phone", teamNames = {}},
     {id = "random", label = "Random", teamNames = {}},
     {id = "neutral", label = "Neutral", teamNames = {"Nobody"}, hidden = true}}}
   for i = 1, 6 do CATALOG.levels[i] = {level = i, label = i == 6 and "God" or ("CPU " .. i), god = i == 6} end

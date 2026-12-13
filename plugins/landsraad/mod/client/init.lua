@@ -2681,6 +2681,7 @@ do
     if r.ok then
       local d = ST.ROSTER.describe(doc)
       r.mentats, r.sides, r.preview, r.turns = d.mentats, d.sides, d.preview, d.turns
+      r.turnTime = msg
     end
     return r
   end)
@@ -7807,6 +7808,9 @@ end
 --   takeover  only when the host switches it on
 -- A team alone on its side carries no side at all.
 --
+-- A Phone player is an ai entry of the persona `companion` (Mentat plays its turns from a phone on the owner's PC): level 1
+-- (only what plays when the phone does not answer), never picked by Random, and it comes with a 120 s turn.
+--
 -- Requests. A player who is not the host publishes what it asks for as this plugin's lobby presence (wum.peer, at most 256
 -- bytes): {ai = {{id, level, persona, worms, withMe (0 or 1)}, ...}}. The host publishes {c = {Mentats per player, teams
 -- in all}, d = {<key without "ST:"> = "12a13d"}}: its caps, and its answers (a approved, d denied) by request id. The player
@@ -7824,6 +7828,7 @@ do
   local DEF_WORMS, DEF_LEVEL = 4, 3
   local MAX_ASKS = 4                           -- requests one player may have open (the 256 bytes)
   local PRESENCE_MAX = 256
+  local PHONE, PHONE_LEVEL, PHONE_TURN = "companion", 1, 120000
 
   ---------------------------------------------------------------- what this machine can do
 
@@ -7987,7 +7992,7 @@ do
     local out = {}
     local b = R.brain()
     for _, p in ipairs(b and b.personas or {}) do
-      if not p.hidden and p.id ~= "random" then out[#out + 1] = {id = p.id, label = p.label or p.id} end
+      if not p.hidden and p.id ~= "random" and p.id ~= PHONE then out[#out + 1] = {id = p.id, label = p.label or p.id} end
     end
     out[#out + 1] = {id = "random", label = "Random"}
     return out
@@ -8003,6 +8008,60 @@ do
       if p.id == id then return true end
     end
     return false
+  end
+
+  ---------------------------------------------------------------- the Phone player
+
+  function R.isPhone(a) return type(a) == "table" and a.persona == PHONE end
+
+  -- true when the Mentat plugin here can play a team from a phone
+  function R.phoneReady() return R.ready() and persona(PHONE) ~= nil end
+
+  local function phones(doc)
+    local out = {}
+    for _, a in ipairs(R.ai(doc)) do if R.isPhone(a) then out[#out + 1] = a end end
+    return out
+  end
+
+  local function phoneName(ai)
+    local used = {}
+    for _, a in ipairs(ai or {}) do used[a.name] = true end
+    local name, i = "Phone", 1
+    while used[name] do
+      i = i + 1
+      name = "Phone " .. i
+    end
+    return name
+  end
+
+  local function seconds(ms) return string.format("%d s", math.floor(ms / 1000 + 0.5)) end
+
+  local function turnOf(doc)
+    local ok, r = ST.call("resolve", doc)
+    return ok and type(r) == "table" and type(r.scheme) == "table" and r.scheme.TurnTime or nil
+  end
+
+  -- Gives the document nd the turn a Phone player needs. Returns what to tell the player, or nil when nothing changed.
+  function R.phoneTurn(nd)
+    if #phones(nd) == 0 then return nil end
+    local m = ST.mode(nd.mode)
+    local locked = m and type(m.lock) == "table" and m.lock.TurnTime
+    if locked then
+      if locked >= PHONE_TURN then return nil end
+      return string.format("This mode fixes the turn time at %s, so a Phone player has less time than the usual %s.",
+        seconds(locked), seconds(PHONE_TURN))
+    end
+    local was = type(nd.scheme) == "table" and nd.scheme.TurnTime or turnOf(nd)
+    if was == PHONE_TURN then return nil end
+    nd.scheme = type(nd.scheme) == "table" and nd.scheme or {}
+    if turnOf({format = nd.format, mode = nd.mode}) == PHONE_TURN then nd.scheme.TurnTime = nil else nd.scheme.TurnTime = PHONE_TURN end
+    if next(nd.scheme) == nil then nd.scheme = nil end
+    return string.format("Turn time is now %s%s, so the Phone player has time to play.", seconds(PHONE_TURN),
+      was and (" (it was " .. seconds(was) .. ")") or "")
+  end
+
+  local function tellTurn(text)
+    if text then U.emit("toast", {id = "phone-turn", kind = "info", life = 9000, text = text}) end
   end
 
   -- Random becomes one of the listed personas, one no other Mentat of the roster has while there is one.
@@ -8037,6 +8096,12 @@ do
 
   -- A complete roster entry from a request or a click: {level, persona, worms, owner, name}.
   function R.entry(spec, ai)
+    if spec.persona == PHONE then
+      local name = type(spec.name) == "string" and U.trim(spec.name) or ""
+      if name == "" or #name > MAX_NAME then name = phoneName(ai) end
+      return {name = name, level = PHONE_LEVEL, persona = PHONE, seed = rand(MAX_SEED),
+        worms = U.clamp(math.floor(U.num(spec.worms) or DEF_WORMS), 1, 8), owner = spec.owner}
+    end
     local pid = resolvePersona(listedPersona(spec.persona) and spec.persona or "random", ai)
     local name = type(spec.name) == "string" and U.trim(spec.name) or ""
     if name == "" or #name > MAX_NAME then name = pickName(pid, ai) end
@@ -8235,6 +8300,7 @@ do
     local _, online = R.humans()
     if online then spec.owner = spec.owner or R.myKey() else spec.owner = nil end
     local why = R.refusal(spec.owner)
+    if spec.persona == PHONE and not R.phoneReady() then why = "A Phone player needs a newer Mentat plugin, switched on" end
     if why then return refuse(why) end
     local nd, t = begin()
     t.ai = type(t.ai) == "table" and t.ai or {}
@@ -8251,7 +8317,10 @@ do
       end
       storeSides(t, teams)
     end
-    return commit(nd, "Mentat " .. e.name)
+    local told = R.phoneTurn(nd)
+    local ok, code = commit(nd, (R.isPhone(e) and "Phone player " or "Mentat ") .. e.name)
+    if ok then tellTurn(told) end
+    return ok, code
   end
 
   -- One field of Mentat i. side: {human = ref} or {ai = index} for "with that team", false for a side of its own.
@@ -8260,6 +8329,9 @@ do
     local nd, t = begin()
     local a = type(t.ai) == "table" and t.ai[i]
     if not a then return false, "no-mentat" end
+    -- a Phone player has no level, persona or name to pick, and no Mentat turns into one here
+    if R.isPhone(a) and (field == "persona" or field == "level" or field == "name") then return false, "phone" end
+    if field == "persona" and v == PHONE then return false, "phone" end
     if field == "persona" then
       local old = persona(a.persona)
       local others = {}
@@ -8341,6 +8413,20 @@ do
     t.takeover = on and {on = true, level = 3, afkTurns = 2} or nil
     return commit(nd, "Seat takeover")
   end
+
+  -- Another mode, a reset or a preset brings its own turn time: a Phone player keeps theirs. No undo step of its own.
+  U.on("state.changed", function(kind, label)
+    if kind ~= "commit" or (label ~= "mode" and label ~= "reset" and label ~= "preset") then return end
+    local nd = U.copy(ST.doc())
+    local told = R.phoneTurn(nd)
+    if not told then return end
+    local m = ST.mode(nd.mode)
+    if m and type(m.lock) == "table" and m.lock.TurnTime then
+      tellTurn(told)
+    elseif ST.amend(nd, "Turn time for the Phone player") then
+      tellTurn(told)
+    end
+  end)
 
   ---------------------------------------------------------------- requests (Landsraad's lobby presence)
 
@@ -8609,7 +8695,11 @@ do
   function R.previewLine(doc, n)
     local t = doc.teams
     local ai = R.ai(doc)
-    local head = string.format("With %d team%s + %d Mentat%s: ", n, n == 1 and "" or "s", #ai, #ai == 1 and "" or "s")
+    local p = #phones(doc)
+    local head = string.format("With %d team%s", n, n == 1 and "" or "s")
+    if #ai > p then head = head .. string.format(" + %d Mentat%s", #ai - p, #ai - p == 1 and "" or "s") end
+    if p > 0 then head = head .. string.format(" + %d Phone player%s", p, p == 1 and "" or "s") end
+    head = head .. ": "
     local arr = TEAMS.worms(doc)
     local lobby, w6 = false, TEAMS.LOBBY_WORST
     for i = 1, n do lobby = lobby or arr[i] == 0 end
@@ -8646,12 +8736,35 @@ do
     end
     local s = LOBBY.state()
     if s.inLobby and s.holding and type(s.why) == "string" and s.why ~= "" then out[#out + 1] = "Start held: " .. U.trim(s.why, 140) end
+    local owners, seen = {}, {}
+    local _, online = R.humans()
+    for _, a in ipairs(phones(doc)) do
+      local k = online and a.owner or "here"
+      if not seen[k] then owners[#owners + 1] = k end
+      seen[k] = (seen[k] or 0) + 1
+    end
+    for _, k in ipairs(owners) do
+      local where = (k == "here" or k == R.myKey()) and "this PC" or (R.nameOf(k) .. "'s PC")
+      out[#out + 1] = "Phone: on " .. where .. ", open Connect phone in Melange and scan the code."
+      if seen[k] > 1 then out[#out + 1] = string.format("The %d Phone players on %s share one phone: pass it round.", seen[k], where) end
+    end
+    if #owners > 0 then
+      local turn = ST.fieldState("TurnTime").value
+      if turn == PHONE_TURN then
+        out[#out + 1] = "Turn time is " .. seconds(PHONE_TURN) .. " for Phone players."
+      elseif turn then
+        out[#out + 1] = string.format("Turn time is %s: Phone players are meant to have %s.", seconds(turn), seconds(PHONE_TURN))
+      end
+    end
     if LOBBY.inLobby() and R.has(t) then out[#out + 1] = "Every player needs Melange 0.21" .. ((t.ai or t.takeover) and ", Landsraad 1.3 and Mentat." or ".") end
     return out
   end
 
   -- One Mentat in words: "House Varkesh (CPU 3, Fremen, 4 worms)".
   function R.mentatText(a)
+    if R.isPhone(a) then
+      return string.format("%s (Phone player, %d worm%s)", tostring(a.name), a.worms or 0, a.worms == 1 and "" or "s")
+    end
     return string.format("%s (%s, %s, %d worm%s)", tostring(a.name), R.levelText(a.level), R.personaText(a.persona), a.worms or 0,
       a.worms == 1 and "" or "s")
   end
@@ -8797,25 +8910,39 @@ do
     if not edit then
       text(236, a.name, C.title)
       text(186, owner)
-      text(112, R.levelText(a.level))
-      text(176, R.personaText(a.persona))
+      if R.isPhone(a) then
+        text(294, "Phone player")
+      else
+        text(112, R.levelText(a.level))
+        text(176, R.personaText(a.persona))
+      end
       text(112, wormText(a.worms))
       text(236, sideText(doc, {ai = i}))
       return
     end
-    local a0, a1 = cell(236)
-    if W.button(id .. ".name", a0, cy0, a1, cy1, a.name, {size = 17 * sc}) then R.update(i, "name") end
+    local phone = R.isPhone(a)
+    local a0, a1
+    if phone then
+      text(236, a.name, C.title)
+    else
+      a0, a1 = cell(236)
+      if W.button(id .. ".name", a0, cy0, a1, cy1, a.name, {size = 17 * sc}) then R.update(i, "name") end
+    end
     a0, a1 = cell(186)
     local owners = {}
     for _, h in ipairs((R.humans())) do owners[#owners + 1] = {label = h.name, value = h.ref, on = h.ref == a.owner} end
     local v = picker(id .. ".owner", a0, cy0, a1, cy1, owner, owners, online, sc)
     if v ~= nil and online then R.update(i, "owner", v) end
-    a0, a1 = cell(112)
-    v = picker(id .. ".level", a0, cy0, a1, cy1, R.levelText(a.level), levelList(a.level), true, sc)
-    if v ~= nil then R.update(i, "level", v) end
-    a0, a1 = cell(176)
-    v = picker(id .. ".persona", a0, cy0, a1, cy1, R.personaText(a.persona), personaList(a.persona), true, sc)
-    if v ~= nil then R.update(i, "persona", v) end
+    if phone then
+      text(294, "Phone player")          -- where a Mentat has its level and persona
+    else
+      a0, a1 = cell(112)
+      v = picker(id .. ".level", a0, cy0, a1, cy1, R.levelText(a.level), levelList(a.level), true, sc)
+      if v ~= nil then R.update(i, "level", v) end
+      a0, a1 = cell(176)
+      v = picker(id .. ".persona", a0, cy0, a1, cy1, R.personaText(a.persona), personaList(a.persona), true, sc)
+      if v ~= nil then R.update(i, "persona", v) end
+    end
     a0, a1 = cell(112)
     v = picker(id .. ".worms", a0, cy0, a1, cy1, wormText(a.worms), wormList(a.worms), true, sc)
     if v ~= nil then R.update(i, "worms", v) end
@@ -8906,6 +9033,37 @@ do
     if v ~= nil then R.setSide(who, sideTarget(v)) end
   end
 
+  -- "Add a Phone player": offline it is this PC's; in a lobby the host picks whose PC the phone connects to.
+  local function drawPhoneAdd(it, x0, y0, x1, y1, sc, ro, doc, idx)
+    stripe(x0, y0, x1, y1, sc, idx)
+    label(it, x0, y0, sc, (x1 - x0) * 0.6)
+    local bx0, cy0, bx1, cy1 = x1 - 300 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc
+    local humans, online = R.humans()
+    if not online then
+      if W.button("teams.addphone", bx0, cy0, bx1, cy1, "Add a Phone player", {size = 17 * sc, enabled = R.refusal(nil, doc) == nil}) then
+        R.add{persona = PHONE}
+      end
+      return
+    end
+    local list = {}
+    for _, h in ipairs(humans) do
+      if R.refusal(h.ref, doc) == nil then list[#list + 1] = {label = "On " .. h.name .. "'s PC", value = h.ref} end
+    end
+    local v = picker("teams.addphone", bx0, cy0, bx1, cy1, "Add a Phone player", list, #list > 0, sc)
+    if v ~= nil then R.add{persona = PHONE, owner = v} end
+  end
+
+  -- Shown while the turn is not the one a Phone player is meant to have (the host changed it since).
+  local function drawPhoneTurn(it, x0, y0, x1, y1, sc, ro, doc, idx)
+    stripe(x0, y0, x1, y1, sc, idx)
+    label(it, x0, y0, sc, (x1 - x0) * 0.6)
+    if W.button("teams.phoneturn", x1 - 300 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc, "Use " .. seconds(PHONE_TURN), {size = 17 * sc}) then
+      local nd = U.copy(ST.doc())
+      local told = R.phoneTurn(nd)
+      if told and ST.commit(nd, "Turn time") then tellTurn(told) end
+    end
+  end
+
   -- The rows of the Teams tab below the players' worms: row(r) adds one (after the search), items takes sections and notes.
   function R.items(items, row, q, doc)
     if not R.visible() then return end
@@ -8937,7 +9095,16 @@ do
     for _, req in ipairs(R.pending()) do
       r{id = "teams.q", label = req.member.name .. " asks for a Mentat", help = R.askText(req), req = req, draw = drawRequest}
     end
-    for i, a in ipairs(ai) do r{id = "teams.m" .. i, label = a.name, help = "Mentat", mentat = a, index = i, draw = drawMentat} end
+    for i, a in ipairs(ai) do
+      r{id = "teams.m" .. i, label = a.name, help = R.isPhone(a) and "Phone player" or "Mentat", mentat = a, index = i, draw = drawMentat}
+    end
+    if not ro and R.phoneReady() then
+      r{id = "teams.phone", label = "Phone player", help = "Someone plays a team of their own from their phone.", draw = drawPhoneAdd}
+    end
+    local turn = ST.fieldState("TurnTime")
+    if not ro and #phones(doc) > 0 and not turn.locked and turn.value and turn.value ~= PHONE_TURN then
+      r{id = "teams.phoneturn", label = "Turn time for the Phone player", help = "Now " .. seconds(turn.value) .. ".", draw = drawPhoneTurn}
+    end
     if ro then
       local why = R.askRefusal()
       r{id = "teams.ask", label = "Ask for a Mentat", help = why or "It plays on your PC when the host agrees.", why = why, draw = drawAsk}
@@ -9007,8 +9174,15 @@ do
             if per[owner] > R.perPlayer() then return nil, string.format("%s would run %d Mentats; the host allows %d per player", R.nameOf(owner), per[owner], R.perPlayer()) end
           end
         end
-        if m.persona ~= nil and not listedPersona(m.persona) then return nil, "mentats[" .. i .. "]: no persona '" .. tostring(m.persona) .. "'" end
-        local e = R.entry({level = m.level, persona = m.persona, worms = m.worms, name = m.name, owner = owner}, ai)
+        local pid = m.persona
+        -- a Phone player repeated by name alone stays one
+        if pid == nil then
+          for _, o in ipairs(old) do if o.name == m.name and R.isPhone(o) then pid = PHONE end end
+        end
+        if pid ~= nil and not listedPersona(pid) and not (pid == PHONE and R.phoneReady()) then
+          return nil, "mentats[" .. i .. "]: no persona '" .. tostring(pid) .. "'"
+        end
+        local e = R.entry({level = m.level, persona = pid, worms = m.worms, name = m.name, owner = owner}, ai)
         -- a Mentat kept by name keeps its seed
         for _, o in ipairs(old) do if o.name == e.name then e.seed = o.seed end end
         ai[i] = e
@@ -9031,7 +9205,8 @@ do
     end
     if type(spec.takeover) == "boolean" then t.takeover = spec.takeover and {on = true, level = 3, afkTurns = 2} or nil end
     TEAMS.settle(nd)
-    return nd
+    local note = #phones(doc) < #phones(nd) and R.phoneTurn(nd) or nil
+    return nd, note
   end
 
   -- What the roster tool reports.
@@ -9044,7 +9219,8 @@ do
     for i, p in ipairs(R.personas()) do personas[i] = p.id end
     local t = type(doc) == "table" and type(doc.teams) == "table" and doc.teams or {}
     for i, a in ipairs(R.ai(doc)) do
-      mentats[i] = {name = a.name, level = a.level, persona = a.persona, worms = a.worms, owner = a.owner, side = sideText(doc, {ai = i})}
+      mentats[i] = {name = a.name, level = a.level, persona = a.persona, worms = a.worms, owner = a.owner, side = sideText(doc, {ai = i}),
+        phone = R.isPhone(a) or nil}
     end
     local _, groups = R.teams(doc)
     for i, g in ipairs(groups) do
@@ -9052,7 +9228,7 @@ do
       for j, x in ipairs(g.teams) do sides[i][j] = teamName(x, t) end
     end
     for i, p in ipairs(R.pending()) do waiting[i] = {player = p.member.name, asks = R.askText(p)} end
-    return {available = R.ready(), online = online, players = players, levels = levels, personas = personas, mentats = mentats, sides = sides,
+    return {available = R.ready(), phoneAvailable = R.phoneReady(), online = online, players = players, levels = levels, personas = personas, mentats = mentats, sides = sides,
       requests = waiting, takeover = R.takeover(doc), caps = {perPlayer = R.perPlayer(), teams = R.total()},
       preview = R.visible() and #R.ai(doc) > 0 and R.previewLine(doc, math.max(1, #humans)) or nil, turns = R.turnShare(doc)}
   end
