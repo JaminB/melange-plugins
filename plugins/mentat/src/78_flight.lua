@@ -35,7 +35,7 @@ do
     relax = 0.05,              -- the most the canopy's speed changes in a tick
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
-    run = 25,                  -- units a parachute landing runs on past the model's touch-down
+    run = 33,                  -- units a parachute landing runs on past the model's touch-down
     slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
@@ -751,6 +751,8 @@ do
     local climb = {}
     local fl = FLIGHT.jetFly(base, {up = up, fwd = 0, coast = 0}, env, {max = up + 40, path = climb})
     local apex = fl
+    -- a roof or a ledge above the worm stops the climb: nothing is flown from there
+    if FLIGHT.castPath(climb, env, pauser(), 2) then return nil, "blocked climb" end
     -- the glide's reach from there, for a target: tried over places in all directions
     local best
     for _ = 1, 150 do

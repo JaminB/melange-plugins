@@ -157,12 +157,12 @@ end
 
 do   -- the jetpack and the canopy: up, the parachute, a glide to a place
   local g = game{level = 6, wx = 4e-5}
-  g.mock.env.MENTAT_TEST.exec{flight = {kind = "lift", seed = 11, dist = 450, min = 150, up = 70}}
+  g.mock.env.MENTAT_TEST.exec{flight = {kind = "lift", seed = 14, dist = 600, min = 300, up = 70}}
   g.turn(1)
   g.frame(2500)
   check(g.json and g.json.kind == "lift", "a lift row is logged")
   check(g.json and g.json.ok == true, "the descent is made: " .. tostring(g.json and g.json.why))
-  check(g.json and g.json.miss and g.json.miss < 25 + 30, "lands within 30 units of the aim, 25 short of the target (the fake canopy has no run-on): " .. tostring(g.json and g.json.miss))
+  check(g.json and g.json.miss and g.json.miss < 33 + 30, "lands within 30 units of the aim, 33 short of the target (the fake canopy has no run-on): " .. tostring(g.json and g.json.miss))
   check(g.json and g.json.fall == 0, "no damage")
   check(#g.mock.logsOf("error") == 0, "no error: " .. tostring(g.mock.logsOf("error")[1]))
 end
