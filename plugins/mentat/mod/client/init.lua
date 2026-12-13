@@ -8070,6 +8070,7 @@ do
     relax = 0.05,              -- the most the canopy's speed changes in a tick
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
+    run = 25,                  -- units a parachute landing runs on past the model's touch-down
     slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
@@ -8183,16 +8184,14 @@ do
 
   -- Does the flight of the plan run into land on the way (a wall, a ledge, an overhang)? The model only knows the surface under the
   -- worm, so a straight segment of every 3 ticks is cast against the land; the last ticks (the landing) are not.
-  function FLIGHT.blocked(base, plan, env, pause)
+  function FLIGHT.castPath(path, env, pause, from)
     local ray = env.ray
     if not ray then return false end
-    local path = {}
-    FLIGHT.jetFly(base, plan, env, {path = path, max = 520})
     local n = #path
     local px, py, pz
-    -- the worm is about 14 units across and tall: its centre and the points 7 units to either side and above and below
+    -- the worm is about 14 units across and tall: its centre and the points 8 and 14 units to either side and above and below
     local offs = {{0, 6}, {8, 6}, {-8, 6}, {14, 6}, {-14, 6}, {0, 16}, {0, 26}, {0, 2}}
-    for i = 10, n - 2, 2 do
+    for i = from or 10, n - 2, 2 do
       local p = path[i]
       if px then
         local dx, dz = p[1] - px, p[3] - pz
@@ -8207,6 +8206,23 @@ do
       px, py, pz = p[1], p[2], p[3]
     end
     return false
+  end
+
+  function FLIGHT.blocked(base, plan, env, pause)
+    if not env.ray then return false end
+    local path = {}
+    FLIGHT.jetFly(base, plan, env, {path = path, max = 520})
+    return FLIGHT.castPath(path, env, pause, 10)
+  end
+
+  -- A place to land on: open above (no overhang) and level about it (a ledge's edge touches the cliff on the way down).
+  function FLIGHT.flatSpot(env, x, gy, z)
+    if abs((env.ground(x, gy - 30, z) or -1e9) - gy) >= 12 then return false end
+    for k = 0, 7 do
+      local q = env.ground(x + sin(k * 0.7854) * 16, gy + 40, z + cos(k * 0.7854) * 16) or -1e9
+      if abs(q - gy) > 7 then return false end
+    end
+    return true
   end
 
   -- The pilot's steps for a plan.
@@ -8340,6 +8356,13 @@ do
     opt = opt or {}
     local dx, dz = target.x - s.x, target.z - s.z
     local d = sqrt(dx * dx + dz * dz)
+    -- the worm runs on after it touches down (13 flights: 14 to 62 units, median 27): aim short of the target
+    local run = d > 100 and (opt.run or K.run) or 0
+    if run > 0 then
+      target = {x = target.x - dx / d * run, y = target.y, z = target.z - dz / d * run}
+      dx, dz = target.x - s.x, target.z - s.z
+      d = sqrt(dx * dx + dz * dz)
+    end
     local yaw = yaw0 or atan(dx, dz)
     local pause = opt.pause
     local function at(n, yw)
@@ -8619,6 +8642,16 @@ do
             local at = max(0, now + plan.open - lag - tick())
             local id, why2 = post(T, "sequence", {{"FireUtil", at = at, ticks = 2}})
             pressed = {tick = now, at = at, id = id}
+            do
+              local mp, out = {}, {}
+              local rr = FLIGHT.chuteFly(s, plan.yaw, plan.open, env, {max = 1200, path = mp})
+              for i = 5, #mp, 5 do out[#out + 1] = string.format("%d:%.0f,%.0f,%.0f", i, mp[i][1], mp[i][2], mp[i][3]) end
+              info.mpath = table.concat(out, ";")
+              info.mland = string.format("%.0f,%.0f,%.0f t%d %s", rr.x, rr.y, rr.z, rr.t, rr.how)
+              info.tgy = env.ground(target.x, target.y + 30, target.z)
+              info.yawPlan = plan.yaw
+              info.wind = string.format("%.3e,%.3e", env.wind.x or 0, env.wind.z or 0)
+            end
             info.press = {tick = now - t0, at = at, plan = {open = plan.open, miss = plan.miss, along = plan.along, side = plan.side,
               how = plan.land.how, t = plan.land.t}, state = {x = s.x, y = s.y, z = s.z, vy = s.vy}, why = why2}
           end
@@ -8755,7 +8788,7 @@ do
     local apex = fl
     -- the glide's reach from there, for a target: tried over places in all directions
     local best
-    for _ = 1, 60 do
+    for _ = 1, 150 do
       local a, d = r() * 2 * math.pi, (s.min or 120) + r() * ((s.dist or 600) - (s.min or 120))
       local t = {x = w.pos.x + sin(a) * d, z = w.pos.z + cos(a) * d}
       t.y = env.ground(t.x, w.pos.y + 150, t.z)
@@ -8764,9 +8797,13 @@ do
         local st = climb[min(#climb, up + 30)] or climb[#climb]
         local vy = (climb[min(#climb, up + 30)][2] - climb[min(#climb, up + 29)][2]) / K.tick
         local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150, pause = pauser()})
-        if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 2 and plan.open <= 140 then
-          best = {t = t, plan = plan, d = d}
-          break
+        if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 2 and plan.open <= 140 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
+          local gp = {}
+          FLIGHT.chuteFly({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, plan.yaw, plan.open, env, {max = 1200, path = gp})
+          if not FLIGHT.castPath(gp, env, pauser(), 2) then
+            best = {t = t, plan = plan, d = d}
+            break
+          end
         end
       end
     end

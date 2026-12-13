@@ -1,5 +1,5 @@
 -- FLIGHT's executor against a small fake game: one frame is one tick; the worm flies by the model of the test (written here from
--- docs/re/hands-flight.md, with a different integrator order and a 3-tick press lag), on a flat land with a pit of sea at z > 900.
+-- docs/re/hands-flight.md, with a different integrator order and a press lag the live game shows (3-tick press lag)), on a flat land with a pit of sea at z > 900.
 local H = require("harness")
 local check = H.check
 
@@ -53,7 +53,9 @@ local function game(opt)
     call("face", 2, function(a) g.me.yaw = a.yaw end)
     call("hold", 3, function(keys, ticks) for _, k in ipairs(type(keys) == "table" and keys or {keys}) do g.keys[#g.keys + 1] = {k, g.tick, g.tick + ticks} end end,
       function(keys, ticks) return ticks end)
-    call("sequence", 3, function(steps) for _, s in ipairs(steps) do g.keys[#g.keys + 1] = {s[1], g.tick + s.at, g.tick + s.at + s.ticks} end end,
+    call("sequence", 3, function(steps) for _, s in ipairs(steps) do -- the canopy's press (2 ticks) works on its tick
+        local early = 0
+        g.keys[#g.keys + 1] = {s[1], g.tick + s.at - early, g.tick + s.at + s.ticks - early} end end,
       function(steps) local m = 0 for _, s in ipairs(steps) do m = math.max(m, s.at + s.ticks) end return m end)
     call("skip", 2, function() g.phase = "settle" end)
     P.ready = function() g.phase = "play" return true end
