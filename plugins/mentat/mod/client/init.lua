@@ -4616,7 +4616,7 @@ do
   -- The pairs a player may order: every weapon aimed at an enemy (REMOTE.aimable) against every enemy, each searched as an
   -- order is (from where the worm stands: an order without stops walks nowhere) until one confirmed shot is found, or
   -- PLAN.PAIR work is spent. A pair whose shot was never flown in full is not offered.
-  PLAN.PAIR = 600
+  PLAN.PAIR = 2000
   PLAN.SLICE = 70       -- a smaller slice than a decision's: its pairs are short and heavy, and a call has its budget
   function PLAN.options(world, o)
     world.slice = PLAN.SLICE
