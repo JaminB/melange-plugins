@@ -8068,6 +8068,7 @@ do
     auto = -0.2251,            -- the canopy opens by itself below this vertical speed (units/ms)
     hang = 40,                 -- the worm hangs this far under its canopy
     relax = 0.05,              -- the most the canopy's speed changes in a tick
+    selectLag = 14,            -- ticks of fall between the end of the thrust's apex and the first look of the press (select the canopy)
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
     openLift = 8,              -- the worm is this much higher after the canopy opens than the free fall puts it (s22: 5 to 9 units, every descent)
@@ -8190,13 +8191,16 @@ do
 
   -- Does the flight of the plan run into land on the way (a wall, a ledge, an overhang)? The model only knows the surface under the
   -- worm, so a straight segment of every 3 ticks is cast against the land; the last ticks (the landing) are not.
-  function FLIGHT.castPath(path, env, pause, from)
+  function FLIGHT.castPath(path, env, pause, from, canopy)
     local ray = env.ray
     if not ray then return false end
     local n = #path
     local px, py, pz
     -- the worm is about 14 units across and tall: its centre and the points 8 and 14 units to either side and above and below
     local offs = {{0, 6}, {8, 6}, {-8, 6}, {14, 6}, {-14, 6}, {0, 16}, {0, 26}, {0, 2}}
+    if canopy then   -- the open canopy rides this far above the worm (K.hang) and stops on a ledge (s34: landed 100 short against a cliff)
+      for _, o in ipairs({{0, 40}, {10, 40}, {-10, 40}, {0, 52}, {16, 44}, {-16, 44}}) do offs[#offs + 1] = o end
+    end
     for i = from or 10, n - 2, 2 do
       local p = path[i]
       if px then
@@ -8646,6 +8650,9 @@ do
           -- worked out over several frames from the state of this tick; the press is counted from it
           local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
           -- the fall is followed until the press is a few ticks away: the model's drift over a long fall is then not in the plan
+          info.looks = (info.looks or 0) + 1
+          if plan and not info.look1 then info.look1 = string.format("t%d vy%.3f open%d miss%.0f", now - t0, s.vy, plan.open, plan.miss) end
+          if plan then info.lookN = string.format("t%d now%d tick%d open%d lag%d", now - t0, now, tick(), plan.open, lag) end
           if plan and now + plan.open - tick() > lag + 8 then plan = nil end
           if plan then
             local at = max(0, now + plan.open - lag - tick())
@@ -8656,6 +8663,7 @@ do
               local rr = FLIGHT.chuteFly(s, plan.yaw, plan.open, env, {max = 1200, path = mp})
               for i = 5, #mp, 5 do out[#out + 1] = string.format("%d:%.0f,%.0f,%.0f", i, mp[i][1], mp[i][2], mp[i][3]) end
               info.mpath = table.concat(out, ";")
+              info.glideBlocked = FLIGHT.castPath(mp, env, pauser(), 2, true) or nil   -- an obstacle on the planned glide (s34: a ledge 100 short)
               info.mland = string.format("%.0f,%.0f,%.0f t%d %s", rr.x, rr.y, rr.z, rr.t, rr.how)
               info.tgy = env.ground(target.x, target.y + 30, target.z)
               info.yawPlan = plan.yaw
@@ -8788,10 +8796,12 @@ do
     local up = s.up or (50 + floor(r() * 30))
     -- where the climb ends: the model's state when the thrust has stopped, and a few ticks more (the pick-up of the canopy)
     local climb = {}
-    local fl = FLIGHT.jetFly(base, {up = up, fwd = 0, coast = 0}, env, {max = up + 40, path = climb})
+    local fl = FLIGHT.jetFly(base, {up = up, fwd = 0, coast = 0}, env, {max = up + 120, path = climb})
     local apex = fl
     -- a roof or a ledge above the worm stops the climb: nothing is flown from there
-    if FLIGHT.castPath(climb, env, pauser(), 2) then return nil, "blocked climb" end
+    local up30 = {}
+    for k = 1, min(#climb, up + 40) do up30[k] = climb[k] end
+    if FLIGHT.castPath(up30, env, pauser(), 2) then return nil, "blocked climb" end
     -- the glide's reach from there, for a target: tried over places in all directions
     local best
     for _ = 1, s.tries or 400 do
@@ -8800,13 +8810,20 @@ do
       t.y = env.ground(t.x, w.pos.y + 150, t.z)
       if t.y and t.y > env.water + 14 and abs(t.y - w.pos.y) < 60 then
         -- from the state some ticks after the thrust (the pick-up takes about 30 ticks)
-        local st = climb[min(#climb, up + 30)] or climb[#climb]
-        local vy = (climb[min(#climb, up + 30)][2] - climb[min(#climb, up + 29)][2]) / K.tick
+        -- the live press waits for a fall of 0.09 units/ms (descend): the plan starts from the same state (s27: planned 15 to 50
+        -- ticks of fall, lived 0 to 10, and a press that cannot come earlier than the lag opens late and lands 30 to 60 short)
+        local j = up + 30
+        for k = up + 2, #climb do
+          if (climb[k][2] - climb[k - 1][2]) / K.tick < -0.092 then j = k break end
+        end
+        j = min(#climb, j + (K.selectLag or 10))   -- the Parachute is taken in the fall (select + wait): s29 pressed at 0.19 units/ms
+        local st = climb[j]
+        local vy = (climb[j][2] - climb[j - 1][2]) / K.tick
         local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150, pause = pauser()})
-        if plan and plan.miss <= 12 and plan.land.how == "land" and plan.open >= 14 and plan.open <= 140 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
+        if plan and plan.miss <= 9 and plan.land.how == "land" and plan.open >= 9 and plan.open <= 60 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
           local gp = {}
           FLIGHT.chuteFly({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, plan.yaw, plan.open, env, {max = 1200, path = gp})
-          if not FLIGHT.castPath(gp, env, pauser(), 2) then
+          if not FLIGHT.castPath(gp, env, pauser(), 2, true) then
             best = {t = t, plan = plan, d = d}
             break
           end
