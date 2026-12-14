@@ -19,20 +19,21 @@ do
     end
   end
 
-  local SKIP = {_mentatTest = true, testing = true}
-  local function walk(t, path, depth)
-    local keys = {}
-    for k in pairs(t) do keys[#keys + 1] = k end
-    for _, k in ipairs(keys) do
-      local v, p = t[k], path .. "." .. tostring(k)
-      if not SKIP[k] or depth > 0 then
-        if type(v) == "function" then
-          pcall(function() t[k] = wrap(p, v) end)
-        elseif type(v) == "table" and depth < 2 then
-          walk(v, p, depth + 1)
-        end
-      end
-    end
+  -- The mod reads wum as a global each time, so a proxy put in its place sees every call: a table or userdata under it is wrapped as it is
+  -- reached, a function as it is taken. (Replacing the functions inside wum does not work: its namespaces are not plain tables.)
+  local function proxy(path, target)
+    return setmetatable({}, {
+      __index = function(_, k)
+        local v = target[k]
+        local p = path .. "." .. tostring(k)
+        local ty = type(v)
+        if ty == "function" then return wrap(p, v) end
+        if (ty == "table" or ty == "userdata") and k ~= "_mentatTest" then return proxy(p, v) end
+        return v
+      end,
+      __newindex = function(_, k, v) target[k] = v end,
+      __pairs = function() return pairs(target) end,
+    })
   end
 
   MENTAT_TEST = MENTAT_TEST or {}
@@ -40,7 +41,7 @@ do
     if not U.testing() then return nil end
     if t and t.on and not wrapped then
       wrapped = true
-      walk(wum, "wum", 0)
+      wum = proxy("wum", wum)
     end
     if t and t.reset then calls, refused = {}, {} end
     return {calls = calls, refused = refused, wrapped = wrapped}
