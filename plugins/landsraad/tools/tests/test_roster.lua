@@ -417,6 +417,13 @@ do
   local moved = R.adopt(t)
   check(t.ai[1].owner == key(B), "the Phone player stays its player's")
   check(t.ai[2].owner == key(A) and #moved == 1 and moved[1] == "Stilgar", "the Mentat goes to the host")
+  -- also while no lobby is up yet: the draft is often set up before it
+  mock.lobby = nil
+  local humans = R.humans
+  R.humans = function() return {}, false end
+  R.adopt(t)
+  R.humans = humans
+  check(t.ai[1].owner == key(B) and t.ai[2].owner == nil, "offline too")
   check(R.add{persona = "companion", owner = key(A)}, "one here")
   local doc = ns.ST.doc()
   doc.teams.ai[#doc.teams.ai + 1] = {name = "Away", persona = "companion", level = 1, worms = 4, owner = key(B)}

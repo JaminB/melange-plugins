@@ -8248,8 +8248,9 @@ do
   end
 
   -- Every Mentat's owner: in a lobby a member (one whose owner left, or that was made offline, goes to the host), offline
-  -- nobody. A Phone player stays its player's: it is their phone, so it waits for them (the core holds the start until they
-  -- are in the lobby). Returns the names of those that moved because their owner left.
+  -- nobody. A Phone player stays its player's, in a lobby and out of one (the draft is often set up before the lobby is):
+  -- it is their phone, so it waits for them (the core holds an online start until they are in the lobby, and offline the
+  -- owner is not looked at). Returns the names of those that moved because their owner left.
   function R.adopt(t)
     local moved = {}
     if type(t.ai) ~= "table" then return moved end
@@ -8259,7 +8260,7 @@ do
     local mine = online and R.myKey() or nil
     for _, a in ipairs(t.ai) do
       if not online then
-        a.owner = nil
+        if not R.isPhone(a) then a.owner = nil end
       elseif mine and not (a.owner and (here[a.owner] or R.isPhone(a))) then
         if a.owner then moved[#moved + 1] = a.name end
         a.owner = mine
