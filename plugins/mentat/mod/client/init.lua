@@ -68,8 +68,8 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1, wormExchange = 0.05, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 1.5, humans = 0.8,
       explosiveSecondary = 0, explosiveThreat = 0, strikeSecondary = 0, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 1000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      variety = 0.4, crate = 160, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      move = 7, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0.3, direct = 0.3, directFirst = 0.05, strafeScale = 0.99, strike = 20, memoryGain = 0.2,
@@ -80,7 +80,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
-      thinkMedianSec = 3.9, thinkSpread = 0.41, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3.3, thinkSpread = 0.49, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
@@ -99,11 +99,11 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1.5, wormExchange = 0.1, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 1, humans = 1,
       explosiveSecondary = 0.5, explosiveThreat = 1, strikeSecondary = 0.3, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 5000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 900, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 7, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.2, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
+      projectile = 0.18, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
@@ -111,7 +111,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
-      thinkMedianSec = 3, thinkSpread = 0.34, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.38, thinkSpread = 0.43, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
@@ -130,11 +130,11 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 3, wormExchange = 0.1, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0.5, humans = 1,
       explosiveSecondary = 0.5, explosiveThreat = 1, strikeSecondary = 5, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 20000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 210, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 10, moveIfNotMoved = 28, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.1, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
+      projectile = 0.12, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
@@ -142,7 +142,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
-      thinkMedianSec = 3, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.38, thinkSpread = 0.42, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
@@ -161,8 +161,8 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 5, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0.1, humans = 1.2,
       explosiveSecondary = 0.8, explosiveThreat = 2, strikeSecondary = 1, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 30000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 215, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 5, moveIfNotMoved = 12, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0.05, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
@@ -170,10 +170,10 @@ return {
     },
     movement = {
       jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
-      reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
+      reserveSec = 10, healthCrateBelow = 25, fallRisk = 0, flightLookAhead = 4,
     },
     pacing = {
-      thinkMedianSec = 2.9, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.28, thinkSpread = 0.45, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
@@ -192,8 +192,8 @@ return {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      variety = 0.4, crate = 150, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      move = 4, moveIfNotMoved = 12, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
       projectile = 0, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
@@ -201,10 +201,10 @@ return {
     },
     movement = {
       jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
-      reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
+      reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {
-      thinkMedianSec = 2.85, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
+      thinkMedianSec = 2.22, thinkSpread = 0.43, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,
@@ -3768,7 +3768,7 @@ end
 --            one's own times 1 + wormExchange; and a little for an item that runs out
 --   place    a crate picked up, Sandtide's line and clock, the walk; against it, how exposed the worm ends
 --
--- Weights that no term reads yet: move, teleport, retreatOffensive, strikeSecondary, distance,
+-- Weights that no term reads yet: teleport, retreatOffensive, strikeSecondary, distance,
 -- punchThroughLand, multipleUse, nearbyWorms, wormValue. They belong to the movement and family tasks.
 do
   local REF = {damage = 0.04, kill = 200}
@@ -3959,7 +3959,8 @@ do
   -- What ending the turn at a stance is worth.
   function SCORE.place(ctx, stance)
     local world, lv = ctx.world, ctx.lv
-    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
+    -- weights.move scales the cost of walking (10 = the cost above; calibrated: stock's S2 walk distance)
+    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1) * (lv.weights.move / 10)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
     if stance.kind ~= "here" then s = s + lv.weights.moveIfNotMoved * C.moveFirst end
     s = s + (stance.taste or 0)       -- a kind of move's own cost or liking (a flight's)
