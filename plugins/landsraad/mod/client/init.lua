@@ -7870,6 +7870,15 @@ do
   function R.ai(doc)
     local t = type(doc) == "table" and doc.teams
     if not R.visible() or type(t) ~= "table" or type(t.ai) ~= "table" then return {} end
+    -- A `seat` entry (Melange puts one in the lobby's published rules for a player on their phone) plays that player's own
+    -- team: it is no Mentat of the roster. Drafts have none, so there the live array comes back.
+    for _, a in ipairs(t.ai) do
+      if a.seat then
+        local out = {}
+        for _, x in ipairs(t.ai) do if not x.seat then out[#out + 1] = x end end
+        return out
+      end
+    end
     return t.ai
   end
 
@@ -8118,7 +8127,9 @@ do
       for _, ref in ipairs(type(list) == "table" and list or {}) do sideOf[ref] = s end
     end
     for _, h in ipairs(humans) do teams[#teams + 1] = {human = h.ref, side = sideOf[h.ref]} end
-    for i, a in ipairs(t.ai or {}) do teams[#teams + 1] = {ai = i, side = a.side} end
+    for i, a in ipairs(t.ai or {}) do
+      if not a.seat then teams[#teams + 1] = {ai = i, side = a.side} end
+    end
     return teams
   end
 
@@ -8237,7 +8248,8 @@ do
   end
 
   -- Every Mentat's owner: in a lobby a member (one whose owner left, or that was made offline, goes to the host), offline
-  -- nobody. Returns the names of those that moved because their owner left.
+  -- nobody. A Phone player stays its player's: it is their phone, so it waits for them (the core holds the start until they
+  -- are in the lobby). Returns the names of those that moved because their owner left.
   function R.adopt(t)
     local moved = {}
     if type(t.ai) ~= "table" then return moved end
@@ -8248,7 +8260,7 @@ do
     for _, a in ipairs(t.ai) do
       if not online then
         a.owner = nil
-      elseif mine and not (a.owner and here[a.owner]) then
+      elseif mine and not (a.owner and (here[a.owner] or R.isPhone(a))) then
         if a.owner then moved[#moved + 1] = a.name end
         a.owner = mine
       end
@@ -8737,11 +8749,17 @@ do
     local s = LOBBY.state()
     if s.inLobby and s.holding and type(s.why) == "string" and s.why ~= "" then out[#out + 1] = "Start held: " .. U.trim(s.why, 140) end
     local owners, seen = {}, {}
-    local _, online = R.humans()
+    local humans, online = R.humans()
+    local here = {}
+    for _, h in ipairs(humans) do here[h.ref] = true end
     for _, a in ipairs(phones(doc)) do
       local k = online and a.owner or "here"
-      if not seen[k] then owners[#owners + 1] = k end
-      seen[k] = (seen[k] or 0) + 1
+      if k ~= "here" and not here[k] then
+        out[#out + 1] = tostring(a.name) .. ": waiting for its player to join. Remove it to start without them."
+      else
+        if not seen[k] then owners[#owners + 1] = k end
+        seen[k] = (seen[k] or 0) + 1
+      end
     end
     for _, k in ipairs(owners) do
       local where = (k == "here" or k == R.myKey()) and "this PC" or (R.nameOf(k) .. "'s PC")

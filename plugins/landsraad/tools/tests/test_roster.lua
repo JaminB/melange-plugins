@@ -405,4 +405,27 @@ do
   H.noErrors(mock, "phone lobby")
 end
 
+-- 12. a Phone player whose player is not in the lobby yet waits for them; Mentats of a player who is not there move on
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A}, A, A)
+  mock.frames(120)
+  openTab(mock, ns)
+  local t = {ai = {{name = "Phone", persona = "companion", level = 1, worms = 4, owner = key(B)},
+    {name = "Stilgar", persona = "fremen", level = 3, worms = 4, owner = key(B)}}}
+  local moved = R.adopt(t)
+  check(t.ai[1].owner == key(B), "the Phone player stays its player's")
+  check(t.ai[2].owner == key(A) and #moved == 1 and moved[1] == "Stilgar", "the Mentat goes to the host")
+  check(R.add{persona = "companion", owner = key(A)}, "one here")
+  local doc = ns.ST.doc()
+  doc.teams.ai[#doc.teams.ai + 1] = {name = "Away", persona = "companion", level = 1, worms = 4, owner = key(B)}
+  local said = table.concat(R.notes(doc), "\n")
+  check(said:find("Away: waiting for its player", 1, true), "said: " .. said)
+  -- a published document's seats are no Mentats of the roster
+  local seat = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard",
+    teams = {ai = {{name = "Phone 1", persona = "companion", level = 1, worms = 4, owner = key(A), seat = true}}}}
+  check(#R.ai(seat) == 0 and #R.teams(seat) == 1, "a seat adds no team")
+end
+
 H.finish("test_roster")
