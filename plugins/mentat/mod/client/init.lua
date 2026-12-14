@@ -8073,7 +8073,7 @@ do
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
     openLift = 8,              -- the worm is this much higher after the canopy opens than the free fall puts it (s22: 5 to 9 units, every descent)
-    run = 4,                   -- units a parachute landing runs on past the model's touch-down (s44-s48 with 4: 4.8 short on average; -3 in s51-s53 gave two long overshoots of 32 and 48, so 4 stays)
+    run = 0,                   -- units a parachute landing runs on past the model's touch-down (s44-s48 with 4: 4.8 short on average; -3 in s51-s53 gave two long overshoots of 32 and 48, so 4 stays)
     slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
@@ -8851,6 +8851,10 @@ do
     info.hp0 = hp0
     info.fall = hp0 - (info.hp or hp0)
     info.t0 = t0
+    -- the climb stopped short (a roof the casts missed): the live plan from the real state could not reach the target. The worm
+    -- still lands on the canopy; the flight is reported as not made, so the planner's caller flies on from where it is.
+    local lp = info.press and info.press.plan
+    if lp and lp.miss > 25 then return nil, string.format("climb stopped short (live plan miss %.0f, landed %.0f off)", lp.miss, info.miss or -1) end
     return true, info
   end
 
