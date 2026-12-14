@@ -8068,11 +8068,12 @@ do
     auto = -0.2251,            -- the canopy opens by itself below this vertical speed (units/ms)
     hang = 40,                 -- the worm hangs this far under its canopy
     relax = 0.05,              -- the most the canopy's speed changes in a tick
-    selectLag = 14,            -- ticks of fall between the end of the thrust's apex and the first look of the press (select the canopy)
+    lookVy = -0.125,           -- the press is first worked out below this fall speed (nearer the apex the canopy lift is not modelled: s43 looks at -0.09 to -0.1 missed by 35 and 142)
+    selectLag = 3,            -- ticks of fall between the end of the thrust's apex and the first look of the press (select the canopy)
     pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
     reserve = 6,               -- ticks of thrust a plan leaves unburnt
     openLift = 8,              -- the worm is this much higher after the canopy opens than the free fall puts it (s22: 5 to 9 units, every descent)
-    run = 4,                   -- units a parachute landing runs on past the model's touch-down
+    run = 4,                   -- units a parachute landing runs on past the model's touch-down (s44-s48 with 4: 4.8 short on average; -3 in s51-s53 gave two long overshoots of 32 and 48, so 4 stays)
     slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
     landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
   }
@@ -8646,12 +8647,12 @@ do
       -- the press: once the worm falls, work out the tick of the press and post it as a sequence step, which is exact in ticks
       if not opened and not pressed and ww.pos and (ww.physicsState or 0) ~= 0 and opt.open ~= false then
         local s = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000}
-        if s.vy < -0.09 or opt.anyway then   -- near the apex the canopy lift is not known (s23-s25: misses of 30 to 260 only from there)
+        if s.vy < K.lookVy or opt.anyway then   -- near the apex the canopy lift is not known (s23-s25: misses of 30 to 260 only from there)
           -- worked out over several frames from the state of this tick; the press is counted from it
           local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
           -- the fall is followed until the press is a few ticks away: the model's drift over a long fall is then not in the plan
           info.looks = (info.looks or 0) + 1
-          if plan and not info.look1 then info.look1 = string.format("t%d vy%.3f open%d miss%.0f", now - t0, s.vy, plan.open, plan.miss) end
+          if plan and not info.look1 then info.look1 = string.format("t%d vy%.3f open%d miss%.0f pos %.0f,%.0f,%.0f v %.3f,%.3f yaw %.2f", now - t0, s.vy, plan.open, plan.miss, s.x, s.y, s.z, s.vx, s.vz, ww.yaw or 0) end
           if plan then info.lookN = string.format("t%d now%d tick%d open%d lag%d", now - t0, now, tick(), plan.open, lag) end
           if plan and now + plan.open - tick() > lag + 8 then plan = nil end
           if plan then
@@ -8814,7 +8815,7 @@ do
         -- ticks of fall, lived 0 to 10, and a press that cannot come earlier than the lag opens late and lands 30 to 60 short)
         local j = up + 30
         for k = up + 2, #climb do
-          if (climb[k][2] - climb[k - 1][2]) / K.tick < -0.092 then j = k break end
+          if (climb[k][2] - climb[k - 1][2]) / K.tick < K.lookVy then j = k break end
         end
         j = min(#climb, j + (K.selectLag or 10))   -- the Parachute is taken in the fall (select + wait): s29 pressed at 0.19 units/ms
         local st = climb[j]
