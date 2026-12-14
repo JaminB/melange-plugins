@@ -292,8 +292,9 @@ do
   -- The common items: shells, grenades, guns, melee, things put down. True when the item was used; nil, why when not.
   function EXEC.shoot(T, plan)
     local k, aw = KNOW.get(plan.item), T.lv.awareness
-    local own = not k.clone or aw.derived or (k.hint and aw.hints)
-    local W = PHYS.weapon(own and plan.item or k.base, aw.hints and k.hint or nil)
+    local hints = aw.hints or T.phone                  -- as the planner knows it (a phone's order: the truth)
+    local own = not k.clone or aw.derived or T.phone or (k.hint and hints)
+    local W = PHYS.weapon(own and plan.item or k.base, hints and k.hint or nil)
     if not W then return nil, "no-weapon" end
     if plan.option.fuse and wum.pilot.fuse then
       local ok, why = EXEC.call(T, "fuse " .. plan.option.fuse, "fuse", plan.option.fuse)
@@ -463,8 +464,7 @@ do
     local k = KNOW.get(item)
     local model = k and FAMILY.of(k)
     if not model or model.exec or not target then return nil end
-    local aw = T.lv.awareness
-    local W = PHYS.weapon((not k.clone or aw.derived or (k.hint and aw.hints)) and item or k.base, aw.hints and k.hint or nil)
+    local W = PHYS.weapon(item, k.hint)
     if not W or not (W.class == "gun" or (W.class == "payload" and (W.powered or W.basePower > 0.05))) then return nil end
     local me = EXEC.me(T).pos
     local d = flat(me, target.pos)
@@ -508,6 +508,9 @@ do
         local need = (i > 1 and weapon ~= REMOTE.DEFAULT) and 2 * LATE or LATE
         if left() < need or phase() ~= "play" then break end
         local p = planned(T, think(T, {force = {weapon = weapon, target = target or nil, stance = "here", order = true}}))
+        if p.kind ~= "attack" then
+          U.log("info", string.format("remote: no shot with %s at %s from here", weapon, target and ("w" .. target) or "anyone"))
+        end
         if attempt(T, p) then return end
       end
       if slot and phase() == "play" and attempt(T, blind(T, weapon, slot, enemies[slot])) then return end
@@ -632,7 +635,7 @@ do
     gap(T)
     shoot(T, order)
     local swapped = T.fired and (T.fired ~= T.want or T.how == "blind"
-      or (order and order.target and T.hit ~= order.target))
+      or (order and (order.dropped or order.target and T.hit ~= order.target)))
     T.reason = not T.fired and (phase() == "play" and "no_shot" or "turn_ended")
       or swapped and "fallback_shot"
       or not T.arrived and (walkWhy and "walk_failed" or "unreachable")

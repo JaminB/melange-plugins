@@ -42,13 +42,17 @@ do
     return notes["team." .. team]
   end
 
-  -- The team the phone plays here, or nil.
+  -- The team the phone plays here, or nil. Another machine's phone team is not this one's: online every player may have one.
   local function phoneTeam()
     if phone then return phone end
+    local away = {}
+    for _, t in ipairs(wum.game.teams and wum.game.teams() or {}) do
+      if t["local"] == false then away[t.slot] = true end
+    end
     local found
     for key, n in pairs(wum.game.notes("mentat") or {}) do
       local k = tonumber(key:match("^team%.(%d+)$"))
-      if k and n.persona == REMOTE.PERSONA and not others[k] and (not found or k < found) then found = k end
+      if k and n.persona == REMOTE.PERSONA and not others[k] and not away[k] and (not found or k < found) then found = k end
     end
     return found
   end
@@ -111,7 +115,8 @@ do
 
   -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
   local function refusal(o, mine)
-    local options = mine and cur.ready and cur.options
+    -- the options are the shots from where the worm stands: after a walk they say nothing
+    local options = mine and cur.ready and not (o.stops or o.dest) and cur.options
     local entry
     if o.weapon then
       local k = KNOW.items and KNOW.items[o.weapon] or KNOW.STOCK[o.weapon]
@@ -143,9 +148,9 @@ do
     if not o then return nil end
     local why = refusal(o, true)
     if why == "bad_target" then
-      o.target = nil
+      o.target, o.dropped = nil, true
     elseif why == "bad_weapon" then
-      o.weapon = nil
+      o.weapon, o.dropped = nil, true
     end
     if why then
       U.log("info", "remote: order for " .. cur.key .. " no longer holds: " .. why)

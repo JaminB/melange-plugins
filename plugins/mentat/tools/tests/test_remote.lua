@@ -121,7 +121,7 @@ do
   check(is(g.call("answer", {turn = T.key, level = 4}), true, "duplicate"), "resent")
   check(is(g.call("answer", {turn = T.key, level = 6}), false, "duplicate") and g.R.answered(T) == 4, "no second answer")
   local order = g.R.acting(T, 4)
-  check(order == nil or order.weapon == nil, "a weapon the options never had is dropped")
+  check(order.weapon == "kWeaponGrenade", "with somewhere to walk first, the shots from here say nothing")
   check(g.call("state").phase == "acting" and g.call("state").level == 4, "acting")
   check(is(g.call("order", o), false, "too_late"), "an order after the answer")
 
@@ -264,7 +264,6 @@ do
     check(slices > 1, "the search gives up the frame")
     local enemy = {}
     for _, e in ipairs(w.enemies) do enemy[e.slot] = true end
-    local bazooka
     for _, e in ipairs(list) do
       check(e.name ~= "kWeaponFlood" and e.name ~= "kUtilitySkipGo", "not aimed at an enemy: " .. e.name)
       check(#e.targets > 0 and e.ammo ~= 0, e.name .. ": targets and ammo")
@@ -272,19 +271,21 @@ do
         check(enemy[slot], e.name .. " at an enemy")
         total = total + 1
       end
-      bazooka = bazooka or (e.name == "kWeaponBazooka" and e)
     end
-    if bazooka then
-      local again = PW.world(i)
-      again.ammo.kWeaponBazooka = 3
-      local slot = bazooka.targets[1]
-      local p = PW.run(function()
-        return ns.PLAN.decide(again, {level = 6, persona = "companion", seed = 1,
-          force = {weapon = "kWeaponBazooka", target = slot, order = true}})
-      end)
-      check(p.kind == "attack" and p.item == "kWeaponBazooka" and p.target.slot == slot and not (p.score > 500),
-        "the listed pair is played, with no test bonus: " .. ns.PLAN.text(p))
-      pairs_ = pairs_ + 1
+    -- what is offered can be shot from where the worm stands, as an order without stops is played: at any level asked for
+    for _, e in ipairs(list) do
+      for _, level in ipairs{1, 6} do
+        local again = PW.world(i)
+        for _, x in ipairs(list) do again.ammo[x.name] = 3 end
+        local slot = e.targets[1]
+        local p = PW.run(function()
+          return ns.PLAN.decide(again, {level = level, persona = "companion", seed = 1,
+            force = {weapon = e.name, target = slot, stance = "here", order = true}})
+        end)
+        check(p.kind == "attack" and p.item == e.name and p.target.slot == slot and p.stance.id == "here" and not (p.score > 500),
+          "world " .. i .. " level " .. level .. ": the listed pair " .. e.name .. " at w" .. slot .. " is played: " .. ns.PLAN.text(p))
+        pairs_ = pairs_ + 1
+      end
     end
   end
   check(total > 0 and pairs_ > 0, "something to choose: " .. total .. " pairs")

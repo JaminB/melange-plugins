@@ -68,6 +68,13 @@ do
     local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
       nearest = {}, targets = {}, tried = 0, rings = {}}
     ctx.force = o.force or {}
+    -- A player's order is judged with everything known, as the options that offered it were: the level asked for governs the
+    -- walk and the aim, not whether the shot exists.
+    if ctx.force.order then
+      local all = LEVELS.get(LEVELS.GOD)
+      ctx.lv = setmetatable({awareness = all.awareness, weights = all.weights}, {__index = lv})
+      lv = ctx.lv
+    end
     ctx.style, ctx.persona = o.style or PERSONAS.style(o.persona), o.persona
     for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
     for _, w in ipairs(world.worms) do
@@ -504,15 +511,16 @@ do
   end
 
   -- The pairs a player may order: every weapon aimed at an enemy (REMOTE.aimable) against every enemy, each searched as an
-  -- order is until one confirmed shot is found, or PLAN.PAIR work is spent.
+  -- order is (from where the worm stands: an order without stops walks nowhere) until one confirmed shot is found, or
+  -- PLAN.PAIR work is spent. A pair whose shot was never flown in full is not offered.
   PLAN.PAIR = 600
   PLAN.SLICE = 70       -- a smaller slice than a decision's: its pairs are short and heavy, and a call has its budget
   function PLAN.options(world, o)
     world.slice = PLAN.SLICE
-    local work = o.work
-    o.work = math.huge
+    local work, forced = o.work, o.force
+    o.work, o.force = math.huge, {stance = "here"}
     local ctx = prepare(world, o)
-    o.work = work
+    o.work, o.force = work, forced
     local all, out = ctx.items, {}
     for _, item in ipairs(all) do
       if REMOTE.aimable(item.k) then
@@ -521,7 +529,8 @@ do
           ctx.items, ctx.hit = {item}, false
           ctx.force = {target = t.slot, order = true, first = true}
           world.limit = world.work + PLAN.PAIR
-          if #search(ctx, 1) > 0 then slots[#slots + 1] = t.slot end
+          search(ctx, 1)
+          if ctx.hit then slots[#slots + 1] = t.slot end
           world.pause(2)
         end
         if #slots > 0 then
