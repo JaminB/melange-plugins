@@ -6,7 +6,7 @@
 - First version. Needs Melange 0.21.0 and Landsraad 1.3.0.
 - Walkers and flyers: the Sheep and the Old Woman are set off beside their target, the Super Sheep and the Scouser steered to it.
 - The arsenal: every level plays the turn utilities (Flood, Surrender, Change Worm, Bubble Trouble, Redbull) and the Starburst, and sets the fuse of its grenades.
-- Phone teams: the shots offered are only ones that can be taken from where the worm stands, and an order is shot as offered at every level of answer. An order with stops keeps its weapon and target, and a shot that could not be taken says so (fallback_shot).
+- Phone teams: every aimed weapon and every enemy can be ordered, so a worm can be sent somewhere to shoot from; the pairs with a shot from where it stands are marked. The shot is searched where the worm ends up, and when there is none it skips the turn and says why: nothing is fired that was not ordered. Without an order the bazooka is only fired where it hurts none of its own team.
 - Phone teams: online, a phone only plays a team that runs on its own PC.
 - Phone teams: the land seen from above is mapped for the phone's map, and followed as it changes (`mod.mentat.terrain`).
 - Phone teams: a move tapped in time still counts when the phone link or a busy game delays it (Mentat waits 4 s past its stop).

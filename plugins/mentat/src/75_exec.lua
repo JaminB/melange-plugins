@@ -154,7 +154,8 @@ do
 
   -- The plan's item (at its target, unless `any`) from where the worm stands now; nil when there is no such shot.
   local function again(T, plan, any)
-    local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone}
+    local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
+      safe = (any and T.phone) or T.safe or nil}
     local p = planned(T, think(T, {work = RESOLVE, force = force}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
@@ -284,6 +285,7 @@ do
         return true
       end)
       if phase() ~= "play" then return end
+      -- (a phone's second shot goes elsewhere only when its target is gone, and then only where it hurts none of its own)
       local p = again(T, plan) or again(T, plan, true)
       if not p or not shot(T, p, W) then return end
     end
@@ -443,8 +445,7 @@ do
   local ARRIVED, ARRIVED_UP = 30, 40      -- how near the chosen point counts as there
   local WALK_MARGIN = 9000                -- ms of the turn a walk leaves for the shot
   local MOVE_MARGIN = 2500                -- and of a move only, which has nothing to do after it
-  local LATE = 8000                       -- with less than this left nothing is searched: the shot is made blind
-  local FALL = 0.00025                    -- gravity on a shell, units per ms squared (the blind shot's charge)
+  local LATE = 3000                       -- with less than this left nothing is searched: there is no time to fire it
 
   local function left() return (wum.game.match() or {}).turnMsLeft or 0 end
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
@@ -458,28 +459,6 @@ do
     return best
   end
 
-  -- A shot nobody searched: the weapon pointed at the target, and a charge for the distance. nil for a weapon that is not
-  -- pointed (put down at one's feet, steered, called in).
-  local function blind(T, item, slot, target)
-    local k = KNOW.get(item)
-    local model = k and FAMILY.of(k)
-    if not model or model.exec or not target then return nil end
-    local W = PHYS.weapon(item, k.hint)
-    if not W or not (W.class == "gun" or (W.class == "payload" and (W.powered or W.basePower > 0.05))) then return nil end
-    local me = EXEC.me(T).pos
-    local d = flat(me, target.pos)
-    local option = {yaw = math.atan(target.pos.x - me.x, target.pos.z - me.z), pitch = math.atan(target.pos.y - me.y, math.max(d, 1))}
-    if W.class == "payload" and W.powered then
-      option.pitch = 0.75
-      local v = math.sqrt(d * FALL / math.sin(2 * option.pitch))
-      local share = (v - W.basePower) / math.max(1e-6, W.maxPower - W.basePower)
-      option.hold = math.max(0.05, math.min(1, share)) * PHYS.K.chargeMs
-    end
-    T.from = me
-    return {kind = "attack", item = item, key = k.share, family = k.family, stance = {id = "here", kind = "here", pos = me},
-      target = {id = "w" .. slot, slot = slot, pos = target.pos}, option = option, rows = {}, score = 0, why = "blind"}
-  end
-
   -- One shot tried: true once the press was made (or the turn takes no more).
   local function attempt(T, plan)
     if not plan or plan.kind ~= "attack" then return false end
@@ -487,34 +466,40 @@ do
     tell(T, plan)
     local done, why = follow(T, plan)
     if done and T.pressed then
-      T.fired, T.how, T.hit = plan.item, plan.why == "blind" and "blind" or "planned", plan.target and plan.target.slot
+      T.fired = plan.item
     elseif not done then
       U.log("info", "remote: no shot with " .. plan.item .. ": " .. tostring(why))
     end
     return done
   end
 
-  -- The chosen pair; the chosen weapon at whoever it reaches; the chosen weapon pointed at the target; and the same with the
-  -- bazooka, which every team has. One of them ends in a shot.
+  -- The shot of an attack order, searched from where the worm stands now: that weapon at that target, and nothing in its
+  -- place. Without an order, the bazooka at the nearest enemy (else at whom it can), and only where it hurts none of its own.
+  -- Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
   local function shoot(T, order)
     local enemies = REMOTE.enemies(T.team)
-    local near = nearest(T, enemies)
-    local slot = order and order.target and enemies[order.target] and order.target or near
-    local chosen = order and order.weapon or REMOTE.DEFAULT
-    T.want = chosen
-    for _, weapon in ipairs(chosen == REMOTE.DEFAULT and {chosen} or {chosen, REMOTE.DEFAULT}) do
-      for i, target in ipairs{slot or false, false} do
-        -- a second go at the chosen weapon only while the bazooka keeps the time for a searched shot of its own
-        local need = (i > 1 and weapon ~= REMOTE.DEFAULT) and 2 * LATE or LATE
-        if left() < need or phase() ~= "play" then break end
-        local p = planned(T, think(T, {force = {weapon = weapon, target = target or nil, stance = "here", order = true}}))
-        if p.kind ~= "attack" then
-          U.log("info", string.format("remote: no shot with %s at %s from here", weapon, target and ("w" .. target) or "anyone"))
-        end
-        if attempt(T, p) then return end
-      end
-      if slot and phase() == "play" and attempt(T, blind(T, weapon, slot, enemies[slot])) then return end
+    local weapon, target = order and order.weapon, order and order.target
+    T.want = weapon or REMOTE.DEFAULT
+    if order and order.gone then return order.gone end
+    if target and not enemies[target] then return "target_gone" end
+    local tries
+    if weapon and target then
+      tries = {{target = target}}
+    else
+      T.safe = true
+      tries = {{target = target or nearest(T, enemies)}}
+      if not target then tries[2] = {} end
     end
+    for _, t in ipairs(tries) do
+      if left() < LATE or phase() ~= "play" then break end
+      local p = planned(T, think(T, {force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      if p.kind ~= "attack" then
+        U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
+          t.target and ("w" .. t.target) or "anyone"))
+      end
+      if attempt(T, p) then break end
+    end
+    return not T.fired and "no_shot" or nil
   end
 
   -- What the walk brings in, looked at every frame: the crates that go from beside the worm, the health it gains and what
@@ -633,11 +618,8 @@ do
       return
     end
     gap(T)
-    shoot(T, order)
-    local swapped = T.fired and (T.fired ~= T.want or T.how == "blind"
-      or (order and (order.dropped or order.target and T.hit ~= order.target)))
-    T.reason = not T.fired and (phase() == "play" and "no_shot" or "turn_ended")
-      or swapped and "fallback_shot"
+    local why = shoot(T, order)
+    T.reason = not T.fired and (phase() == "play" and why or "turn_ended")
       or not T.arrived and (walkWhy and "walk_failed" or "unreachable")
       or not answered and "no_answer"
       or not order and "no_order"

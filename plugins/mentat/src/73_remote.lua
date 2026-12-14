@@ -115,8 +115,8 @@ do
 
   -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
   local function refusal(o, mine)
-    -- the options are the shots from where the worm stands: after a walk they say nothing
-    local options = mine and cur.ready and not (o.stops or o.dest) and cur.options
+    -- the list is every weapon the team can aim and every enemy: whether there is a shot is only known where it is taken
+    local options = mine and cur.options
     local entry
     if o.weapon then
       local k = KNOW.items and KNOW.items[o.weapon] or KNOW.STOCK[o.weapon]
@@ -148,9 +148,9 @@ do
     if not o then return nil end
     local why = refusal(o, true)
     if why == "bad_target" then
-      o.target, o.dropped = nil, true
+      o.target, o.gone = nil, o.gone or "target_gone"
     elseif why == "bad_weapon" then
-      o.weapon, o.dropped = nil, true
+      o.weapon, o.gone = nil, o.gone or "weapon_gone"
     end
     if why then
       U.log("info", "remote: order for " .. cur.key .. " no longer holds: " .. why)
@@ -288,24 +288,30 @@ do
   -- "weapon" from "kWeaponHolyHandGrenade": "Holy Hand Grenade".
   local function title(key) return (tostring(key):gsub("^k%u%l+", ""):gsub("(%l)(%u)", "%1 %2")) end
 
-  -- The options of a turn: THINK.start{run = REMOTE.search, key = the turn's}.
+  -- The options of a turn: THINK.start{run = REMOTE.search, key = the turn's}. First what there is to choose, then which of
+  -- it has a shot from where the worm stands.
   function REMOTE.search(world, o)
+    REMOTE.setOptions(o.key, PLAN.listing(world, o), false)
     graph(world)
     world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
     local list = PLAN.options(world, o)
-    REMOTE.setOptions(o.key, list)
+    REMOTE.setOptions(o.key, list, true)
     return list
   end
 
-  -- list: PLAN.options'.
-  function REMOTE.setOptions(key, list)
+  -- list: PLAN.listing's (ready false) or PLAN.options'.
+  function REMOTE.setOptions(key, list, ready)
     if not (cur and cur.key == key and cur.yours) then return end
-    local out = {}
+    if ready == nil then ready = true end
+    local out, clear = {}, 0
     for _, e in ipairs(list) do
-      out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets}
+      out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
+        here = ready and (e.here or e.targets) or nil}
+      if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
     end
-    cur.options, cur.ready = out, true
-    U.log("info", string.format("remote: %d weapons to choose from in turn %s", #out, key))
+    cur.options, cur.ready = out, ready
+    U.log("info", string.format("remote: %d weapons to choose from in turn %s%s", #out, key,
+      ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
     local msg = optionsBody()
     msg.kind = "options"
     publish(msg)

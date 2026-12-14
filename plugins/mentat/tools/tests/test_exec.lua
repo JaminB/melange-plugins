@@ -731,7 +731,22 @@ do
   check(find(g, "fire") and not r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "walk_failed",
     "failed walk: " .. tostring(r.reason) .. " " .. g.names())
 
-  -- no shot for the pair from there: the chosen weapon is still what is fired
+  local function crateAt(x, more)
+    local c = {handle = x, pos = {x = x, y = 50, z = 0}}
+    for k, v in pairs(more or {}) do c[k] = v end
+    return c
+  end
+  local function send(g, order, answer)
+    g.turn(3)
+    g.frame(60)
+    local key = g.call("state", {}).turn
+    order.turn = key
+    local reply = g.call("order", order)
+    check(reply.ok, "order: " .. tostring(reply.code))
+    if answer then g.call("answer", {turn = key, level = answer}) end
+    return key
+  end
+  -- no shot for the ordered pair: nothing else is fired, blind or otherwise, and the turn is skipped
   local function decline(weapons)
     return function(o)
       if weapons[o.force.weapon] then return {kind = "skip", ranked = {}} end
@@ -746,17 +761,32 @@ do
     g.call("answer", {turn = key, level = 6})
     g.frame(1500)
   end
+  local function searched(g)
+    local out = {}
+    for _, s in ipairs(g.specs) do
+      if s.force then out[#out + 1] = s.force.weapon end
+    end
+    return table.concat(out, " ")
+  end
   g = phone()
-  g.ns.PHYS.weapon = function() return {class = "payload", powered = true, basePower = 0.1, maxPower = 0.6, shots = 1} end
   g.plans = {decline{kWeaponGrenade = true}}
   order(g, "kWeaponGrenade")
-  g.ok("blind")
-  local a, shot = find(g, "aim"), find(g, "fire")
-  check(shot and find(g, "select")[2] == "kWeaponGrenade" and math.abs(a[2].yaw - math.pi / 2) < 1e-6 and a[2].pitch == 0.75
-    and shot[2].holdTicks > 4, "blind, towards the target: " .. g.names())
-  check(result(g).reason == "fallback_shot" and result(g).weapon == "kWeaponGrenade", "told as a fallback")
+  g.ok("no shot")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.fired == false and r.reason == "no_shot" and r.weapon == "kWeaponGrenade",
+    "skips, and says why: " .. tostring(r.reason) .. " " .. g.names())
+  check(searched(g) == "kWeaponGrenade", "only the order is searched: " .. searched(g))
 
-  -- the game refuses the chosen weapon: the bazooka, rather than nothing
+  -- the same after a walk
+  g = phone()
+  g.plans = {decline{kWeaponGrenade = true}}
+  send(g, {stops = {{150, 50, 0}}, weapon = "kWeaponGrenade", target = 0}, 6)
+  g.frame(2000)
+  g.ok("walk, no shot")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.stops[1] and r.reason == "no_shot", "walked, then held fire: " .. g.names())
+
+  -- the game refuses the chosen weapon: nothing rather than another
   g = phone()
   local take = g.ns.EXEC.take
   g.ns.EXEC.take = function(T, item)
@@ -766,26 +796,36 @@ do
   order(g, "kWeaponGrenade")
   g.ok("refused")
   r = result(g)
-  check(find(g, "fire") and r.weapon == "kWeaponBazooka" and r.reason == "fallback_shot", "bazooka: " .. g.names())
+  check(not find(g, "fire") and find(g, "skip") and r.reason == "no_shot", "held: " .. g.names())
 
-  -- the chosen weapon fails with little time left (a homing lock the game refuses): no second go, the bazooka is searched
+  -- the target died before the shot
   g = phone()
-  take = g.ns.EXEC.take
-  g.ns.EXEC.take = function(T, item)
-    if item == "kWeaponGrenade" then
-      g.playAt = g.tick - (120000 - 14000) // 20
-      return nil, "hidden"
-    end
-    return take(T, item)
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, weapon = "kWeaponGrenade", target = 0})
+  for _, w in ipairs(g.mock.worms) do
+    if w.slot == 0 then w.alive = false end
   end
-  order(g, "kWeaponGrenade")
-  g.ok("little time")
-  local searched = {}
-  for _, s in ipairs(g.specs) do
-    if s.force then searched[#searched + 1] = s.force.weapon end
-  end
-  check(table.concat(searched, " ") == "kWeaponGrenade kWeaponBazooka" and find(g, "fire")
-    and result(g).weapon == "kWeaponBazooka", "no second go: " .. table.concat(searched, " "))
+  g.call("answer", {turn = key, level = 6})
+  g.frame(1500)
+  g.ok("target gone")
+  r = result(g)
+  check(not find(g, "fire") and r.reason == "target_gone", "no other target is picked: " .. tostring(r.reason))
+
+  -- without an order the shot has to be one that hurts none of its own; with none such, nothing is fired
+  g = phone()
+  g.plans = {function(o)
+    if o.force.safe then return {kind = "skip", ranked = {}} end
+    return attack{item = o.force.weapon}
+  end}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(1500)
+  g.ok("unsafe")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.reason == "no_shot", "no order, no harm: " .. g.names())
 
   -- a weapon that fires with its cursor's or scope's click (sniper, homing, a strike) is told as fired, and nothing follows
   g = phone()
@@ -816,21 +856,6 @@ do
   check(#g.calls == 0 and result(g).reason == "turn_ended" and result(g).fired == false, "turn_ended")
 
   -- a move only: the walk, then Skip Go, and nothing is fired; with no answer either
-  local function crateAt(x, more)
-    local c = {handle = x, pos = {x = x, y = 50, z = 0}}
-    for k, v in pairs(more or {}) do c[k] = v end
-    return c
-  end
-  local function send(g, order, answer)
-    g.turn(3)
-    g.frame(60)
-    local key = g.call("state", {}).turn
-    order.turn = key
-    local reply = g.call("order", order)
-    check(reply.ok, "order: " .. tostring(reply.code))
-    if answer then g.call("answer", {turn = key, level = answer}) end
-    return key
-  end
   g = phone()
   send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
   g.frame(1500)

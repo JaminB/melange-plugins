@@ -121,7 +121,7 @@ do
   check(is(g.call("answer", {turn = T.key, level = 4}), true, "duplicate"), "resent")
   check(is(g.call("answer", {turn = T.key, level = 6}), false, "duplicate") and g.R.answered(T) == 4, "no second answer")
   local order = g.R.acting(T, 4)
-  check(order.weapon == "kWeaponGrenade", "with somewhere to walk first, the shots from here say nothing")
+  check(order.weapon == nil and order.gone == "weapon_gone", "a weapon the list no longer has is dropped, and said why")
   check(g.call("state").phase == "acting" and g.call("state").level == 4, "acting")
   check(is(g.call("order", o), false, "too_late"), "an order after the answer")
 
@@ -267,17 +267,23 @@ do
     for _, e in ipairs(list) do
       check(e.name ~= "kWeaponFlood" and e.name ~= "kUtilitySkipGo", "not aimed at an enemy: " .. e.name)
       check(#e.targets > 0 and e.ammo ~= 0, e.name .. ": targets and ammo")
-      for _, slot in ipairs(e.targets) do
-        check(enemy[slot], e.name .. " at an enemy")
+      local all = 0
+      for _ in pairs(enemy) do all = all + 1 end
+      check(#e.targets == all, e.name .. ": every enemy can be ordered")
+      for _, slot in ipairs(e.targets) do check(enemy[slot], e.name .. " at an enemy") end
+      for _, slot in ipairs(e.here) do
+        check(enemy[slot], e.name .. " from here at an enemy")
         total = total + 1
       end
     end
+    local listing = PW.run(function() return ns.PLAN.listing(w, {level = 6, persona = "companion", seed = 1}) end)
+    check(#listing == #list and listing[1].name == list[1].name and listing[1].here == nil, "the list is there before the shots")
     -- what is offered can be shot from where the worm stands, as an order without stops is played: at any level asked for
     for _, e in ipairs(list) do
-      for _, level in ipairs{1, 6} do
+      for _, level in ipairs(e.here[1] and {1, 6} or {}) do
         local again = PW.world(i)
         for _, x in ipairs(list) do again.ammo[x.name] = 3 end
-        local slot = e.targets[1]
+        local slot = e.here[1]
         local p = PW.run(function()
           return ns.PLAN.decide(again, {level = level, persona = "companion", seed = 1,
             force = {weapon = e.name, target = slot, stance = "here", order = true}})
@@ -291,6 +297,39 @@ do
   check(total > 0 and pairs_ > 0, "something to choose: " .. total .. " pairs")
   check(most < 250000, "a slice is well inside a call's 500000 instructions: " .. most)
   print(string.format("options: %d pairs over %d worlds, at most %d instructions a slice and %.0f frames", total, #worlds, most, frames))
+end
+
+-- the unordered shot of a phone team: whatever is taken hurts none of the worm's own side
+do
+  local PW = require("plan_world")
+  local ns = PW.plugin()
+  local taken, tried = 0, 0
+  for i = 1, 24 do
+    local w = PW.world(i)
+    w.ammo.kWeaponBazooka = -1
+    for _, level in ipairs{1, 3} do
+      local again = PW.world(i)
+      again.ammo.kWeaponBazooka = -1
+      local p = PW.run(function()
+        return ns.PLAN.decide(again, {level = level, persona = "companion", seed = 1,
+          force = {weapon = "kWeaponBazooka", stance = "here", order = true, safe = true}})
+      end)
+      tried = tried + 1
+      if p.kind == "attack" then
+        taken = taken + 1
+        local side = {}
+        for _, x in ipairs(again.worms) do side[x.slot] = x.side end
+        for _, r in ipairs(p.rows) do
+          check(side[r.slot] ~= again.side or r.damage + (r.fall or 0) <= 0.5, "world " .. i .. ": hurts its own: " .. ns.PLAN.text(p))
+        end
+        for _, x in ipairs(again.worms) do
+          check(x.side ~= again.side or ns.PHYS.dist(x.pos, p.option.pos) >= 30, "world " .. i .. ": lands on its own")
+        end
+      end
+    end
+  end
+  check(taken > 0, "there is still something to shoot: " .. taken .. " of " .. tried)
+  print(string.format("unordered shots: %d of %d turns had a safe one", taken, tried))
 end
 
 H.finish("remote")
