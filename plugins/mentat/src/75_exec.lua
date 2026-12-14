@@ -139,6 +139,8 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
+      cand = plan.dump, prior = plan.dumpPrior, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
       local s = {}
       for _, r in ipairs(plan.rows) do
@@ -419,7 +421,7 @@ do
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
       recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon
-      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}}
+      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}, dump = s.dump}
     if s.quota then
       local left, all = {}, {}
       for i, name in ipairs(s.weapons or {}) do
@@ -573,7 +575,7 @@ do
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), rope = {seed, min, max, count} (the same by
-  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)

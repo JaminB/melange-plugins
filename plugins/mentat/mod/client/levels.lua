@@ -52,7 +52,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3.9, thinkSpread = 0.41, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
@@ -83,7 +83,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3, thinkSpread = 0.34, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
@@ -114,7 +114,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
@@ -145,7 +145,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.9, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
@@ -176,7 +176,7 @@ return {
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
+      thinkMedianSec = 2.85, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,

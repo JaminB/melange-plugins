@@ -80,7 +80,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3.9, thinkSpread = 0.41, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
@@ -111,7 +111,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3, thinkSpread = 0.34, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
@@ -142,7 +142,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 3, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
@@ -173,7 +173,7 @@ return {
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.9, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
@@ -204,7 +204,7 @@ return {
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
+      thinkMedianSec = 2.85, thinkSpread = 0.33, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,
@@ -4096,9 +4096,9 @@ do
   local function weigh(ctx, stance, item, target, option, knocks, guess)
     local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
     rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
-    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    local v, f, gain, harm = SCORE.effect(ctx, item, rows, option.flat, guess)
     return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
-      score = v + stance.worth}
+      harm = harm, score = v + stance.worth}
   end
 
   local function byScore(a, b)
@@ -4479,6 +4479,18 @@ do
       local x = list[i]
       plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
         value = x.value}
+    end
+    if o.dump then      -- calibration (shadow replays): every candidate with what a fit needs to re-weigh it
+      plan.dump = {}
+      for i, x in ipairs(list) do
+        if i > 80 then break end
+        local it = x.item
+        plan.dump[i] = {key = it and it.k.share, name = it and it.name, family = it and it.k.family, model = it and it.family, tgt = x.target and (x.target.slot or x.target.id),
+          value = x.value, score = x.score, place = x.stance.worth, harm = x.harm, cost = it and it.cost, worth = it and it.worth, gain = x.gain,
+          try = x.try or nil, kind = x.kind}
+      end
+      plan.dumpPrior = {}
+      for _, it in ipairs(ctx.items) do plan.dumpPrior[it.k.share] = it.worth end
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
@@ -5309,6 +5321,8 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
+      cand = plan.dump, prior = plan.dumpPrior, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
       local s = {}
       for _, r in ipairs(plan.rows) do
@@ -5589,7 +5603,7 @@ do
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
       recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon
-      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}}
+      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}, dump = s.dump}
     if s.quota then
       local left, all = {}, {}
       for i, name in ipairs(s.weapons or {}) do
@@ -5743,7 +5757,7 @@ do
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), rope = {seed, min, max, count} (the same by
-  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)
@@ -10074,6 +10088,56 @@ do
     EXEC.go(T, st, EXEC.ms() + left - 2000)
     EXEC.wait(5000, function() return EXEC.still(T) end)
     finish(nil)
+  end
+end
+
+-- ==== src/79_audit.lua ====
+-- AUDIT: the honesty audit's runtime half (DESIGN 3.6.5). A test run ([Testing] Enabled=1) may count every wum.* call this mod makes
+-- and every refusal a call got (a second result that is a text: "not-allied", "not-local", "unavailable"...). tools/audit_census.py
+-- checks the census against tools/wum_allowlist.json: a name not on it, or a refusal of a read of hidden information, fails the audit.
+-- Nothing here runs outside a test, and wrapping changes no result.
+--   MENTAT_TEST.census{on = true}   wrap the functions of wum.* (once) and count from now on; {reset = true} starts the counts over
+--   MENTAT_TEST.census()            -> {calls = {name = n}, refused = {"name why" = n}}
+do
+  local calls, refused, wrapped = {}, {}, false
+
+  local function wrap(path, f)
+    return function(...)
+      calls[path] = (calls[path] or 0) + 1
+      local r = table.pack(f(...))
+      if r[1] == nil and type(r[2]) == "string" then
+        local k = path .. " " .. r[2]
+        refused[k] = (refused[k] or 0) + 1
+      end
+      return table.unpack(r, 1, r.n)
+    end
+  end
+
+  local SKIP = {_mentatTest = true, testing = true}
+  local function walk(t, path, depth)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    for _, k in ipairs(keys) do
+      local v, p = t[k], path .. "." .. tostring(k)
+      if not SKIP[k] or depth > 0 then
+        if type(v) == "function" then
+          pcall(function() t[k] = wrap(p, v) end)
+        elseif type(v) == "table" and depth < 2 then
+          walk(v, p, depth + 1)
+        end
+      end
+    end
+  end
+
+  MENTAT_TEST = MENTAT_TEST or {}
+  function MENTAT_TEST.census(t)
+    if not U.testing() then return nil end
+    if t and t.on and not wrapped then
+      wrapped = true
+      walk(wum, "wum", 0)
+    end
+    if t and t.reset then calls, refused = {}, {} end
+    return {calls = calls, refused = refused, wrapped = wrapped}
   end
 end
 

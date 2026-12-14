@@ -1,0 +1,36 @@
+{
+  "about": "The honesty audit's allow-list (DESIGN 3.6.5, mentat-calibrate): every wum.* name Mentat's Lua may call, with why it is fair. tools/tests/test_audit.py checks the source against it (static half); the runtime half is MENTAT_TEST.census (src/79_audit.lua), checked by tools/audit_census.py against the same list. A name not here fails the audit. Hidden information (crate contents, mine state, enemy ammo) is refused by core's reads themselves (docs/lua-api.md, World reads, Honesty); the census also lists every refusal a call got, and there must be none.",
+  "client": {
+    "world reads (what a player at the seat sees)": [
+      "wum.game.worms", "wum.game.tick", "wum.game.match", "wum.game.entities", "wum.game.ammo", "wum.game.weapon", "wum.game.turn",
+      "wum.game.notes", "wum.game.teams", "wum.game.landRay", "wum.game.utility", "wum.game.activeWorm", "wum.game.nav", "wum.game.var",
+      "wum.game.sweep", "wum.game.sweepBatch", "wum.game.ui", "wum.game.slots", "wum.game.scene", "wum.game.inMatch", "wum.game.online",
+      "wum.game.theme", "wum.rules", "wum.rules.registry", "wum.rules.weapons", "wum.rules.match", "wum.render.windowSize",
+      "wum.render.gameCamera", "wum.render.worldToScreen", "wum.seats.list"
+    ],
+    "the only way to act: replicated player inputs": [
+      "wum.pilot", "wum.pilot.available", "wum.pilot.ready", "wum.pilot.sequence", "wum.pilot.hold", "wum.pilot.select", "wum.pilot.fuse",
+      "wum.pilot.bounce", "wum.pilot.cancel", "wum.pilot.target", "wum.pilot.status", "wum.pilot.signal", "wum.pilot.herd",
+      "wum.pilot.girder", "wum.pilot.aim", "wum.pilot.fire", "wum.pilot.face", "wum.pilot.move", "wum.pilot.jump", "wum.pilot.backflip",
+      "wum.pilot.worm", "wum.pilot.input", "wum.pilot.rope", "wum.pilot.jetpack", "wum.pilot.parachute", "wum.pilot.end", "wum.pilot.release"
+    ],
+    "seat takeover (the host's AFK feature, not play)": ["wum.seats", "wum.seats.take", "wum.seats.reclaim"],
+    "own data, log, timers, events, display": [
+      "wum.json.encode", "wum.json.decode", "wum.log", "wum.log.info", "wum.log.warn", "wum.log.error", "wum.log.debug", "wum.storage",
+      "wum.storage.get", "wum.storage.set", "wum.timers.after", "wum.events", "wum.events.on", "wum.testing", "wum.draw", "wum.draw.on",
+      "wum.draw.hudText", "wum.draw.textSize", "wum.draw.hudTris", "wum.draw.hudRects", "wum.ui", "wum.ui.text", "wum.ui.panel",
+      "wum.ui.menu", "wum.ui.hotkey", "wum.ui.button", "wum.game", "wum._mentatTest", "wum._mentatTest.ns"
+    ]
+  },
+  "sim": {
+    "about": "mod/sim/main.lua: moods and taunts from sim state every peer sees, drawn with the sim's own random numbers. Reads and notes only.",
+    "allowed": [
+      "wum.sim.cpu", "wum.sim.note", "wum.sim.storage", "wum.sim.getData", "wum.sim.worm", "wum.sim.worms", "wum.sim.tick", "wum.sim.random",
+      "wum.sim.every", "wum.sim.after", "wum.sim.weapons", "wum.sim.weapons.on"
+    ]
+  },
+  "never": [
+    "wum.unsafe", "wum.ai", "wum.input", "wum.net", "wum.peer", "wum.lobby", "wum.web", "wum.sim.setHealth", "wum.sim.damage", "wum.sim.kill",
+    "wum.sim.teleport", "wum.sim.give", "wum.sim.spawn", "wum.sim.set"
+  ]
+}

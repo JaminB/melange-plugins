@@ -109,9 +109,9 @@ do
   local function weigh(ctx, stance, item, target, option, knocks, guess)
     local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
     rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
-    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    local v, f, gain, harm = SCORE.effect(ctx, item, rows, option.flat, guess)
     return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
-      score = v + stance.worth}
+      harm = harm, score = v + stance.worth}
   end
 
   local function byScore(a, b)
@@ -492,6 +492,18 @@ do
       local x = list[i]
       plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
         value = x.value}
+    end
+    if o.dump then      -- calibration (shadow replays): every candidate with what a fit needs to re-weigh it
+      plan.dump = {}
+      for i, x in ipairs(list) do
+        if i > 80 then break end
+        local it = x.item
+        plan.dump[i] = {key = it and it.k.share, name = it and it.name, family = it and it.k.family, model = it and it.family, tgt = x.target and (x.target.slot or x.target.id),
+          value = x.value, score = x.score, place = x.stance.worth, harm = x.harm, cost = it and it.cost, worth = it and it.worth, gain = x.gain,
+          try = x.try or nil, kind = x.kind}
+      end
+      plan.dumpPrior = {}
+      for _, it in ipairs(ctx.items) do plan.dumpPrior[it.k.share] = it.worth end
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
