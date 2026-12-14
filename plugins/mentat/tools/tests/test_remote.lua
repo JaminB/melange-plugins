@@ -172,6 +172,15 @@ do
   check(s.team == nil and not s.yours, "no controller here")
 end
 
+-- online every computer's team reads as not local: `pilot` names this machine's, before its first turn too
+do
+  for _, here in ipairs{true, false} do
+    local g = match()
+    g.wum.game.teams = function() return {{slot = 0, ["local"] = true}, {slot = 2, ["local"] = false, pilot = here or nil}} end
+    check(g.call("state").team == (here and 2 or nil), "the phone team of this machine, online: " .. tostring(here))
+  end
+end
+
 -- orders with stops and move only: what is taken, what is refused
 do
   local g = match()

@@ -5436,7 +5436,8 @@ do
     if phone then return phone end
     local away = {}
     for _, t in ipairs(wum.game.teams and wum.game.teams() or {}) do
-      if t["local"] == false then away[t.slot] = true end
+      -- Online, `local` is false for every computer's team; `pilot` marks the ones played here.
+      if t["local"] == false and not t.pilot then away[t.slot] = true end
     end
     local found
     for key, n in pairs(wum.game.notes("mentat") or {}) do
@@ -5495,10 +5496,11 @@ do
   end
 
   -- ------------------------------------------------------------ what an order may name
-  -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not.
+  -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not,
+  -- nor the Binoculars.
   function REMOTE.aimable(k)
     local model, family = FAMILY.of(k)
-    if not model or family == "girder" then return false end
+    if not model or family == "girder" or (k.share or k.key) == "Binoculars" then return false end
     return family ~= "turn utility" or (k.share or k.key) == "Starburst"
   end
 
