@@ -140,7 +140,7 @@ do
         tostring(c.stance), c.score or 0, c.value or 0))
     end
     if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
-      cand = plan.dump, prior = plan.dumpPrior, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
+      cand = plan.dump, prior = plan.dumpPrior, base = EXEC.shadowBase, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
       local s = {}
       for _, r in ipairs(plan.rows) do
@@ -482,8 +482,14 @@ do
     local w, why = capture()
     local s = switches()
     if w and s.shadow and next(w.ammo) == nil then
+      EXEC.shadowBase = {}
       for _, r in ipairs(wum.rules.weapons() or {}) do
-        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then w.ammo[r.container] = r.base.ammo end
+        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then
+          w.ammo[r.container] = r.base.ammo
+          EXEC.shadowBase[#EXEC.shadowBase + 1] = r.container
+        end
+        -- the calibration's decision fit: every panel item is a candidate; the fit keeps the ones the stock team really held
+        if s.shadowAll and r.container and r.cell and not w.ammo[r.container] then w.ammo[r.container] = 3 end
       end
       U.log("info", "shadow: this team's ammo cannot be read; the game style's is used")
     end
@@ -575,7 +581,7 @@ do
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
   --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), rope = {seed, min, max, count} (the same by
-  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
+  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), shadowAll = true (shadow: every panel item counts as held), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)
