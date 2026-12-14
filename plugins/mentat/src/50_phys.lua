@@ -102,6 +102,7 @@ do
   -- Adds the land queries to a world: w.sweep and w.ray, over the raw functions (wum.game's, or a test's).
   --   w.work    queries done so far, plus what w.did counts (a candidate)
   --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
+  --   w.halt    nil, or a function: when it returns true a query raises PHYS.SPENT too (the plan's think-time deadline)
   --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
   --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
   function PHYS.queries(w, sweep, ray)
@@ -114,7 +115,7 @@ do
       end
     end
     local function enter()
-      if w.limit and w.work >= w.limit then error(PHYS.SPENT, 0) end
+      if (w.limit and w.work >= w.limit) or (w.halt and w.halt()) then error(PHYS.SPENT, 0) end
       w.work = w.work + 1
       w.pause(0.5 + #w.worms / 32)      -- most of what goes with a query is looking at every worm
     end

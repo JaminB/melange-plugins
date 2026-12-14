@@ -449,6 +449,7 @@ do
     end
     T.start = ms()
     T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
+    THINK.deadline(job, T.start + T.wait)
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
     while T.order and T.order[1] and plan.kind ~= "attack" do

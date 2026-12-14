@@ -446,7 +446,7 @@ do
   local i = 1
   local function decide(force)
     local w = PW.world(i)
-    return PW.run(function() return ns.PLAN.decide(w, {level = 5, persona = "neutral", seed = 1, work = 6000, force = force}) end), w
+    return PW.run(function() return ns.PLAN.decide(w, {level = 5, persona = "neutral", seed = 1, work = 30000, force = force}) end), w
   end
   local p, w = decide{stance = "here"}
   check(p.kind == "attack" and p.stance.id == "here", "stance: " .. ns.PLAN.text(p))

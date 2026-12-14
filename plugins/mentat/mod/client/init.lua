@@ -1580,6 +1580,7 @@ do
   -- Adds the land queries to a world: w.sweep and w.ray, over the raw functions (wum.game's, or a test's).
   --   w.work    queries done so far, plus what w.did counts (a candidate)
   --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
+  --   w.halt    nil, or a function: when it returns true a query raises PHYS.SPENT too (the plan's think-time deadline)
   --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
   --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
   function PHYS.queries(w, sweep, ray)
@@ -1592,7 +1593,7 @@ do
       end
     end
     local function enter()
-      if w.limit and w.work >= w.limit then error(PHYS.SPENT, 0) end
+      if (w.limit and w.work >= w.limit) or (w.halt and w.halt()) then error(PHYS.SPENT, 0) end
       w.work = w.work + 1
       w.pause(0.5 + #w.worms / 32)      -- most of what goes with a query is looking at every worm
     end
@@ -3994,7 +3995,10 @@ end
 --   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those}
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
--- level, persona and seed give the same plan at any frame rate.
+-- level, persona and seed give the same plan at any frame rate. One exception, the anytime rule: when the world has a deadline
+-- (world.deadline, in the ms of world.now(): the end of the think time the level drew), the search stops at it, once it has
+-- one plan it has checked precisely, and the best of what it has found stands. Only the owner's machine plans, and it plays
+-- the plan through replicated inputs, so the time it stopped at is not something the peers must agree on.
 --
 --   plan = {kind = "attack" | "move" | "skip" | "pass", level, persona, seed, work, stance, score, ...
 --     attack: item (weapon name), key (its rules name), family, target {id, slot, pos}, option (the family's own: yaw, pitch,
@@ -4011,6 +4015,7 @@ do
   local MAX_TARGETS, KNOCKS = 12, 6
   local SHOTS = 4                  -- shots kept of one aim
   local COVER, PROMISE = 0.15, 0.25     -- how fast the search learns from shots that came to less (luck)
+  local HOLD = 120                  -- ms left for the choice, the retreat and the frame it ends in, when a deadline stops the search
   local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
 
   -- ------------------------------------------------------------ the context of one decision
@@ -4174,6 +4179,14 @@ do
     local world = ctx.world
     local limit, from = world.limit, world.work
     local q, known, best = queue(), {}, 0
+    -- the anytime rule: past the deadline (less a little time for the choice, and for God's answer) the search is over
+    local function late()
+      local d = world.deadline
+      if not d or #known == 0 then return false end      -- (an idea has to be known: the first shots are the least it can do)
+      local left = d - world.now()
+      return left <= 0 or left <= HOLD + (share < 1 and (1 - share) * (d - world.t0) or 0)
+    end
+    world.halt = function() return best > 0 and late() end
     local list = pairsOf(ctx)
     ctx.pairs = #list
     local here = ctx.stances[1]
@@ -4243,7 +4256,7 @@ do
       if not d.full then q.push{c = d, v = d.score} end
     end
 
-    while world.work - from < (limit - from) * share do
+    while world.work - from < (limit - from) * share and not late() do
       local e = q.pop()
       while e and e.stance do     -- an aim, at what is left of its promise by now
         local v = hope(e)
@@ -4259,6 +4272,27 @@ do
       if not standing(ctx, (e.c or e).stance or here, function() step(e) end) then break end
     end
 
+    world.halt = nil
+    if best <= 0 and late() then
+      -- the time is up and nothing is checked precisely: the best ideas are, one after the other, until one is
+      local top = {}
+      for _, c in ipairs(known) do
+        if c.gain > 0.5 and not c.full then top[#top + 1] = c end
+      end
+      table.sort(top, byScore)
+      world.limit = math.huge
+      for i = 1, math.min(4, #top) do
+        if best > 0 then break end
+        standing(ctx, top[i].stance, function()
+          local c = top[i]
+          for _ = 1, 2 do
+            if c.full or c.gain <= 0.5 then break end
+            further{c = c}
+            c = known[top[i].order]
+          end
+        end)
+      end
+    end
     local out = {}
     for _, c in ipairs(known) do
       if c.gain > 0.5 then out[#out + 1] = c end
@@ -4455,6 +4489,8 @@ do
   end
 
   function PLAN.decide(world, o)
+    world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
+    if world.now then world.t0 = world.t0 or world.now() end
     local ctx = prepare(world, o)
     local lv = ctx.lv
     local god = lv.search.threatCheck and ctx.shell ~= nil
@@ -4548,6 +4584,7 @@ end
 --   THINK.want = true       this machine plays an AI team in this match: the routes are prepared from its start
 --   THINK.start(o) -> job   o: PLAN.decide's; the world is read now. nil, why: there is no turn to plan
 --   job.plan                the plan, once job.done; job.ms: the sim time it took
+--   THINK.deadline(job, ms) the plan is due at this sim time: the search stops there with its best
 --   THINK.waited(job, thinkMs) -> overrun ms     logs the turn's line; call it when the wait ends
 --   THINK.cancel()          the turn is over
 do
@@ -4563,11 +4600,18 @@ do
       local none = FAMILY.unregistered()
       if #none > 0 then U.log("info", string.format("no family plays %d panel items yet: %s", #none, table.concat(none, " "))) end
     end
+    world.now, world.t0 = ms, ms()
     job = {o = o, world = world, t0 = ms(), frames = 0, co = coroutine.create(function() return PLAN.decide(world, o) end)}
     return job
   end
 
   function THINK.cancel() job = nil end
+
+  -- The plan has until sim time `at` (ms): the search stops there with the best it has (PLAN: the anytime rule).
+  function THINK.deadline(j, at)
+    j.deadline = at
+    if j.world then j.world.deadline = at end
+  end
 
   -- One slice of the search; i: which of the frame's.
   function THINK.step(i)
@@ -5632,6 +5676,7 @@ do
     end
     T.start = ms()
     T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
+    THINK.deadline(job, T.start + T.wait)
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
     while T.order and T.order[1] and plan.kind ~= "attack" do
