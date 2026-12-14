@@ -8,3 +8,5 @@
 - The arsenal: every level plays the turn utilities (Flood, Surrender, Change Worm, Bubble Trouble, Redbull) and the Starburst, and sets the fuse of its grenades.
 - Phone teams: the land seen from above is mapped for the phone's map, and followed as it changes (`mod.mentat.terrain`).
 - Phone teams: a move tapped in time still counts when the phone link or a busy game delays it (Mentat waits 4 s past its stop).
+- Phone teams: up to 3 stops walked in order, with crates a small detour away picked up, and a move-only order that never fires.
+  A phone's walk keeps off landmines, the water and drops that hurt, and the result says what was reached and picked up.

@@ -1,5 +1,6 @@
 -- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
--- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom) and an answer
+-- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
+-- which fires nothing) and an answer
 -- (the level, 1 to 6, that governs how far it walks and how well it shoots). EXEC plays the turn.
 --
 --   wum.web.method     mod.mentat.state | options | order | answer. They only validate and store: every search runs in THINK
@@ -14,6 +15,7 @@ do
   REMOTE.GRACE = 4000
   local DEFAULT = "kWeaponBazooka"
   REMOTE.DEFAULT = DEFAULT
+  REMOTE.STOPS = 3              -- points an order may name, walked in order
 
   local matches = 0
   local cur                     -- the turn in play: {key, index, team, worm, yours, phase, playing, answer, order, options, ready}
@@ -87,9 +89,16 @@ do
     publish{kind = "turn", turn = cur.key, phase = cur.phase, yours = cur.yours, msLeft = msLeft()}
   end
 
+  local function point(d) return {d.x, d.y, d.z} end
   local function orderOut(o)
     if not o then return nil end
-    return {turn = o.turn, dest = o.dest and {o.dest.x, o.dest.y, o.dest.z} or nil, weapon = o.weapon, target = o.target}
+    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target}
+    if o.stops then
+      out.stops = {}
+      for i, s in ipairs(o.stops) do out.stops[i] = point(s) end
+    end
+    if o.move then out.fire = false end
+    return out
   end
 
   -- ------------------------------------------------------------ what an order may name
@@ -149,12 +158,29 @@ do
   local function finite(v) return type(v) == "number" and v == v and v > -1e6 and v < 1e6 end
   local function no(code) return {ok = false, code = code} end
 
+  local function place(d)
+    if type(d) ~= "table" or #d ~= 3 or not (finite(d[1]) and finite(d[2]) and finite(d[3])) then return nil end
+    return {x = d[1], y = d[2], z = d[3]}
+  end
+
   local function parse(p)
     local o = {turn = p.turn}
     if p.dest ~= nil then
-      local d = p.dest
-      if type(d) ~= "table" or #d ~= 3 or not (finite(d[1]) and finite(d[2]) and finite(d[3])) then return nil, "bad_target" end
-      o.dest = {x = d[1], y = d[2], z = d[3]}
+      o.dest = place(p.dest)
+      if not o.dest then return nil, "bad_target" end
+    end
+    if p.stops ~= nil then
+      if type(p.stops) ~= "table" or #p.stops > REMOTE.STOPS then return nil, "bad_target" end
+      for i, d in ipairs(p.stops) do
+        o.stops = o.stops or {}
+        o.stops[i] = place(d)
+        if not o.stops[i] then return nil, "bad_target" end
+      end
+    end
+    if p.fire == false then                     -- a move only: it names somewhere to go, and nothing to fire
+      if not (o.stops or o.dest) then return nil, "bad_target" end
+      o.move = true
+      return o
     end
     if p.weapon ~= nil then
       if type(p.weapon) ~= "string" or #p.weapon > 64 then return nil, "bad_weapon" end
@@ -168,10 +194,16 @@ do
     return o
   end
 
+  local function samePlace(x, y) return x == y or (x and y and x.x == y.x and x.y == y.y and x.z == y.z) or false end
   local function same(a, b)
-    local x, y = a.dest, b.dest
-    return a.weapon == b.weapon and a.target == b.target
-      and (x == y or (x and y and x.x == y.x and x.y == y.y and x.z == y.z) or false)
+    local x, y = a.stops or {}, b.stops or {}
+    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest) then
+      return false
+    end
+    for i = 1, #x do
+      if not samePlace(x[i], y[i]) then return false end
+    end
+    return true
   end
 
   function REMOTE.order(p)
@@ -230,7 +262,7 @@ do
   end
 
   local function optionsBody()
-    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}}
+    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -274,10 +306,10 @@ do
     publish(msg)
   end
 
-  -- The way to the chosen point: THINK.start{run = REMOTE.route, dest, maxMs}.
+  -- The walk to the next chosen point: THINK.start{run = REMOTE.route, stops, budget, maxMs} (63_move.lua, MOVE.tour).
   function REMOTE.route(world, o)
     graph(world)
-    return MOVE.toward(world, LEVELS.get(o.level), o.dest, REMOTE.walkLimit(o.level), o.maxMs)
+    return MOVE.tour(world, LEVELS.get(o.level), o)
   end
 
   -- ------------------------------------------------------------ the turn, as EXEC plays it
@@ -315,9 +347,23 @@ do
     if not T.phone or T.finished then return end
     T.finished = true
     last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = T.fired ~= nil, weapon = T.fired or T.want,
-      reason = T.reason or "turn_ended"}
-    U.log("info", string.format("remote: turn %s level %s arrived %s fired %s %s (%s)", last.turn, tostring(last.level),
-      tostring(last.arrived), tostring(last.fired), tostring(last.weapon), last.reason))
+      reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- what the walk brought in: only what the player saw happen
+    local haul = T.haul
+    if haul then
+      if haul.count > 0 then last.crates = haul.count end
+      if haul.health > 0 then last.health = haul.health end
+      local keys = {}
+      for k in pairs(haul.gained) do keys[#keys + 1] = k end
+      table.sort(keys)
+      for _, k in ipairs(keys) do
+        last.gained = last.gained or {}
+        last.gained[#last.gained + 1] = {id = k, name = title(k), count = haul.gained[k]}
+      end
+    end
+    U.log("info", string.format("remote: turn %s level %s arrived %s fired %s %s (%s) crates %d health %d", last.turn,
+      tostring(last.level), tostring(last.arrived), tostring(last.fired), tostring(last.weapon), last.reason,
+      last.crates or 0, last.health or 0))
     if cur and cur.key == T.key then
       cur.phase = "done"
       publishTurn()

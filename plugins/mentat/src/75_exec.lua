@@ -10,7 +10,7 @@
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
--- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
+-- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason, move, stops (reached, by stop), haul): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
 -- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
 -- (the inputs, for the log).
 do
@@ -441,6 +441,7 @@ do
   -- ------------------------------------------------------------ a phone's turn (73_remote): its order and its level
   local ARRIVED, ARRIVED_UP = 30, 40      -- how near the chosen point counts as there
   local WALK_MARGIN = 9000                -- ms of the turn a walk leaves for the shot
+  local MOVE_MARGIN = 2500                -- and of a move only, which has nothing to do after it
   local LATE = 8000                       -- with less than this left nothing is searched: the shot is made blind
   local FALL = 0.00025                    -- gravity on a shell, units per ms squared (the blind shot's charge)
 
@@ -513,20 +514,78 @@ do
     end
   end
 
-  local function walkTo(T, order)
-    local dest = order.dest
-    local job = think(T, {run = REMOTE.route, dest = dest, maxMs = math.max(0, left() - WALK_MARGIN)})
-    while not job.done do frame() end
-    local st, why = job.plan, nil
-    if st and st.kind ~= "here" then
-      local ok
-      ok, why = EXEC.go(T, st, ms() + math.max(0, left() - WALK_MARGIN))
-      EXEC.wait(5000, function() return still(T) end)
-      if ok then why = nil else T.did[#T.did + 1] = "walk: " .. tostring(why) end
+  -- What the walk brings in, looked at every frame: the crates that go from beside the worm, the health it gains and what
+  -- its team's own weapon panel gains. Nothing is read of a crate but that it was there.
+  local function panel(T) return wum.game.ammo and wum.game.ammo(T.team) or {} end
+  local function haulLook(T)
+    local h, me = T.haul, nil
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.slot == T.worm then me = w break end
     end
-    local me = EXEC.me(T).pos
-    T.arrived = flat(me, dest) <= ARRIVED and math.abs(me.y - dest.y) <= ARRIVED_UP
-    return why
+    if not me then return end
+    if me.health > h.hp then h.health = h.health + (me.health - h.hp) end
+    h.hp = me.health
+    local now = {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities("crate") or {}) do
+      if e.pos then now[e.handle or e] = {x = e.pos.x, y = e.pos.y, z = e.pos.z} end
+    end
+    for id, pos in pairs(h.crates) do
+      if not now[id] and flat(pos, me.pos) < 40 and math.abs(pos.y - me.pos.y) < 50 then h.count = h.count + 1 end
+    end
+    h.crates = now
+    for k, n in pairs(panel(T)) do
+      local had = h.ammo[k] or 0
+      if had >= 0 and n > had then h.gained[k] = n - had end
+    end
+  end
+  local function haulStart(T)
+    local ammo = {}
+    for k, n in pairs(panel(T)) do ammo[k] = n end
+    T.haul = {on = true, crates = {}, ammo = ammo, hp = EXEC.me(T).health, health = 0, count = 0, gained = {}}
+    haulLook(T)
+  end
+
+  -- The stops of an order, in order, as far as the level's walk and the clock allow. Returns why a walk failed, else nil.
+  local function walkStops(T, order)
+    local stops = order.stops or {order.dest}
+    local margin = order.move and MOVE_MARGIN or WALK_MARGIN
+    local budget = REMOTE.walkLimit(T.level)
+    local why
+    T.arrived, T.careful, T.stops = false, true, {}
+    for i = 1, #stops do T.stops[i] = false end
+    haulStart(T)
+    local all = true
+    for i, stop in ipairs(stops) do
+      -- a way round by a crate that fails is planned again without any: the paths that followed it start elsewhere
+      for _, direct in ipairs{false, true} do
+        local maxMs = left() - margin
+        if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
+        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct})
+        while not job.done do frame() end
+        local plan, cut = job.plan or {}, false
+        for k, st in ipairs(plan) do
+          if phase() ~= "play" or left() <= margin then break end
+          local ok, failed = EXEC.go(T, st, ms() + left() - margin)
+          EXEC.wait(5000, function() return still(T) end)
+          budget = budget - st.dist
+          if not ok then
+            why = failed
+            T.did[#T.did + 1] = "walk: " .. tostring(failed)
+            cut = k < #plan
+            break
+          end
+        end
+        if not cut then break end
+      end
+      local me = EXEC.me(T).pos
+      T.stops[i] = flat(me, stop) <= ARRIVED and math.abs(me.y - stop.y) <= ARRIVED_UP
+      all = all and T.stops[i]
+    end
+    if T.haul.count > 0 then       -- the panel and the health bar take a moment
+      EXEC.wait(1500, function() return T.haul.health > 0 or next(T.haul.gained) ~= nil end)
+    end
+    T.haul.on, T.careful, T.arrived = false, false, all
+    return not all and why or nil
   end
 
   local function phone(T)
@@ -559,13 +618,17 @@ do
     T.wait = ms() - T.start
     local order = REMOTE.acting(T, level)
     MOVE.jumps = EXEC.jumps
-    T.arrived = true
+    T.arrived, T.move = true, order and order.move or false
     local walkWhy
-    if order and order.dest then
-      T.arrived = false
-      walkWhy = walkTo(T, order)
-    end
+    if order and (order.stops or order.dest) then walkWhy = walkStops(T, order) end
     EXEC.wait(5000, function() return still(T) end)
+    if T.move then                       -- a move only fires nothing, whatever happened on the way
+      T.reason = not T.arrived and (phase() ~= "play" and "turn_ended" or walkWhy and "walk_failed" or "unreachable")
+        or not answered and "no_answer"
+        or "ok"
+      if phase() == "play" then pass(T, true) end
+      return
+    end
     gap(T)
     shoot(T, order)
     local swapped = T.fired and (T.fired ~= T.want or T.how == "blind"
@@ -656,6 +719,7 @@ do
   local function step()
     if watch then look() end
     local T = turn
+    if T and T.haul and T.haul.on then haulLook(T) end
     if not T or not co then return end
     local ok, err = coroutine.resume(co)
     if coroutine.status(co) ~= "dead" then return end

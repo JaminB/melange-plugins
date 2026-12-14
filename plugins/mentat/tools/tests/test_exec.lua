@@ -30,7 +30,15 @@ local function game(opt)
       -- a clock that runs from the start of play, and shows the last turn's rest until then
       return {turnMs = opt.turnMs, turnMsLeft = g.playAt and opt.turnMs - (g.tick - g.playAt) * 20 or 1000}
     end
-    w.game.entities = function() return g.shells or {} end
+    w.game.entities = function(kind)
+      if kind == "crate" then
+        local out = {}
+        for i, c in pairs(g.crates or {}) do out[#out + 1] = c end
+        return out
+      end
+      if kind == "mine" then return g.mines or {} end
+      return g.shells or {}
+    end
     w.game.ammo = function() return g.ammo or {} end
     w.game.activeWorm = function() return g.active or 8 end
     local P = {}
@@ -62,6 +70,13 @@ local function game(opt)
       local a = g.camera + g.sideSign * math.atan(x, z)
       g.me.pos = {x = g.me.pos.x + 1.225 * ticks * math.sin(a), y = 50, z = g.me.pos.z + 1.225 * ticks * math.cos(a)}
       g.me.yaw = a
+      for i, c in pairs(g.crates or {}) do          -- walked into: it is taken, and gives what it gives
+        if (c.pos.x - g.me.pos.x) ^ 2 + (c.pos.z - g.me.pos.z) ^ 2 < 400 then
+          g.crates[i] = nil
+          if c.gives then g.ammo = g.ammo or {} g.ammo[c.gives] = (g.ammo[c.gives] or 0) + 1 end
+          if c.heals then g.me.health = g.me.health + c.heals end
+        end
+      end
     end)
     call("fire", function()
       if g.dud then return end
@@ -93,7 +108,10 @@ local function game(opt)
     end
     if o.run == ns.REMOTE.route then        -- the real way to the point, over the test's graph
       g.route = o
-      local world = {nav = ns.NAV.graph, water = 0, me = {pos = g.me.pos}, pause = function() end}
+      local crates, mines = {}, {}
+      for _, c in pairs(g.crates or {}) do crates[#crates + 1] = {pos = c.pos, kind = "crate"} end
+      for _, m in ipairs(g.mines or {}) do mines[#mines + 1] = m.pos end
+      local world = {nav = ns.NAV.graph, water = 0, me = {pos = g.me.pos}, crates = crates, mines = mines, pause = function() end}
       return {done = true, plan = o.run(world, o)}
     end
     g.specs[#g.specs + 1] = o
@@ -796,6 +814,86 @@ do
   g.frame(20)
   g.ok("ended while waiting")
   check(#g.calls == 0 and result(g).reason == "turn_ended" and result(g).fired == false, "turn_ended")
+
+  -- a move only: the walk, then Skip Go, and nothing is fired; with no answer either
+  local function crateAt(x, more)
+    local c = {handle = x, pos = {x = x, y = 50, z = 0}}
+    for k, v in pairs(more or {}) do c[k] = v end
+    return c
+  end
+  local function send(g, order, answer)
+    g.turn(3)
+    g.frame(60)
+    local key = g.call("state", {}).turn
+    order.turn = key
+    local reply = g.call("order", order)
+    check(reply.ok, "order: " .. tostring(reply.code))
+    if answer then g.call("answer", {turn = key, level = answer}) end
+    return key
+  end
+  g = phone()
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("move only")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and math.abs(g.me.pos.x - 150) < 3, "walks, skips, never fires: " .. g.names())
+  check(r.move and r.arrived and r.fired == false and r.weapon == nil and r.reason == "ok" and r.stops[1] == true and #r.stops == 1,
+    "move only result: " .. tostring(r.reason))
+  g = phone()
+  send(g, {stops = {{900, 50, 0}}, fire = false})
+  g.frame(6500)
+  g.ok("move only, no answer")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and not r.arrived and r.stops[1] == false and r.reason == "unreachable" and g.me.pos.x > 200,
+    "level 1 reach, still no shot: " .. g.names())
+  g = phone()
+  g.wall = true
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(2000)
+  g.ok("move only into a wall")
+  check(not find(g, "fire") and find(g, "skip") and result(g).reason == "walk_failed", "a failed walk is no reason to fire")
+
+  -- stops in order, a crate on the way picked up, then the shot
+  g = phone()
+  g.crates = {crateAt(90, {gives = "kWeaponHolyHandGrenade", heals = 25})}
+  send(g, {stops = {{150, 50, 0}, {60, 50, 0}}, weapon = "kWeaponGrenade", target = 0}, 6)
+  check(g.call("state", {}).order.stops[2][1] == 60, "the stops are echoed")
+  g.frame(3000)
+  g.ok("two stops and a shot")
+  r = result(g)
+  check(r.stops[1] and r.stops[2] and r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok" and not r.move,
+    "both stops, then the shot: " .. tostring(r.reason) .. " x " .. g.me.pos.x)
+  check(math.abs(g.me.pos.x - 60) < 6, "the last stop is where it ends: " .. g.me.pos.x)
+  check(r.crates == 1 and r.health == 25 and #r.gained == 1 and r.gained[1].id == "kWeaponHolyHandGrenade"
+    and r.gained[1].name == "Holy Hand Grenade" and r.gained[1].count == 1, "what was picked up: " .. tostring(r.crates))
+
+  -- a crate that is a stop (tapped on the map), and one too far off the way to be worth it
+  g = phone()
+  g.crates = {crateAt(150)}
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("a crate as a stop")
+  r = result(g)
+  check(r.crates == 1 and r.health == nil and r.gained == nil and r.stops[1], "a crate with nothing to show: " .. tostring(r.crates))
+
+  -- no order: no walk, so no crate, as before
+  g = phone()
+  g.crates = {crateAt(30)}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(900)
+  r = result(g)
+  check(r.crates == nil and r.stops == nil and r.fired and not r.move and not find(g, "hold"), "no order stays put")
+
+  -- a mine on the way: the worm keeps off it and says the stop was not reached
+  g = phone()
+  g.mines = {{pos = {x = 150, y = 50, z = 0}}}
+  send(g, {stops = {{300, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("mine")
+  r = result(g)
+  check(g.me.pos.x <= 91 and g.me.pos.x > 60 and not r.stops[1] and r.reason == "unreachable", "stops short of the mine: " .. g.me.pos.x)
 
   -- an AI team that is no phone's plays as before, with its own walk
   g = game()

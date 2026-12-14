@@ -172,26 +172,75 @@ do
   check(s.team == nil and not s.yours, "no controller here")
 end
 
--- the way to a chosen point: the nearest the level reaches
+-- orders with stops and move only: what is taken, what is refused
+do
+  local g = match()
+  local T = g.turn(5, 2)
+  g.R.begin(T)
+  local two = {{100, 50, 0}, {200, 50, 0}}
+  for _, bad in ipairs{{turn = T.key, fire = false}, {turn = T.key, fire = false, stops = {}}, {turn = T.key, stops = 3},
+    {turn = T.key, stops = {{1, 2}}}, {turn = T.key, stops = {{1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}}}} do
+    check(is(g.call("order", bad), false, "bad_target"), "bad stops")
+  end
+  check(is(g.call("order", {turn = T.key, fire = false, stops = two, weapon = "kWeaponNothing", target = 99}), true, "ok"),
+    "a move only names no weapon, whatever else came")
+  local o = g.call("state").order
+  check(o.fire == false and o.weapon == nil and o.target == nil and #o.stops == 2 and o.stops[2][1] == 200, "echoed as a move")
+  check(is(g.call("order", {turn = T.key, fire = false, stops = two}), true, "duplicate"), "the same move again")
+  check(is(g.call("order", {turn = T.key, fire = false, stops = {two[2], two[1]}}), true, "ok"), "the other order of stops is another")
+  check(is(g.call("order", {turn = T.key, stops = two, weapon = "kWeaponGrenade", target = 0}), true, "ok"), "and back to an attack")
+  check(g.call("state").order.fire == nil, "an attack order says nothing of fire")
+  check(g.call("options", {turn = T.key}).stops == 3, "the options say how many stops")
+end
+
+-- the walk to the chosen points: reach, crates on the way, mines, drops
 do
   local ns = select(3, H.load())
-  local nodes = {}
+  -- a straight line along x, with a side branch at x = 300 going to z = 60
+  local nodes, links = {}, {}
   for i = 1, 41 do nodes[i] = {(i - 1) * 30, 50, 0, 0} end
-  local links = {}
   for i = 1, 40 do links[i] = {i, i + 1, "walk", 500} end
+  nodes[42], nodes[43] = {300, 50, 30, 0}, {300, 50, 60, 0}
+  links[41], links[42] = {11, 42, "walk", 500}, {42, 43, "walk", 500}
   local g = ns.NAV.index({cell = 30, nodes = nodes, links = links}, function() end)
-  local function toward(level, x, z, at)
-    local world = {nav = g, water = 0, me = {pos = vec(at or 0)}, pause = function() end}
-    return ns.MOVE.toward(world, ns.LEVELS.get(level), vec(x, z), ns.REMOTE.walkLimit(level), 60000)
+  local function tour(stops, opt)
+    opt = opt or {}
+    local world = {nav = g, water = 0, me = {pos = vec(opt.at or 0)}, crates = opt.crates or {}, mines = opt.mines or {},
+      pause = function() end}
+    local level = opt.level or 6
+    return ns.MOVE.tour(world, ns.LEVELS.get(level), {stops = stops, budget = opt.budget or ns.REMOTE.walkLimit(level),
+      maxMs = opt.maxMs or 60000})
   end
-  local s = toward(6, 600)
-  check(s.kind == "walk" and s.pos.x == 600 and s.path[#s.path] == s.node and #s.kinds == #s.path, "reached: " .. s.pos.x)
-  check(toward(1, 600).pos.x == 240, "level 1 goes 250 units at most: " .. toward(1, 600).pos.x)
-  check(toward(6, 5000).pos.x == 990, "level 6 goes 1000 at most: " .. toward(6, 5000).pos.x)
-  s = toward(6, 310, 200)
-  check(s.pos.x == 300, "a point off the graph: the nearest node")
-  check(toward(6, 0).kind == "here" and toward(6, -500).kind == "here", "nowhere nearer: stays")
-  check(ns.MOVE.toward({nav = nil, me = {pos = vec(0)}}, ns.LEVELS.get(6), vec(9), 1000, 60000).kind == "here", "no graph yet: stays")
+  local t = tour{vec(600)}
+  check(#t == 1 and t[1].pos.x == 600 and t[1].path[#t[1].path] == t[1].node and #t[1].kinds == #t[1].path, "reached: " .. t[1].pos.x)
+  check(tour({vec(600)}, {level = 1})[1].pos.x == 240, "level 1 goes 250 units at most")
+  check(tour({vec(5000)})[1].pos.x == 990, "level 6 goes 1000 at most")
+  check(tour({vec(310)}, {at = 200})[1].pos.x == 300, "a point off the graph: the nearest node")
+  check(#tour{vec(0)} == 0 and #tour{vec(-500)} == 0, "nowhere nearer: stays")
+  check(#ns.MOVE.tour({nav = nil, me = {pos = vec(0)}}, ns.LEVELS.get(6), {stops = {vec(9)}, budget = 1000, maxMs = 60000}) == 0,
+    "no graph yet: stays")
+
+  local beside = {{pos = vec(300, 60), kind = "crate"}}      -- 120 units of extra walk
+  t = tour({vec(600)}, {crates = beside})
+  check(#t == 2 and t[1].cratePos.z == 60 and t[2].pos.x == 600 and t[2].from == t[1].node and not t[2].cratePos,
+    "a crate a little off the way, then the stop")
+  check(#tour({vec(600)}, {crates = beside, budget = 650}) == 1, "not when the reach would not last to the stop")
+  check(#tour({vec(330), vec(630)}, {crates = beside, budget = 700}) == 1, "nor when a later stop would not be reached")
+  check(#tour({vec(600)}, {crates = beside, maxMs = 11000}) == 1, "nor when the clock would not allow it")
+  check(#tour({vec(600)}, {crates = {{pos = vec(900, 0), kind = "crate"}}}) == 1, "a crate far beyond is left")
+  t = tour({vec(300, 60)}, {crates = beside})
+  check(#t == 1 and t[1].cratePos.z == 60, "a crate at the stop is what the stop is for")
+
+  check(tour({vec(600)}, {mines = {vec(300)}})[1].pos.x == 240, "no nearer a mine than 60")
+  check(tour({vec(600)}, {mines = {vec(300, 90)}})[1].pos.x == 600, "a mine aside is no bar")
+  check(tour({vec(600)}, {at = 300, mines = {vec(270)}})[1].pos.x == 600, "it may walk away from one")
+
+  -- a drop that hurts is no way down
+  local low = ns.NAV.index({cell = 30, nodes = {{0, 400, 0, 0}, {30, 400, 0, 0}, {60, 100, 0, 0}},
+    links = {{1, 2, "walk", 500}, {2, 3, "drop", 800}}}, function() end)
+  local world = {nav = low, water = 0, me = {pos = {x = 0, y = 400, z = 0}}, crates = {}, mines = {}, pause = function() end}
+  t = ns.MOVE.tour(world, ns.LEVELS.get(3), {stops = {{x = 60, y = 100, z = 0}}, budget = 500, maxMs = 60000})
+  check(#t == 0 or t[#t].pos.y == 400, "stays up")
 end
 
 -- the options on a recorded world, and every listed pair is one the planner then plays
