@@ -544,7 +544,7 @@ do
     REMOTE.playing()
     -- the turn's clock is only true from here on
     local turnMs = (wum.game.match() or {}).turnMs or 0
-    local stopAt = REMOTE.stopAt(turnMs)
+    local stopAt = math.max(0, REMOTE.stopAt(turnMs) - REMOTE.GRACE)    -- a move tapped in time may still be coming
     local cap = ms() + (turnMs > 0 and turnMs or 120000) - stopAt + 2000
     local level
     repeat

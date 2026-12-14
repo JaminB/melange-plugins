@@ -9,7 +9,9 @@
 -- the number of matches this mod has seen start: a client takes the key from mod.mentat.state and never builds it.
 do
   REMOTE.PERSONA = "companion"
-  local WAIT = 25000            -- ms of the turn left when the answer is no longer waited for
+  local WAIT = 25000            -- ms of the turn left when the phone's player must have answered
+  -- Waited past that: the helper takes a move that was tapped in time up to 3 s late, and a second hands it over.
+  REMOTE.GRACE = 4000
   local DEFAULT = "kWeaponBazooka"
   REMOTE.DEFAULT = DEFAULT
 
@@ -24,7 +26,7 @@ do
   -- How far a phone team's worm may walk: 250 units at level 1 to 1000 at level 6.
   function REMOTE.walkLimit(level) return 100 + 150 * level end
 
-  -- When the answer is no longer waited for, in ms of the turn left (half of a turn too short for that).
+  -- The player's stop, in ms of the turn left (half of a turn too short for that). The wait itself ends GRACE later.
   function REMOTE.stopAt(turnMs) return turnMs > 0 and turnMs < 2 * WAIT and turnMs // 2 or WAIT end
 
   local function match() return wum.game.match and wum.game.match() end

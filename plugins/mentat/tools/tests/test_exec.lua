@@ -639,7 +639,7 @@ do
   check(r.level == 6 and r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok", "result: " .. tostring(r.reason))
   check(g.call("state", {}).phase == "done", "done")
 
-  -- late: the wait ends with 25 s left, level 1, and the answer is refused
+  -- late: the wait ends 4 s past the 25 s stop, level 1, and the answer is refused
   g = phone()
   g.turn(3)
   g.frame(60)
@@ -650,7 +650,7 @@ do
   g.frame(1500)
   local first = g.calls[1]
   local left = first and 120000 - (first.tick - g.playAt) * 20
-  check(first and left <= 25000 and left > 23000, "stops waiting with 25 s left: " .. tostring(left))
+  check(first and left <= 21000 and left > 19000, "stops waiting with 21 s left: " .. tostring(left))
   local late = g.call("answer", {turn = key, level = 6})
   check(late.ok == false and late.code == "too_late", "a late answer: " .. late.code)
   g.frame(900)
@@ -659,6 +659,17 @@ do
   check(r.level == 1 and r.fired and r.weapon == "kWeaponGrenade", "level 1, the chosen weapon still")
   check(g.me.pos.x > 200 and g.me.pos.x < 245 and not r.arrived and r.reason == "unreachable",
     "250 units and no more: x " .. g.me.pos.x .. " " .. tostring(r.reason))
+
+  -- tapped in time and on its way: taken after the stop
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.frame(4600 + 200)
+  check(#g.calls == 0 and g.call("state", {}).phase == "ordering", "past 25 s left and still listening")
+  check(g.call("answer", {turn = key, level = 4}).ok, "the answer is taken")
+  g.frame(600)
+  check(result(g).level == 4, "at its level: " .. tostring(result(g).level))
 
   -- never: no order, no answer. It stays, and the bazooka goes to the nearest enemy
   g = phone()
