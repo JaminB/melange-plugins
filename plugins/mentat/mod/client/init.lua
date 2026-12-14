@@ -8067,6 +8067,7 @@ do
     timeCost = 0.015,     -- units of landing error a tick of waiting is worth (a second is about 1 unit)
     releaseJitter = 12,   -- ticks of error in the let-go for each unit of the level's rope error
     near = 50,            -- a let-go this many ticks ahead is sent with its keys; a later one waits for the next plan
+    maxPlanMiss = 12,     -- a plan whose landing (by the game's sweep) is further from the goal than this is not played
     minRelease = 40,      -- no let-go from a rope shorter than this: it whips, and a tick off turns the flight a lot
   }
   ROPE.K = K
@@ -8487,15 +8488,15 @@ do
     local g = world.gravity or K.g
     local kg = kgOf(g)
     local feet = world.me.pos
-    local safe = lv.movement.fallRisk <= 0 and 0.27 or 0.4
+    local safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5
     -- 1. what each hook could carry the worm to, without a land query beyond the hook's own: the first tick that gets a band
     local found = {}
     local stat = ROPE.last
     stat.hooks, stat.ms = 0, maxMs
-    for yi = 0, 11 do
-      local yaw = yi * math.pi / 6
+    for yi = 0, 23 do
+      local yaw = yi * math.pi / 12
       local ux, uz = sin(yaw), cos(yaw)
-      for _, pitch in ipairs{0.3, 0.55, 0.8, 1.05, 1.3} do
+      for _, pitch in ipairs{0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4} do
         local s = ROPE.hook(world, feet, yaw, pitch)
         if s then
           stat.hooks = stat.hooks + 1
@@ -8553,7 +8554,7 @@ do
       local ms = 700 + (10 + K.lag + c.t) * K.tick + land.t + 1200
       if ms > maxMs then return false end
       usedYaw[c.yaw] = true
-      out[#out + 1] = {id = string.format("rope%d_%d", math.floor(c.yaw * 6 / math.pi + 0.5), math.floor(c.pitch * 100)), kind = "rope",
+      out[#out + 1] = {id = string.format("rope%d_%d", math.floor(c.yaw * 12 / math.pi + 0.5), math.floor(c.pitch * 100)), kind = "rope",
         pos = pos, ms = ms, dist = math.sqrt((pos.x - feet.x) ^ 2 + (pos.z - feet.z) ^ 2), node = node, from = nil,
         rope = {yaw = c.yaw, pitch = c.pitch, pol = c.pol, t = c.t, miss = c.d, land = land}}
       return true
@@ -8635,7 +8636,7 @@ do
         rec.plan = {yaw = fixed(c.yaw, 4), pitch = fixed(c.pitch, 4), t = r.t, pol = r.pol and r.pol.n, short = r.pol and r.pol.short, from = "stance"}
       else
         local why2
-        c, why2 = ROPE.best(world, me.pos, stance.pos, {tol = 60, safe = lv.movement.fallRisk <= 0 and 0.27 or 0.4})
+        c, why2 = ROPE.best(world, me.pos, stance.pos, {tol = 60, safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5})
         if not c then return out(false, "no plan: " .. tostring(why2)) end
         rec.plan = {yaw = fixed(c.yaw, 4), pitch = fixed(c.pitch, 4), t = c.t, err = fixed(c.err), pol = c.pol.n, short = c.pol.short, miss = fixed(c.miss),
           vn = fixed(c.land.vn, 3), land = {x = fixed(c.land.x), y = fixed(c.land.y), z = fixed(c.land.z)}}
@@ -8697,7 +8698,7 @@ do
     if not world then return out(false, "no world") end
     local g = world.gravity or K.g
     local kg = kgOf(g)
-    local safe = lv.movement.fallRisk <= 0 and 0.27 or 0.4
+    local safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5
     local u0 = hanging()
     if not u0 then return out(false, "gone") end
     local yaw = rec.hookYaw
@@ -8800,7 +8801,7 @@ do
         if not rbest or chosen.robMiss < 6 then break end
         aim = {x = aim.x + (goal.x - rbest.land.x), y = aim.y, z = aim.z + (goal.z - rbest.land.z)}
       end
-      if chosen and chosen.robMiss >= 90 then
+      if chosen and (chosen.miss >= K.maxPlanMiss or chosen.robMiss >= 3 * K.maxPlanMiss) then
         diag.far = fixed(chosen.miss)
         chosen = nil
       end
