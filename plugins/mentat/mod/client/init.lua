@@ -88,7 +88,7 @@ return {
     search = {
       workUnits = 3000, stances = 4, threatCheck = false, strikeDirection = false,
     },
-    prior = {family = {["cursor/strike"] = 1.11, ["fuse/bounce"] = 1.73, hitscan = 2.48, parabolic = 1.38, placed = 0.94, ["walker/flyer"] = 0.38, homing = 2.28, melee = 2.1}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.11, ["fuse/bounce"] = 1.73, hitscan = 2.48, parabolic = 1.38, placed = 0.94, ["walker/flyer"] = 0.38, homing = 2.28, melee = 2.1}, item = {ClusterGrenade = 1.5, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 2
     id = "cpu2", seed = "AIParams.CPU2", fitted = false,
@@ -103,7 +103,7 @@ return {
       crateUtility = 1, move = 4, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.3, fuseScale = 0.48, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
+      projectile = 0.34, fuseScale = 0.48, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
@@ -119,7 +119,7 @@ return {
     search = {
       workUnits = 3000, stances = 5, threatCheck = false, strikeDirection = false,
     },
-    prior = {family = {parabolic = 1.7, ["fuse/bounce"] = 1.82, hitscan = 0.25, ["cursor/strike"] = 2.96, ["walker/flyer"] = 1.48, homing = 2.36, melee = 0.38}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {parabolic = 1.7, ["fuse/bounce"] = 1.6, hitscan = 0.25, ["cursor/strike"] = 2.96, ["walker/flyer"] = 1.48, homing = 2.36, melee = 0.38}, item = {ClusterGrenade = 1.4, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 3
     id = "cpu3", seed = "AIParams.CPU3", fitted = false,
@@ -134,7 +134,7 @@ return {
       crateUtility = 1, move = 5, moveIfNotMoved = 28, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.17, fuseScale = 0.46, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
+      projectile = 0.21, fuseScale = 0.4, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
@@ -150,7 +150,7 @@ return {
     search = {
       workUnits = 3000, stances = 5, threatCheck = false, strikeDirection = true,
     },
-    prior = {family = {["cursor/strike"] = 1.86, hitscan = 0.22, parabolic = 1.43, placed = 0.94, ["walker/flyer"] = 0.7, ["fuse/bounce"] = 1.63, homing = 2.45, melee = 0.38}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.86, hitscan = 0.22, parabolic = 1.7, placed = 0.94, ["walker/flyer"] = 0.7, ["fuse/bounce"] = 1.35, homing = 2.45, melee = 0.38}, item = {ClusterGrenade = 1.5, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 4
     id = "cpu4", seed = "AIParams.CPU4", fitted = false,
@@ -165,7 +165,7 @@ return {
       crateUtility = 1, move = 2.5, moveIfNotMoved = 12, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.07, fuseScale = 0.32, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
+      projectile = 0.1, fuseScale = 0.25, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
@@ -181,7 +181,7 @@ return {
     search = {
       workUnits = 3000, stances = 6, threatCheck = false, strikeDirection = true,
     },
-    prior = {family = {["cursor/strike"] = 1.2, ["fuse/bounce"] = 1.32, hitscan = 0.5, melee = 2.28, parabolic = 1.96, placed = 0.87, ["walker/flyer"] = 0.95, homing = 2.34}, item = {ClusterGrenade = 0.8, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.2, ["fuse/bounce"] = 1.6, hitscan = 0.5, melee = 2.28, parabolic = 1.3, placed = 0.87, ["walker/flyer"] = 0.95, homing = 2.34}, item = {ClusterGrenade = 1.2, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
   },
   { -- level 5
     id = "cpu5", seed = "AIParams.CPU5", fitted = false,
