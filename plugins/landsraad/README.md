@@ -19,7 +19,7 @@ are applied by Melange, not by this plugin: Landsraad edits a draft and turns "U
 | Teams: Mentats | With Melange 0.21 and the Mentat plugin: computer teams (level, persona, worms, side, and whose PC runs them), sides for every team, requests from other players that the host approves, and seat takeover. Hidden on Melange 0.19 and 0.20. |
 | Mode | The match settings a mode declares (the host decides) and your own settings for other mods. |
 | Presets | Load, save, rename, duplicate, delete and paste rule presets. |
-| AI | Ask Claude for a proposal (or start from one of the ideas on the empty tab); Accept, Reject, Refine or Undo it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. |
+| AI | Ask Claude for a proposal (or start from one of the ideas on the empty tab); Accept, Reject, Refine or Undo it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. With Melange 0.21 the host's phone shows the same job and proposal in the lobby, also ones from an assistant connected over MCP; `[AI] Phone=0` turns that off. |
 
 Ctrl+Tab moves between tabs and Ctrl+F searches. In a lobby only the host can change rules; everyone else sees them
 read-only, with the pill "Agreed 2/3".

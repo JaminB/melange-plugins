@@ -2357,12 +2357,21 @@ do
 
   local function setStatus(s) pcall(wum.rules.setStatus, s) end
 
+  -- The item a decision is about: the one named and no other (it may have been replaced since); with no id, the one
+  -- that waits.
+  local function decided(list, id)
+    if id ~= nil then return find(list, id) end
+    for i = #list, 1, -1 do
+      if list[i].status == "pending" then return list[i] end
+    end
+  end
+
   -- The host takes a pending proposal into the draft. Returns true, rev | false, code[, detail].
   function AI.accept(id, note)
     local g = gate()
     if g then return false, g.status end
     local list = items()
-    local it = find(list, id) or AI.pending()
+    local it = decided(list, id)
     if not it or it.status ~= "pending" then return false, "not-pending" end
     local ok, rev, hash = wum.rules.setDraft(clone(it.doc), {baseRev = it.draftRev})
     if not ok then return false, rev, hash end
@@ -2380,7 +2389,7 @@ do
     local g = gate()
     if g then return false, g.status end
     local list = items()
-    local it = find(list, id) or AI.pending()
+    local it = decided(list, id)
     if not it or it.status ~= "pending" then return false, "not-pending" end
     it.status, it.note = "rejected", U.trim(note or "", 280)
     saveItems(list)
@@ -2715,7 +2724,7 @@ do
     return {ok = true, status = "ok", deleted = args.id}
   end)
 
-  def("propose", true, function(args)
+  def("propose", true, function(args, ctx)
     local p = proposal()
     if not p.exists then return {ok = false, status = "no-proposal", message = "There is no proposal yet. Edit one with proposal_patch or proposal_set first."} end
     -- refused here, where the AI can still act on it, rather than at the host's Accept (the documented conflict)
@@ -2733,8 +2742,9 @@ do
     end
     local title, summary = U.trim(args.title, 80), U.trim(args.summary, 600)
     local entry = {id = id, title = title, summary = summary, doc = clone(p.doc), hash16 = hash, draftRev = p.draftRev, rev = p.rev,
-                   status = "pending", at = U.now()}
+                   status = "pending", at = U.now(), by = ctx.caller == "lobby-prompt" and "prompt" or "external"}
     if CFG.get("aiApply") == "direct" then
+      ST.doc()  -- what Undo goes back to, also when the panel was never opened
       local sok, rev, h2 = wum.rules.setDraft(clone(p.doc), {baseRev = p.draftRev})
       if not sok then
         if rev == "conflict" then
@@ -6458,6 +6468,7 @@ do
     refining = false,     -- the box asks for a follow-up to the proposal
     sentBase = 0,         -- the highest proposal id when the job started
     undo = nil,           -- {id, depth, wasActive} after an Accept
+    used = nil,           -- {id, rev}: the proposal the host's rules come from, while the draft is still at that rev
     sheet = false,        -- the setup sheet is open although a backend works
     notice = nil,         -- {text, kind, at}
     pending = nil,        -- AI.pending(), refreshed on the bus
@@ -6643,7 +6654,17 @@ do
     return S.lastItem
   end
 
-  U.on("ai.sent", function() UI.refresh() end)
+  U.on("ai.sent", function(it)
+    -- applied at once (aiApply=direct) with no job of ours running: another tool's. Its card shows, with Undo (a job's
+    -- own one is taken care of when the job ends)
+    if type(it) == "table" and it.status == "applied" and not S.job then
+      ST.sync()
+      S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = ST.isActive()}
+      S.used = {id = it.id, rev = ST.rev()}
+      S.result, S.shownId = nil, it.id
+    end
+    UI.refresh()
+  end)
   U.on("ai.proposal", function() S.card = nil end)
 
   local function setStatus(v)
@@ -6752,6 +6773,7 @@ do
     if it and it.status == "applied" then
       ST.sync()
       S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = true}
+      S.used = {id = it.id, rev = ST.rev()}
     end
     local text
     if res.ok then
@@ -6801,7 +6823,9 @@ do
 
   local function refinePrompt(text, item, reset, rev, drev)
     local parts = {"Refine the previous proposal."}
-    if item then
+    if item and (item.status == "accepted" or item.status == "applied") then
+      parts[#parts + 1] = string.format("The host took proposal %d (\"%s\") and wants it changed.", item.id or 0, U.trim(item.title or "", 80))
+    elseif item then
       parts[#parts + 1] = string.format("The host did not accept proposal %d (\"%s\")%s.", item.id or 0, U.trim(item.title or "", 80),
         (item.status == "rejected" or item.status == "pending") and "" or (" (status " .. tostring(item.status) .. ")"))
     end
@@ -6818,8 +6842,10 @@ do
     return table.concat(parts, " ")
   end
 
-  -- Starts a job from the box. Returns true, or false and a reason. Call it from a click only.
-  function UI.ask(text, refine)
+  -- Starts a job from the box, or from the host's phone (phone = {item = the proposal it is about}; what is being typed
+  -- here stays). Returns true, or false and a reason. Call it from a click, or from the phone's request, only: Melange
+  -- refuses any other.
+  function UI.ask(text, refine, phone)
     text = U.trim(text or box.text, MAX_PROMPT)
     if S.job then return false, "busy" end
     if text == "" then
@@ -6830,12 +6856,12 @@ do
       notice(ERR.unavailable, "error")
       return false, "unavailable"
     end
-    local item = S.pending or S.lastItem
+    local item = phone and phone.item or S.pending or S.lastItem
     local reset = false
     local prompt = text
     if refine then
       local p = AI.proposal()
-      local _, drev = ST.call("draft")
+      local _, _, drev = ST.call("draft")   -- pcall's true, the document, its rev
       reset = p.exists and (U.num(drev) or 0) ~= (p.draftRev or 0)
       prompt = refinePrompt(text, item, reset, p.rev, U.num(drev))
     end
@@ -6859,7 +6885,7 @@ do
     S.job = {id = id, prompt = text, steps = 0, refine = refine, at = now()}
     S.sentBase, S.result, S.rows, S.undo, S.shownId = base, nil, {}, nil, nil
     S.refining, S.notice, S.sheet = false, nil, false
-    box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0
+    if not phone then box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0 end
     setStatus("drafting")
     UI.refresh()
     return true
@@ -6879,6 +6905,7 @@ do
     local it = S.pending
     if not it or S.job then return false end
     local wasActive = ST.isActive()
+    ST.doc()  -- with a panel that was never opened the host's rules are not read yet: they are what Undo goes back to
     local ok, a = AI.accept(it.id, "")
     if not ok then
       local code = tostring(a)
@@ -6893,6 +6920,7 @@ do
     ST.sync()
     if not wasActive then ST.setActive(true) end
     S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = wasActive}
+    S.used = {id = it.id, rev = ST.rev()}
     S.shownId = it.id
     UI.refresh()
     notice(wasActive and "Applied: the lobby has the new rules." or "Applied, and Use these rules is now on.")
@@ -6933,6 +6961,16 @@ do
     S.notice = nil
     -- called from a click handled in the middle of a frame: the box was drawn before it, so say so
     if W.focusText(box) then box.drawn = true end
+  end
+
+  -- The proposal the host's rules come from, while nothing has changed them since; nil otherwise.
+  function UI.inUse()
+    local u = S.used
+    if not u or ST.rev() ~= u.rev then return nil end
+    for _, it in ipairs(AI.sent()) do
+      if it.id == u.id then return it end
+    end
+    return nil
   end
 
   function UI.dismiss()
@@ -9530,6 +9568,216 @@ do
   end
 
   LOBBY.poll()
+end
+
+-- ==== src/89_phone.lua ====
+-- phone: the host's phone as a second window on the AI tab (Melange 0.21, the phone companion's lobby). Four Oasis
+-- methods, mod.landsraad.ai.state | ask | stop | decide, that read the tab's own state and call the tab's own functions:
+-- there is one job, one proposal and one Undo, whichever window is used, and the panel need not be open. The changing
+-- three take calls from Melange's phone helper only (wum.web.phoneMethod); for `ask` Melange counts the tap on the paired
+-- phone as the click wum.ai.ask needs. An older Melange has no phoneMethod: then none of this is registered.
+-- The shapes are section 13 of Melange's docs/phone-protocol.md.
+do
+  local UI = AI.ui
+  local S = UI.S
+  local MAX_TEXT, MAX_STEPS, MAX_ROWS = 500, 12, 40
+
+  AI.phone = {}
+
+  -- Text for the phone, or from it: no control characters, none of the bidi controls that could turn the words around it
+  -- (U+202A to U+202E, U+2066 to U+2069), at most n characters.
+  local function clean(s, n)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("\xE2\x80[\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
+    return U.trim(s, n)
+  end
+  AI.phone.clean = clean
+
+  -- The steps in the words of someone who plays and does not know the tools. Tools that mean the same read the same.
+  local READ, WRITE, CHECK = "Looking at your lobby and its rules", "Writing the new rules", "Checking that they work"
+  local STEP = {
+    overview = READ, get_schema = READ, get_rules = READ, presets_list = READ, preset_load = READ, roster_get = READ,
+    list_catalog = "Looking through the weapons",
+    validate = CHECK, diff = CHECK, explain = CHECK, proposal_status = CHECK,
+    proposal_patch = WRITE, proposal_set = WRITE, proposal_discard = WRITE, preset_save = WRITE, preset_delete = WRITE,
+    roster_set = "Setting up the computer teams",
+    propose = "Getting it ready for you",
+  }
+
+  local function steps()
+    local out = {}
+    for _, r in ipairs(S.rows) do
+      if not r.ext then
+        local t = r.tool and (STEP[r.tool] or "Working on it") or "Thinking it over"
+        if out[#out] ~= t then out[#out + 1] = t end
+      end
+    end
+    while #out > MAX_STEPS do table.remove(out, 1) end
+    return out
+  end
+
+  ---------------------------------------------------------------- what may be done now
+
+  -- nil, or why this PC may not change the rules right now. The lobby is asked again: the poll may be a moment old.
+  local function refused()
+    LOBBY.poll()
+    if not LOBBY.isOwner() then return "not_host" end
+    if LOBBY.inMatch() then return "in_match" end
+    return nil
+  end
+
+  -- "ok", "setup" (Claude is not connected), "checking" or "off" (the host does not want it, or it is not allowed).
+  local function can()
+    local st = UI.status()
+    if st.phone ~= true then return "off" end
+    if st.backend == "claude-code" or st.backend == "api" then return "ok" end
+    if st.reason == "checking" then return "checking" end
+    if st.reason == "no-claude" or st.reason == "no-key" then return "setup" end
+    return "off"
+  end
+
+  ---------------------------------------------------------------- the proposal
+
+  -- The rows of a waiting proposal, kept until it or the host's rules change.
+  local kept = {}
+  local function changes(it)
+    local key = table.concat({it.id, tostring(it.hash16), ST.rev()}, ":")
+    if kept.key == key then return kept.rows, kept.more end
+    local list, _, good = ST.changes(it.doc, ST.doc())
+    local rows, more = {}, 0
+    for _, r in ipairs((ST.condense(good and list or {}))) do
+      if #rows >= MAX_ROWS then
+        more = more + 1
+      else
+        local names = nil
+        if r.names then
+          names = {}
+          for i = 1, math.min(4, #r.names) do names[i] = r.names[i] end
+          names = clean(table.concat(names, ", ") .. (#r.names > 4 and (" and " .. (#r.names - 4) .. " more") or ""), 120)
+        end
+        rows[#rows + 1] = {label = clean(r.label, 80), from = r.from and clean(r.from, 40) or nil, to = clean(r.to, 40), names = names}
+      end
+    end
+    kept = {key = key, rows = rows, more = more}
+    return rows, more
+  end
+
+  -- The proposal the phone shows: the one that waits, else the one in use.
+  local function shown()
+    if S.pending then return S.pending, "waiting" end
+    local it = UI.inUse()
+    if it then return it, "inuse" end
+    return nil
+  end
+
+  local function revOf(it, status)
+    return table.concat({status == "waiting" and "w" or "u", it.id, tostring(it.hash16 or ""), ST.rev()}, "-")
+  end
+
+  local function item()
+    local it, status = shown()
+    if not it then return nil end
+    local out = {
+      id = it.id, rev = revOf(it, status), status = status, from = it.by == "prompt" and "claude" or "assistant",
+      title = clean(it.title, 80), summary = clean(it.summary, 600), live = ST.isActive(),
+    }
+    if status == "waiting" then
+      local _, _, drev = ST.call("draft")
+      out.stale = (U.num(drev) or 0) ~= (it.draftRev or 0)
+      out.changes, out.more = changes(it)
+    else
+      out.undo = UI.canUndo() and S.undo.id == it.id
+    end
+    return out
+  end
+
+  ---------------------------------------------------------------- the methods
+
+  function AI.phone.state()
+    if refused() then return {v = 1, can = "off"} end
+    local out = {v = 1, can = can()}
+    if out.can == "off" then return out end
+    UI.refresh()
+    if S.job then
+      out.job = {n = S.job.id, steps = steps()}
+    else
+      out.item = item()
+      local r = S.result
+      if r and not r.ok and r.reason ~= "cancelled" then out.error = clean(tostring(r.reason), 24) end
+      if r and r.ok and not r.itemId and r.text ~= "" then out.said = clean(r.text, 300) end
+    end
+    return out
+  end
+
+  local CODE = {gesture = "failed", ["in-match"] = "in_match", ["not-host"] = "not_host", busy = "busy", ["no-backend"] = "setup",
+    ["no-key"] = "setup", ["not-allowed"] = "off", unavailable = "off", invalid = "empty", ["too-long"] = "too_long",
+    conflict = "conflict", ["not-pending"] = "changed"}
+
+  local function answer(ok, why)
+    if ok then return {ok = true, code = "ok"} end
+    return {ok = false, code = CODE[why] or "failed"}
+  end
+  local function no(code) return {ok = false, code = code} end
+
+  -- The gate of the three changing methods; nil when they may go on.
+  local function gate()
+    local why = refused() or (can() == "off" and "off") or nil
+    if why then return no(why) end
+    UI.refresh()
+    return nil
+  end
+
+  function AI.phone.ask(p)
+    local stop = gate()
+    if stop then return stop end
+    if S.job then return no("busy") end
+    local text = clean(p.text, MAX_TEXT)
+    if text == "" then return no("empty") end
+    local it, status = shown()
+    -- a new request replaces a proposal that waits, so the phone has to have shown that one
+    if status == "waiting" and p.seen ~= it.id then return no("changed") end
+    local follow = p.follow ~= nil
+    if follow and not (it and p.follow == revOf(it, status)) then return no("changed") end
+    return answer(UI.ask(text, follow, {item = follow and it or nil}))
+  end
+
+  function AI.phone.stop()
+    local stop = gate()
+    if stop then return stop end
+    UI.cancel()
+    return answer(true)
+  end
+
+  function AI.phone.decide(p)
+    local stop = gate()
+    if stop then return stop end
+    if S.job then return no("busy") end
+    local it, status = shown()
+    if not it or p.item ~= it.id or p.rev ~= revOf(it, status) then return no("changed") end
+    if status == "waiting" and p["do"] == "use" then return answer(UI.accept()) end
+    if status == "waiting" and p["do"] == "no" then return answer(UI.reject()) end
+    if status == "inuse" and p["do"] == "undo" then
+      if not (UI.canUndo() and S.undo.id == it.id) then return no("changed") end
+      return answer(UI.undo())
+    end
+    return no("changed")
+  end
+
+  if type(wum.web) == "table" and type(wum.web.phoneMethod) == "function" and type(wum.web.method) == "function" then
+    local function reg(register, name, fn, opts)
+      local ok, err = pcall(register, name, function(p)
+        local done, r = pcall(fn, type(p) == "table" and p or {})
+        if done then return r end
+        U.log("error", name, r)
+        return no("failed")
+      end, opts)
+      if not ok then U.log("warn", name, "not registered:", err) end
+    end
+    reg(wum.web.method, "ai.state", AI.phone.state)
+    reg(wum.web.phoneMethod, "ai.ask", AI.phone.ask, {ask = true})
+    reg(wum.web.phoneMethod, "ai.stop", AI.phone.stop)
+    reg(wum.web.phoneMethod, "ai.decide", AI.phone.decide)
+  end
 end
 
 -- ==== src/90_main.lua ====

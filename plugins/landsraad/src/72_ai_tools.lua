@@ -404,12 +404,21 @@ do
 
   local function setStatus(s) pcall(wum.rules.setStatus, s) end
 
+  -- The item a decision is about: the one named and no other (it may have been replaced since); with no id, the one
+  -- that waits.
+  local function decided(list, id)
+    if id ~= nil then return find(list, id) end
+    for i = #list, 1, -1 do
+      if list[i].status == "pending" then return list[i] end
+    end
+  end
+
   -- The host takes a pending proposal into the draft. Returns true, rev | false, code[, detail].
   function AI.accept(id, note)
     local g = gate()
     if g then return false, g.status end
     local list = items()
-    local it = find(list, id) or AI.pending()
+    local it = decided(list, id)
     if not it or it.status ~= "pending" then return false, "not-pending" end
     local ok, rev, hash = wum.rules.setDraft(clone(it.doc), {baseRev = it.draftRev})
     if not ok then return false, rev, hash end
@@ -427,7 +436,7 @@ do
     local g = gate()
     if g then return false, g.status end
     local list = items()
-    local it = find(list, id) or AI.pending()
+    local it = decided(list, id)
     if not it or it.status ~= "pending" then return false, "not-pending" end
     it.status, it.note = "rejected", U.trim(note or "", 280)
     saveItems(list)
@@ -762,7 +771,7 @@ do
     return {ok = true, status = "ok", deleted = args.id}
   end)
 
-  def("propose", true, function(args)
+  def("propose", true, function(args, ctx)
     local p = proposal()
     if not p.exists then return {ok = false, status = "no-proposal", message = "There is no proposal yet. Edit one with proposal_patch or proposal_set first."} end
     -- refused here, where the AI can still act on it, rather than at the host's Accept (the documented conflict)
@@ -780,8 +789,9 @@ do
     end
     local title, summary = U.trim(args.title, 80), U.trim(args.summary, 600)
     local entry = {id = id, title = title, summary = summary, doc = clone(p.doc), hash16 = hash, draftRev = p.draftRev, rev = p.rev,
-                   status = "pending", at = U.now()}
+                   status = "pending", at = U.now(), by = ctx.caller == "lobby-prompt" and "prompt" or "external"}
     if CFG.get("aiApply") == "direct" then
+      ST.doc()  -- what Undo goes back to, also when the panel was never opened
       local sok, rev, h2 = wum.rules.setDraft(clone(p.doc), {baseRev = p.draftRev})
       if not sok then
         if rev == "conflict" then

@@ -9,6 +9,8 @@
 - Phone players: **Add a Phone player** in the Teams tab makes a team that someone plays from their phone, on the PC you pick. It needs a Mentat plugin with phone play. The turn time becomes 120 s, and Landsraad says so.
 - A Phone player whose player is not in the lobby yet stays theirs and waits for them (it no longer moves to the host), and the Teams tab says so.
 - With Melange 0.21 a player who hosts or joins from their phone plays their own team from it: that needs no Phone player here, and adds no team.
+- AI from the host's phone (Melange 0.21): describe the match in the lobby, then use, change, decline or undo the proposal.
+- Fixed: a follow-up to Claude's proposal started over when you had rules of your own.
 - Two MCP tools, `roster_get` and `roster_set`.
 - Matches without Mentats, sides or takeover keep the same rules document as 1.2. On Melange 0.19 and 0.20 the Teams tab is unchanged.
 

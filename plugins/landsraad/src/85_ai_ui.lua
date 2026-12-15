@@ -40,6 +40,7 @@ do
     refining = false,     -- the box asks for a follow-up to the proposal
     sentBase = 0,         -- the highest proposal id when the job started
     undo = nil,           -- {id, depth, wasActive} after an Accept
+    used = nil,           -- {id, rev}: the proposal the host's rules come from, while the draft is still at that rev
     sheet = false,        -- the setup sheet is open although a backend works
     notice = nil,         -- {text, kind, at}
     pending = nil,        -- AI.pending(), refreshed on the bus
@@ -225,7 +226,17 @@ do
     return S.lastItem
   end
 
-  U.on("ai.sent", function() UI.refresh() end)
+  U.on("ai.sent", function(it)
+    -- applied at once (aiApply=direct) with no job of ours running: another tool's. Its card shows, with Undo (a job's
+    -- own one is taken care of when the job ends)
+    if type(it) == "table" and it.status == "applied" and not S.job then
+      ST.sync()
+      S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = ST.isActive()}
+      S.used = {id = it.id, rev = ST.rev()}
+      S.result, S.shownId = nil, it.id
+    end
+    UI.refresh()
+  end)
   U.on("ai.proposal", function() S.card = nil end)
 
   local function setStatus(v)
@@ -334,6 +345,7 @@ do
     if it and it.status == "applied" then
       ST.sync()
       S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = true}
+      S.used = {id = it.id, rev = ST.rev()}
     end
     local text
     if res.ok then
@@ -383,7 +395,9 @@ do
 
   local function refinePrompt(text, item, reset, rev, drev)
     local parts = {"Refine the previous proposal."}
-    if item then
+    if item and (item.status == "accepted" or item.status == "applied") then
+      parts[#parts + 1] = string.format("The host took proposal %d (\"%s\") and wants it changed.", item.id or 0, U.trim(item.title or "", 80))
+    elseif item then
       parts[#parts + 1] = string.format("The host did not accept proposal %d (\"%s\")%s.", item.id or 0, U.trim(item.title or "", 80),
         (item.status == "rejected" or item.status == "pending") and "" or (" (status " .. tostring(item.status) .. ")"))
     end
@@ -400,8 +414,10 @@ do
     return table.concat(parts, " ")
   end
 
-  -- Starts a job from the box. Returns true, or false and a reason. Call it from a click only.
-  function UI.ask(text, refine)
+  -- Starts a job from the box, or from the host's phone (phone = {item = the proposal it is about}; what is being typed
+  -- here stays). Returns true, or false and a reason. Call it from a click, or from the phone's request, only: Melange
+  -- refuses any other.
+  function UI.ask(text, refine, phone)
     text = U.trim(text or box.text, MAX_PROMPT)
     if S.job then return false, "busy" end
     if text == "" then
@@ -412,12 +428,12 @@ do
       notice(ERR.unavailable, "error")
       return false, "unavailable"
     end
-    local item = S.pending or S.lastItem
+    local item = phone and phone.item or S.pending or S.lastItem
     local reset = false
     local prompt = text
     if refine then
       local p = AI.proposal()
-      local _, drev = ST.call("draft")
+      local _, _, drev = ST.call("draft")   -- pcall's true, the document, its rev
       reset = p.exists and (U.num(drev) or 0) ~= (p.draftRev or 0)
       prompt = refinePrompt(text, item, reset, p.rev, U.num(drev))
     end
@@ -441,7 +457,7 @@ do
     S.job = {id = id, prompt = text, steps = 0, refine = refine, at = now()}
     S.sentBase, S.result, S.rows, S.undo, S.shownId = base, nil, {}, nil, nil
     S.refining, S.notice, S.sheet = false, nil, false
-    box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0
+    if not phone then box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0 end
     setStatus("drafting")
     UI.refresh()
     return true
@@ -461,6 +477,7 @@ do
     local it = S.pending
     if not it or S.job then return false end
     local wasActive = ST.isActive()
+    ST.doc()  -- with a panel that was never opened the host's rules are not read yet: they are what Undo goes back to
     local ok, a = AI.accept(it.id, "")
     if not ok then
       local code = tostring(a)
@@ -475,6 +492,7 @@ do
     ST.sync()
     if not wasActive then ST.setActive(true) end
     S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = wasActive}
+    S.used = {id = it.id, rev = ST.rev()}
     S.shownId = it.id
     UI.refresh()
     notice(wasActive and "Applied: the lobby has the new rules." or "Applied, and Use these rules is now on.")
@@ -515,6 +533,16 @@ do
     S.notice = nil
     -- called from a click handled in the middle of a frame: the box was drawn before it, so say so
     if W.focusText(box) then box.drawn = true end
+  end
+
+  -- The proposal the host's rules come from, while nothing has changed them since; nil otherwise.
+  function UI.inUse()
+    local u = S.used
+    if not u or ST.rev() ~= u.rev then return nil end
+    for _, it in ipairs(AI.sent()) do
+      if it.id == u.id then return it end
+    end
+    return nil
   end
 
   function UI.dismiss()
