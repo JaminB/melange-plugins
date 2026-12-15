@@ -32,7 +32,7 @@ local function match(phone)
       return (y0 - y) / (y0 - y1), 0, 1, 0
     end
   end)
-  g.mock, g.ns = mock, ns
+  g.wum, g.mock, g.ns = wum, mock, ns
   function g.frames(n)
     for _ = 1, n do
       g.inFrame = 0
@@ -90,6 +90,33 @@ do
 
   g.mock.emit("melange.match.end", {})
   check(g.read().ready == false, "forgotten with the match")
+end
+
+do -- rows left uncommitted by one match do not reach the next map
+  local g = match(true)
+  local high = 840
+  local of = g.wum.game.match
+  g.wum.game.match = function()
+    local m = of()
+    m.landMax.z = high
+    return m
+  end
+  g.frames(600)
+  g.holes[#g.holes + 1] = {x = 205, z = 705, r = 100, y = 20}
+  g.mock.emit("Land.NewShape", {radius = 100, pos = {205, 100, 705}})
+  for _ = 1, 60 do
+    g.frames(1)
+    if g.inFrame > 64 then break end     -- the patch has begun, and is not done
+  end
+  g.mock.emit("melange.match.end", {})
+  high = 420
+  g.frames(600)
+  local r = g.read()
+  check(r.ready and r.rows == 42, "a smaller map after")
+  g.holes[#g.holes + 1] = {x = 205, z = 205, r = 40, y = 20}
+  g.mock.emit("Land.NewShape", {radius = 40, pos = {205, 100, 205}})
+  g.frames(50)
+  check(#g.mock.faults == 0 and g.read({map = r.map, have = r.rev}).data ~= nil, "and it follows its land: " .. tostring(g.mock.faults[1]))
 end
 
 H.finish("terrain")

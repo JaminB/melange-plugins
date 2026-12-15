@@ -920,6 +920,41 @@ do
   r = result(g)
   check(g.me.pos.x <= 91 and g.me.pos.x > 60 and not r.stops[1] and r.reason == "unreachable", "stops short of the mine: " .. g.me.pos.x)
 
+  -- a later shot of a phone's gun goes elsewhere only when its target is gone
+  for _, dies in ipairs{false, true} do
+    g = phone()
+    g.after = "play"
+    g.plans = {function(o)
+      if o.force.target then
+        if #g.specs > 1 then return {kind = "skip", ranked = {}} end      -- no second shot at it from here
+        return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan"}
+      end
+      return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan", target = {id = "w1", slot = 1}}
+    end}
+    g.mock.worms[3] = {slot = 1, team = 0, alive = true, health = 100, pos = {x = 90, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}}
+    g.onFire = function()
+      if dies then
+        for _, w in ipairs(g.mock.worms) do
+          if w.slot == 0 then w.alive = false end
+        end
+      end
+    end
+    order(g, "kWeaponShotgun")
+    g.frame(600)
+    g.ok("second shot")
+    check(g.fired == (dies and 2 or 1), "another target only for a dead one: " .. tostring(g.fired) .. " " .. tostring(dies))
+  end
+
+  -- the worm dies between a gun's shots: the first was fired, and the result says so
+  g = phone()
+  g.after = "play"
+  g.plans = {function() return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan"} end}
+  g.onFire = function() g.me.alive = false end
+  order(g, "kWeaponShotgun")
+  g.ok("died mid-gun")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponShotgun" and r.reason == "turn_ended", "fired, then over: " .. tostring(r.fired))
+
   -- an AI team that is no phone's plays as before, with its own walk
   g = game()
   g.plans = {attack()}

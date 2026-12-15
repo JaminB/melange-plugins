@@ -172,6 +172,16 @@ do
   check(s.team == nil and not s.yours, "no controller here")
 end
 
+-- a fallback turn is the game AI's: nothing is taken from the phone, and the turn is told as not yours
+do
+  local g = match()
+  local T = g.turn(1, 2, {fallback = true})
+  local s = g.call("state")
+  check(s.team == 2 and not s.yours and s.phase == "waiting", "a fallback turn: " .. tostring(s.phase))
+  check(is(g.call("answer", {turn = T.key, level = 3}), false, "not_your_turn"), "no answer to it")
+  check(g.published("turn") and g.published("turn").turn == T.key, "and it is published")
+end
+
 -- online every computer's team reads as not local: `pilot` names this machine's, before its first turn too
 do
   for _, here in ipairs{true, false} do

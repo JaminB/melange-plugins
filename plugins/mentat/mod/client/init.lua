@@ -5748,7 +5748,8 @@ do
   function REMOTE.finish(T)
     if not T.phone or T.finished then return end
     T.finished = true
-    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = T.fired ~= nil, weapon = T.fired or T.want,
+    local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
+    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = fired ~= nil, weapon = fired or T.want,
       reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
     -- what the walk brought in: only what the player saw happen
     local haul = T.haul
@@ -5781,7 +5782,9 @@ do
     local n = e.ai and e.team and note(e.team)
     if n and n.persona == REMOTE.PERSONA then
       if e.pilot then
-        cur.yours, cur.phase, phone = true, "ordering", e.team
+        phone = e.team
+        -- (a fallback turn is played by the game's own AI: nothing of the phone's is taken)
+        if not e.fallback then cur.yours, cur.phase = true, "ordering" end
       elseif not e.fallback then
         others[e.team] = true
       end
@@ -5833,8 +5836,9 @@ do
   local cursor              -- the next cell of the going-round pass, from 0
   local patches = {}        -- {due, i0, i1, j0, j1, i, j}
   local frame, maps, changed = 0, 0, false
+  local dirty = {}          -- rows (from 1) to encode and stamp
 
-  local function reset() grid, cursor, patches, changed = nil, 0, {}, false end
+  local function reset() grid, cursor, patches, changed, dirty = nil, 0, {}, false, {} end
 
   -- One row of bytes as base64.
   local function encode(row)
@@ -5888,7 +5892,6 @@ do
     return true
   end
 
-  local dirty = {}          -- rows (from 1) to encode and stamp
   local function commit()
     if not changed then return end
     changed = false
@@ -6291,7 +6294,11 @@ do
       end)
       if phase() ~= "play" then return end
       -- (a phone's second shot goes elsewhere only when its target is gone, and then only where it hurts none of its own)
-      local p = again(T, plan) or again(T, plan, true)
+      local p = again(T, plan)
+      if not p then
+        local w = T.phone and plan.target and REMOTE.enemies(T.team)[plan.target.slot]
+        if not (w and w.health > 0) then p = again(T, plan, true) end
+      end
       if not p or not shot(T, p, W) then return end
     end
   end
@@ -6467,9 +6474,10 @@ do
   -- One shot tried: true once the press was made (or the turn takes no more).
   local function attempt(T, plan)
     if not plan or plan.kind ~= "attack" then return false end
-    T.pressed = false
+    T.pressed, T.shooting = false, plan.item   -- should the turn end inside follow, REMOTE.finish tells the press by these
     tell(T, plan)
     local done, why = follow(T, plan)
+    T.shooting = nil
     if done and T.pressed then
       T.fired = plan.item
     elseif not done then

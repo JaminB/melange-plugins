@@ -21,8 +21,9 @@ do
   local cursor              -- the next cell of the going-round pass, from 0
   local patches = {}        -- {due, i0, i1, j0, j1, i, j}
   local frame, maps, changed = 0, 0, false
+  local dirty = {}          -- rows (from 1) to encode and stamp
 
-  local function reset() grid, cursor, patches, changed = nil, 0, {}, false end
+  local function reset() grid, cursor, patches, changed, dirty = nil, 0, {}, false, {} end
 
   -- One row of bytes as base64.
   local function encode(row)
@@ -76,7 +77,6 @@ do
     return true
   end
 
-  local dirty = {}          -- rows (from 1) to encode and stamp
   local function commit()
     if not changed then return end
     changed = false

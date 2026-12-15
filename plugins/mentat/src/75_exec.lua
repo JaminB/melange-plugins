@@ -286,7 +286,11 @@ do
       end)
       if phase() ~= "play" then return end
       -- (a phone's second shot goes elsewhere only when its target is gone, and then only where it hurts none of its own)
-      local p = again(T, plan) or again(T, plan, true)
+      local p = again(T, plan)
+      if not p then
+        local w = T.phone and plan.target and REMOTE.enemies(T.team)[plan.target.slot]
+        if not (w and w.health > 0) then p = again(T, plan, true) end
+      end
       if not p or not shot(T, p, W) then return end
     end
   end
@@ -462,9 +466,10 @@ do
   -- One shot tried: true once the press was made (or the turn takes no more).
   local function attempt(T, plan)
     if not plan or plan.kind ~= "attack" then return false end
-    T.pressed = false
+    T.pressed, T.shooting = false, plan.item   -- should the turn end inside follow, REMOTE.finish tells the press by these
     tell(T, plan)
     local done, why = follow(T, plan)
+    T.shooting = nil
     if done and T.pressed then
       T.fired = plan.item
     elseif not done then

@@ -359,7 +359,8 @@ do
   function REMOTE.finish(T)
     if not T.phone or T.finished then return end
     T.finished = true
-    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = T.fired ~= nil, weapon = T.fired or T.want,
+    local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
+    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = fired ~= nil, weapon = fired or T.want,
       reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
     -- what the walk brought in: only what the player saw happen
     local haul = T.haul
@@ -392,7 +393,9 @@ do
     local n = e.ai and e.team and note(e.team)
     if n and n.persona == REMOTE.PERSONA then
       if e.pilot then
-        cur.yours, cur.phase, phone = true, "ordering", e.team
+        phone = e.team
+        -- (a fallback turn is played by the game's own AI: nothing of the phone's is taken)
+        if not e.fallback then cur.yours, cur.phase = true, "ordering" end
       elseif not e.fallback then
         others[e.team] = true
       end
