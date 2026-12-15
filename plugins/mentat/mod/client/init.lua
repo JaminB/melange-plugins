@@ -4514,6 +4514,9 @@ do
     return ctx
   end
 
+  -- The items the search would consider for this world and level (the static arsenal check: tools/tests/test_arsenal_cover.lua).
+  function PLAN.items(world, o) return items(context(world, o)) end
+
   function PLAN.decide(world, o)
     local stage = {start = o.now and o.now() or world.now and world.now()}
     world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
