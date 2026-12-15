@@ -203,7 +203,7 @@ function M.install(mock, wum)
       end
     end
     if #ai > 0 and r.noBrain then bad("teams.ai", "ai_unavailable", "no brain mod") end
-    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1}
+    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1, seat = 1}
     for i, a in ipairs(ai) do
       local p = "teams.ai[" .. (i - 1) .. "]"
       local function int(k, lo, hi, need)

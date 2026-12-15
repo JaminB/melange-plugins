@@ -68,7 +68,8 @@ do
     return type(t) == "table" and (t.ai ~= nil or t.sides ~= nil or t.max ~= nil or t.takeover ~= nil)
   end
 
-  -- The Mentats of a document (the live array, {} when none or when this core has no AI teams).
+  -- The Mentats of a document ({} when none or when this core has no AI teams). That is the live array, unless seats had
+  -- to be left out: then a second value maps each place in the list to its index in teams.ai, which the edits take.
   function R.ai(doc)
     local t = type(doc) == "table" and doc.teams
     if not R.visible() or type(t) ~= "table" or type(t.ai) ~= "table" then return {} end
@@ -76,9 +77,13 @@ do
     -- team: it is no Mentat of the roster. Drafts have none, so there the live array comes back.
     for _, a in ipairs(t.ai) do
       if a.seat then
-        local out = {}
-        for _, x in ipairs(t.ai) do if not x.seat then out[#out + 1] = x end end
-        return out
+        local out, at = {}, {}
+        for i, x in ipairs(t.ai) do
+          if not x.seat then
+            out[#out + 1], at[#out + 1] = x, i
+          end
+        end
+        return out, at
       end
     end
     return t.ai
@@ -1289,7 +1294,7 @@ do
   function R.items(items, row, q, doc)
     if not R.visible() then return end
     local ro = ST.readonly()
-    local ai = R.ai(doc)
+    local ai, at = R.ai(doc)
     local humans, online = R.humans()
     local shown = #items
     local function section(title, sub, button) items[#items + 1] = {kind = "section", title = title, sub = sub, button = button} end
@@ -1316,7 +1321,8 @@ do
     for _, req in ipairs(R.pending()) do
       r{id = "teams.q", label = req.member.name .. " asks for a Mentat", help = R.askText(req), req = req, draw = drawRequest}
     end
-    for i, a in ipairs(ai) do
+    for n, a in ipairs(ai) do
+      local i = at and at[n] or n
       r{id = "teams.m" .. i, label = a.name, help = R.isPhone(a) and "Phone player" or "Mentat", mentat = a, index = i, draw = drawMentat}
     end
     if not ro and R.phoneReady() then
@@ -1439,8 +1445,9 @@ do
     for i, l in ipairs(R.levels()) do levels[i] = {level = l.level, label = l.label} end
     for i, p in ipairs(R.personas()) do personas[i] = p.id end
     local t = type(doc) == "table" and type(doc.teams) == "table" and doc.teams or {}
-    for i, a in ipairs(R.ai(doc)) do
-      mentats[i] = {name = a.name, level = a.level, persona = a.persona, worms = a.worms, owner = a.owner, side = sideText(doc, {ai = i}),
+    local ai, at = R.ai(doc)
+    for i, a in ipairs(ai) do
+      mentats[i] = {name = a.name, level = a.level, persona = a.persona, worms = a.worms, owner = a.owner, side = sideText(doc, {ai = at and at[i] or i}),
         phone = R.isPhone(a) or nil}
     end
     local _, groups = R.teams(doc)

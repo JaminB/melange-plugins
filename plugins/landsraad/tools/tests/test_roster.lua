@@ -435,4 +435,21 @@ do
   check(#R.ai(seat) == 0 and #R.teams(seat) == 1, "a seat adds no team")
 end
 
+-- 13. a seat ahead of the Mentats (a hand-written document): a row edits and reports its own entry, not the seat's
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {spawns = "safe", sides = {{1}}, ai = {
+    {name = "Phone 1", persona = "companion", level = 1, seed = 1, worms = 4, seat = true},
+    {name = "Stilgar", persona = "smuggler", level = 3, seed = 2, worms = 4, side = 1}}}}
+  local ok, why, problems = ns.ST.commit(doc, "Seat first")
+  check(ok, "committed: " .. tostring(why) .. " " .. dump(problems))
+  check(R.describe(doc).mentats[1].side == "With Team 1", "described: " .. R.describe(doc).mentats[1].side)
+  openTab(mock, ns)
+  check(press(mock, "teams.m2.remove"), "Remove")
+  local ai = ns.ST.doc().teams.ai
+  check(#ai == 1 and ai[1].seat == true, "the Mentat went, the seat stayed")
+  H.noErrors(mock, "seat first")
+end
+
 H.finish("test_roster")
