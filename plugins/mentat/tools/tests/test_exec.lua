@@ -27,6 +27,7 @@ local function game(opt)
     w.game.turn = function() return {index = g.index, team = 2, worm = 8, phase = g.phase, ai = true} end
     w.game.match = function()
       if not opt.turnMs then return {turnMs = 30000, turnMsLeft = 25000} end
+      if opt.noClock and g.playAt then return {turnMs = opt.turnMs, turnMsLeft = 0} end
       -- a clock that runs from the start of play, and shows the last turn's rest until then
       return {turnMs = opt.turnMs, turnMsLeft = g.playAt and opt.turnMs - (g.tick - g.playAt) * 20 or 1000}
     end
@@ -699,6 +700,26 @@ do
   check(spec.level == 1 and spec.force.weapon == "kWeaponBazooka" and spec.force.target == 1, "bazooka, the nearest")
   r = result(g)
   check(g.names() == "select aim fire" and r.fired and r.reason == "no_answer" and r.arrived and r.level == 1, "never: " .. g.names())
+
+  -- a turn whose clock never runs: there is still time to answer, to walk and to shoot, inside the 20 s it lasts
+  g = phone{noClock = true}
+  g.turn(3)
+  g.frame(300)
+  check(#g.calls == 0 and g.call("state", {}).phase == "ordering", "no clock: still waiting")
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0})
+  check(g.call("answer", {turn = key, level = 6}).ok, "no clock: the answer is taken")
+  g.frame(600)
+  g.ok("no clock")
+  r = result(g)
+  check(r.fired and r.arrived and r.reason == "ok", "no clock: " .. tostring(r.reason))
+
+  g = phone{noClock = true}
+  g.turn(3)
+  g.frame(1000)
+  g.ok("no clock, never")
+  f = find(g, "fire")
+  check(f and (f.tick - g.playAt) * 20 < 20000 and result(g).reason == "no_answer", "no clock, never: " .. g.names())
 
   -- an answer and no order
   g = phone()

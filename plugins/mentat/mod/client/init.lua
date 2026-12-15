@@ -6459,7 +6459,13 @@ do
   local MOVE_MARGIN = 2500                -- and of a move only, which has nothing to do after it
   local LATE = 3000                       -- with less than this left nothing is searched: there is no time to fire it
 
-  local function left() return (wum.game.match() or {}).turnMsLeft or 0 end
+  local NOCLOCK = 18000                   -- a turn whose clock never starts (turnMsLeft 0 from play on) still ends, after 20 s
+  local NOCLOCK_LEFT = 8000               -- what of it is kept for the shot: the answer is waited for until then
+  local noClock                           -- when such a turn is taken to end; nil while the game's clock runs
+  local function left()
+    if noClock then return math.max(0, noClock - ms()) end
+    return (wum.game.match() or {}).turnMsLeft or 0
+  end
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
 
   local function nearest(T, enemies)
@@ -6590,7 +6596,7 @@ do
   end
 
   local function phone(T)
-    T.phone = true
+    T.phone, noClock = true, nil
     REMOTE.begin(T)
     local t0 = ms()
     -- what can be chosen is searched while the phone's player thinks
@@ -6605,6 +6611,7 @@ do
     -- the turn's clock is only true from here on
     local turnMs = (wum.game.match() or {}).turnMs or 0
     local stopAt = math.max(0, REMOTE.stopAt(turnMs) - REMOTE.GRACE)    -- a move tapped in time may still be coming
+    if turnMs > 0 and left() <= 0 then turnMs, stopAt, noClock = NOCLOCK, NOCLOCK_LEFT, T.start + NOCLOCK end
     local cap = ms() + (turnMs > 0 and turnMs or 120000) - stopAt + 2000
     local level
     repeat
