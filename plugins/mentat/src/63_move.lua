@@ -134,6 +134,15 @@ do
     end
   end
 
+  -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
+  function MOVE.safe(stance, from)
+    local mines, out = {}, {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do mines[#mines + 1] = e.pos end
+    for k, v in pairs(stance) do out[k] = v end
+    out.avoid, out.maxDrop = NAV.graph and keepClear(NAV.graph, mines, from), SAFE_DROP
+    return out
+  end
+
   -- The walk to o.stops[1], with o.stops[2..] still to come: up to three crates that are a small detour, then the stop. A list
   -- of stances, to be walked in order (empty: stay). o: {stops = {pos, ...}, budget (units left), maxMs (left for walking),
   -- direct (no detour)}.

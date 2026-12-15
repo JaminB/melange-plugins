@@ -86,6 +86,14 @@ do
       local t = wum.game.turn()
       started = t and (t.phase == "play" or t.phase == "retreat")
     end
+    -- A clock that never starts (REMOTE.playing): the helper takes REMOTE.stopAt off what is told here and takes an answer
+    -- by what remains, so while ordering that remainder is the time to EXEC's stand-in stop.
+    local own = started and cur.clock
+    if own then
+      local now = wum.game.tick() * 20
+      if cur.phase == "ordering" then return math.max(0, REMOTE.stopAt(m.turnMs or 0) + own.stop - now) end
+      return math.max(0, own.ends - now)
+    end
     return math.max(0, started and m.turnMsLeft or m.turnMs or 0)    -- the clock is stale until play starts
   end
 
@@ -338,9 +346,10 @@ do
     publishTurn()
   end
 
-  function REMOTE.playing()
+  -- clock: for a turn whose own never starts, {stop, ends}: when the player's time and the turn are taken to end (sim ms).
+  function REMOTE.playing(clock)
     if not cur then return end
-    cur.playing = true
+    cur.playing, cur.clock = true, clock
     publishTurn()
   end
 

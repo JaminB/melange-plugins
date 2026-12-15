@@ -3527,6 +3527,15 @@ do
     end
   end
 
+  -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
+  function MOVE.safe(stance, from)
+    local mines, out = {}, {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do mines[#mines + 1] = e.pos end
+    for k, v in pairs(stance) do out[k] = v end
+    out.avoid, out.maxDrop = NAV.graph and keepClear(NAV.graph, mines, from), SAFE_DROP
+    return out
+  end
+
   -- The walk to o.stops[1], with o.stops[2..] still to come: up to three crates that are a small detour, then the stop. A list
   -- of stances, to be walked in order (empty: stay). o: {stops = {pos, ...}, budget (units left), maxMs (left for walking),
   -- direct (no detour)}.
@@ -5475,6 +5484,14 @@ do
       local t = wum.game.turn()
       started = t and (t.phase == "play" or t.phase == "retreat")
     end
+    -- A clock that never starts (REMOTE.playing): the helper takes REMOTE.stopAt off what is told here and takes an answer
+    -- by what remains, so while ordering that remainder is the time to EXEC's stand-in stop.
+    local own = started and cur.clock
+    if own then
+      local now = wum.game.tick() * 20
+      if cur.phase == "ordering" then return math.max(0, REMOTE.stopAt(m.turnMs or 0) + own.stop - now) end
+      return math.max(0, own.ends - now)
+    end
     return math.max(0, started and m.turnMsLeft or m.turnMs or 0)    -- the clock is stale until play starts
   end
 
@@ -5727,9 +5744,10 @@ do
     publishTurn()
   end
 
-  function REMOTE.playing()
+  -- clock: for a turn whose own never starts, {stop, ends}: when the player's time and the turn are taken to end (sim ms).
+  function REMOTE.playing(clock)
     if not cur then return end
-    cur.playing = true
+    cur.playing, cur.clock = true, clock
     publishTurn()
   end
 
@@ -6343,6 +6361,7 @@ do
 
   local function run(T, retreat)
     if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
     local ok, why = EXEC.go(T, retreat, ms() + 12000)
     if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
   end
@@ -6607,11 +6626,12 @@ do
       frame()
     end
     T.start = ms()
-    REMOTE.playing()
     -- the turn's clock is only true from here on
     local turnMs = (wum.game.match() or {}).turnMs or 0
     local stopAt = math.max(0, REMOTE.stopAt(turnMs) - REMOTE.GRACE)    -- a move tapped in time may still be coming
     if turnMs > 0 and left() <= 0 then turnMs, stopAt, noClock = NOCLOCK, NOCLOCK_LEFT, T.start + NOCLOCK end
+    -- the phone is told of the stand-in clock: its player's stop is GRACE before the wait ends, as with a real one
+    REMOTE.playing(noClock and {stop = noClock - NOCLOCK_LEFT - REMOTE.GRACE, ends = noClock})
     local cap = ms() + (turnMs > 0 and turnMs or 120000) - stopAt + 2000
     local level
     repeat

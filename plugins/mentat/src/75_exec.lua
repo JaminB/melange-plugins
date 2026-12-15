@@ -335,6 +335,7 @@ do
 
   local function run(T, retreat)
     if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
     local ok, why = EXEC.go(T, retreat, ms() + 12000)
     if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
   end
@@ -599,11 +600,12 @@ do
       frame()
     end
     T.start = ms()
-    REMOTE.playing()
     -- the turn's clock is only true from here on
     local turnMs = (wum.game.match() or {}).turnMs or 0
     local stopAt = math.max(0, REMOTE.stopAt(turnMs) - REMOTE.GRACE)    -- a move tapped in time may still be coming
     if turnMs > 0 and left() <= 0 then turnMs, stopAt, noClock = NOCLOCK, NOCLOCK_LEFT, T.start + NOCLOCK end
+    -- the phone is told of the stand-in clock: its player's stop is GRACE before the wait ends, as with a real one
+    REMOTE.playing(noClock and {stop = noClock - NOCLOCK_LEFT - REMOTE.GRACE, ends = noClock})
     local cap = ms() + (turnMs > 0 and turnMs or 120000) - stopAt + 2000
     local level
     repeat

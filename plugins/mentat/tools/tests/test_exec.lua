@@ -706,6 +706,9 @@ do
   g.turn(3)
   g.frame(300)
   check(#g.calls == 0 and g.call("state", {}).phase == "ordering", "no clock: still waiting")
+  -- the helper takes 25 s off msLeft: what remains is the time to the stop, 6 s from the start of play
+  local told, past = g.call("state", {}).msLeft - 25000, (g.tick - g.playAt) * 20
+  check(math.abs(told - (6000 - past)) <= 100, "no clock: the phone is told the time to answer: " .. told .. " at " .. past)
   key = g.call("state", {}).turn
   g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0})
   check(g.call("answer", {turn = key, level = 6}).ok, "no clock: the answer is taken")
@@ -720,6 +723,18 @@ do
   g.ok("no clock, never")
   f = find(g, "fire")
   check(f and (f.tick - g.playAt) * 20 < 20000 and result(g).reason == "no_answer", "no clock, never: " .. g.names())
+
+  -- the retreat after the shot keeps off a mine too, at a level that would risk a fall
+  g = phone()
+  g.mines = {{pos = {x = 150, y = 50, z = 0}}}
+  g.plans = {attack{retreat = {id = "r", kind = "walk", pos = {x = 300, y = 50, z = 0}}}}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(1500)
+  g.ok("retreat by a mine")
+  check(find(g, "fire") and find(g, "hold") and g.me.pos.x > 40 and g.me.pos.x <= 91,
+    "the retreat stops short of the mine: " .. g.me.pos.x)
 
   -- an answer and no order
   g = phone()
