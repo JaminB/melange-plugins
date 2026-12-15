@@ -175,6 +175,7 @@ function M.install(mock, wum)
     {id = "sardaukar", label = "Sardaukar", teamNames = {"Iron Legion", "Grey Cohort"}},
     {id = "tactician", label = "Tactician", teamNames = {"Cold Calculus", "Quiet Ledger"}},
     {id = "smuggler", label = "Smuggler", teamNames = {"Night Cargo", "Dune Runners"}},
+    {id = "companion", label = "Phone", teamNames = {}},
     {id = "random", label = "Random", teamNames = {}},
     {id = "neutral", label = "Neutral", teamNames = {"Nobody"}, hidden = true}}}
   for i = 1, 6 do CATALOG.levels[i] = {level = i, label = i == 6 and "God" or ("CPU " .. i), god = i == 6} end
@@ -202,7 +203,7 @@ function M.install(mock, wum)
       end
     end
     if #ai > 0 and r.noBrain then bad("teams.ai", "ai_unavailable", "no brain mod") end
-    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1}
+    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1, seat = 1}
     for i, a in ipairs(ai) do
       local p = "teams.ai[" .. (i - 1) .. "]"
       local function int(k, lo, hi, need)

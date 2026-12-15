@@ -331,4 +331,157 @@ do
   H.noErrors(mock, "mcp")
 end
 
+-- 10. a Phone player, offline: one click, fixed values, the 120 s turn and what is said about it
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  local function turn() return ns.ST.fieldState("TurnTime").value end
+  local function told(text)
+    for _, l in ipairs(mock.logsOf("info")) do if l:find(text, 1, true) then return true end end
+    return false
+  end
+  openTab(mock, ns)
+  check(turn() == 45000, "the mode's turn")
+  check(press(mock, "teams.addphone"), "Add a Phone player")
+  local a = ns.ST.doc().teams.ai[1]
+  check(a.persona == "companion" and a.level == 1 and a.name == "Phone" and a.owner == nil and a.worms == 4, "the entry: " .. dump(a))
+  check(turn() == 120000 and wum.rules.validate(ns.ST.doc()) == true, "a 120 s turn")
+  mock.frame()
+  check(told("Turn time is now 120 s (it was 45 s)"), "said so")
+  ns.ST.undo()
+  check(ns.ST.doc().teams == nil and turn() == 45000, "one undo step takes both back")
+  ns.ST.redo()
+  mock.frames(5)
+  check(anywhere(mock, "open Connect phone") and anywhere(mock, "Phone player"), "how to connect")
+  check(anywhere(mock, "With 2 teams + 1 Phone player:"), "the preview")
+  for _, c in ipairs{"name", "level", "persona"} do check(not press(mock, "teams.m1." .. c), "no " .. c .. " picker") end
+  for _, c in ipairs{"level", "persona", "name"} do check(R.update(1, c, c == "level" and 6 or "smuggler") == false, c .. " is fixed") end
+  R.add{persona = "smuggler"}
+  check(R.update(2, "persona", "companion") == false, "a Mentat does not turn into one")
+  for _ = 1, 40 do
+    R.update(2, "persona", "random")
+    check(ns.ST.doc().teams.ai[2].persona ~= "companion", "Random never picks it")
+  end
+  for _, p in ipairs(R.personas()) do check(p.id ~= "companion", "not in the persona list") end
+  -- the host changes the turn: respected, said, and one button puts it back
+  ns.ST.setField("TurnTime", 60000)
+  check(turn() == 60000, "a manual change stays")
+  check(anywhere(mock, "Turn time is 60 s: Phone players are meant to have 120 s."), "said")
+  check(press(mock, "teams.phoneturn") and turn() == 120000, "put back")
+  -- another mode, a reset and a preset keep the Phone player's turn
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "reset") and turn() == 120000, "mode switch")
+  check(ns.ST.resetToMode() and turn() == 120000, "reset to the mode")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and ns.ST.loadBuiltin("quick") and turn() == 120000, "preset")
+  check(wum.rules.validate(ns.ST.doc()) == true, "still valid")
+  -- a turn the host chose stays through a mode switch that keeps changes, and through a saved preset
+  ns.ST.setField("TurnTime", 60000)
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "keep") and turn() == 60000, "kept changes keep the turn")
+  local saved = ns.ST.doc()
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and turn() == 120000, "back to 120 s")
+  wum.rules.presets.load = function() return saved, "Short turns" end
+  check(ns.ST.loadPreset("short-turns") and turn() == 60000, "a saved preset keeps its turn")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and turn() == 120000, "and a reset switch does not")
+  -- the roster tool offline keeps the player a Phone player waits for
+  local away = ns.U.copy(ns.ST.doc())
+  away.teams.ai[1].owner = key(B)
+  local nd = R.apply(away, {mentats = {{name = "Phone"}, {name = "House X", level = 5}}})
+  check(nd and nd.teams.ai[1].owner == key(B) and nd.teams.ai[2].owner == nil, "offline apply keeps the owner")
+  -- a second one shares the phone
+  R.add{persona = "companion"}
+  check(ns.ST.doc().teams.ai[3].name == "Phone 2", "names differ")
+  check(anywhere(mock, "share one phone"), "said")
+  H.noErrors(mock, "phone offline")
+end
+
+-- 11. in a lobby the host picks whose PC; a peer cannot ask for one; the MCP side keeps it
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  openTab(mock, ns)
+  check(press(mock, "teams.addphone") and ns.ST.doc().teams == nil, "the button asks whose PC")
+  mock.click(3, 3)
+  mock.frames(40)
+  check(R.add{persona = "companion", owner = key(B)}, "on Player2's PC")
+  check(ns.ST.doc().teams.ai[1].owner == key(B), "owned by Player2")
+  check(anywhere(mock, "on Player2's PC, open Connect phone"), "told where")
+  mock.channel.presences[B] = {ai = {{3, 1, "companion", 4, 0}}}
+  mock.frames(120)
+  check(#R.pending() == 0, "requests do not carry Phone players")
+  local nd = R.apply(ns.ST.doc(), {mentats = {{name = "Phone", owner = "Player2"}}})
+  check(nd and nd.teams.ai[1].persona == "companion" and nd.teams.ai[1].level == 1, "kept by name alone")
+  local nd2, note = R.apply({format = FORMAT, mode = "vanilla/FE.Scheme.Standard"}, {mentats = {{persona = "companion", level = 6}}})
+  check(nd2 and nd2.teams.ai[1].level == 1 and nd2.scheme.TurnTime == 120000 and note:find("120 s", 1, true), "added by the tool: " .. tostring(note))
+  local d = R.describe(nd2)
+  check(d.phoneAvailable and d.mentats[1].phone, "described")
+  H.noErrors(mock, "phone lobby")
+end
+
+-- 12. a Phone player whose player is not in the lobby yet waits for them; Mentats of a player who is not there move on
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  lobby(mock, {A}, A, A)
+  mock.frames(120)
+  openTab(mock, ns)
+  local t = {ai = {{name = "Phone", persona = "companion", level = 1, worms = 4, owner = key(B)},
+    {name = "Stilgar", persona = "fremen", level = 3, worms = 4, owner = key(B)}}}
+  local moved = R.adopt(t)
+  check(t.ai[1].owner == key(B), "the Phone player stays its player's")
+  check(t.ai[2].owner == key(A) and #moved == 1 and moved[1] == "Stilgar", "the Mentat goes to the host")
+  -- also while no lobby is up yet: the draft is often set up before it
+  mock.lobby = nil
+  local humans = R.humans
+  R.humans = function() return {}, false end
+  R.adopt(t)
+  R.humans = humans
+  check(t.ai[1].owner == key(B) and t.ai[2].owner == nil, "offline too")
+  check(R.add{persona = "companion", owner = key(A)}, "one here")
+  local doc = ns.ST.doc()
+  doc.teams.ai[#doc.teams.ai + 1] = {name = "Away", persona = "companion", level = 1, seed = 1, worms = 4, owner = key(B)}
+  local said = table.concat(R.notes(doc), "\n")
+  check(said:find("Away: waiting for its player", 1, true), "said: " .. said)
+  -- a published document's seats are no Mentats of the roster
+  local seat = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard",
+    teams = {ai = {{name = "Phone 1", persona = "companion", level = 1, worms = 4, owner = key(A), seat = true}}}}
+  check(#R.ai(seat) == 0 and #R.teams(seat) == 1, "a seat adds no team")
+  -- the roster tool repeats it by name: it stays the absent player's, with or without that player's key
+  lobby(mock, {A}, A, A)
+  mock.frames(120)
+  for _, m in ipairs{{name = "Away"}, {name = "Away", owner = tostring(key(B))}, {name = "Away", persona = "companion"}} do
+    local nd, why = R.apply(doc, {mentats = {m, {name = "House X", level = 5}}})
+    check(nd and nd.teams.ai[1].owner == key(B) and nd.teams.ai[2].owner == key(A), "kept: " .. tostring(why))
+  end
+  local moved2 = R.apply(doc, {mentats = {{name = "Away", owner = tostring(key(A))}}})
+  check(moved2 and moved2.teams.ai[1].owner == key(A), "a given owner still moves it")
+  -- a stale pick of a player who has left adds nothing
+  local n = #ns.ST.doc().teams.ai
+  check(R.add{persona = "companion", owner = key(B)} == false and #ns.ST.doc().teams.ai == n, "gone from the lobby")
+  check(R.update(1, "owner", key(B)) == false and ns.ST.doc().teams.ai[1].owner == key(A), "nor moves one there")
+  -- a Mentat added after the host chose another turn leaves it alone; another Phone player brings 120 s back
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  ns.ST.setField("TurnTime", 60000)
+  check(R.add{owner = key(B)} and ns.ST.fieldState("TurnTime").value == 60000, "the host's turn stays")
+  check(R.add{persona = "companion", owner = key(A)} and ns.ST.fieldState("TurnTime").value == 120000, "a new Phone player")
+end
+
+-- 13. a seat ahead of the Mentats (a hand-written document): a row edits and reports its own entry, not the seat's
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  local doc = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard", teams = {spawns = "safe", sides = {{1}}, ai = {
+    {name = "Phone 1", persona = "companion", level = 1, seed = 1, worms = 4, seat = true},
+    {name = "Stilgar", persona = "smuggler", level = 3, seed = 2, worms = 4, side = 1}}}}
+  local ok, why, problems = ns.ST.commit(doc, "Seat first")
+  check(ok, "committed: " .. tostring(why) .. " " .. dump(problems))
+  check(R.describe(doc).mentats[1].side == "With Team 1", "described: " .. R.describe(doc).mentats[1].side)
+  openTab(mock, ns)
+  check(press(mock, "teams.m2.remove"), "Remove")
+  local ai = ns.ST.doc().teams.ai
+  check(#ai == 1 and ai[1].seat == true, "the Mentat went, the seat stayed")
+  H.noErrors(mock, "seat first")
+end
+
 H.finish("test_roster")
