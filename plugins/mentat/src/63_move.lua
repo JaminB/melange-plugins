@@ -121,17 +121,34 @@ do
 
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
 
-  -- The nodes a route keeps off. One that starts beside a mine may still walk away from it.
+  -- The nodes a route keeps off, and what one answer costs (NAV.reach's avoidLoad). One that starts beside a mine may still
+  -- walk away from it. It is asked for every way into a node, over and over: each node is worked out once, without a table
+  -- made for it.
   local function keepClear(g, mines, from)
-    if #mines == 0 then return nil end
-    return function(i)
-      local p = at(g, i)
-      for _, m in ipairs(mines) do
-        local d = flat(p, m)
-        if d < MINE and math.abs(p.y - m.y) < 60 and d < flat(from, m) - 1 then return true end
-      end
-      return false
+    local near = {}           -- {x, y, z, r^2}: a node within r is off
+    for _, m in ipairs(mines) do
+      local r = math.min(MINE, flat(from, m) - 1)
+      if r > 0 then near[#near + 1] = {m.x, m.y, m.z, r * r} end
     end
+    if #near == 0 then return nil end
+    local known = {}
+    return function(i)
+      local v = known[i]
+      if v ~= nil then return v end
+      local n = g.nodes[i]
+      local x, y, z = n[1], n[2], n[3]
+      v = false
+      for k = 1, #near do
+        local m = near[k]
+        local dx, dz = x - m[1], z - m[3]
+        if dx * dx + dz * dz < m[4] and math.abs(y - m[2]) < 60 then
+          v = true
+          break
+        end
+      end
+      known[i] = v
+      return v
+    end, 0.1 + 0.02 * #near
   end
 
   -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
@@ -153,10 +170,10 @@ do
     if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return {} end
     local start = NAV.nearest(g, me.pos, world.pause)
     if not start then return {} end
-    local avoid = keepClear(g, world.mines or {}, me.pos)
+    local avoid, avoidLoad = keepClear(g, world.mines or {}, me.pos)
     local function reach(node, dist, ms)
       local a = allowances(world, lv)
-      a.maxDist, a.maxMs, a.max, a.avoid, a.maxDrop = dist, ms, #g.nodes, avoid, SAFE_DROP
+      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP
       return NAV.reach(g, node, a, world.pause)
     end
     local function closest(R, pos)
@@ -164,7 +181,7 @@ do
       for i, node in ipairs(R.order) do
         local d = PHYS.dist(at(g, node), pos)
         if d < bestD then best, bestD = node, d end
-        if i % 60 == 0 then world.pause(1) end
+        if i % 20 == 0 then world.pause(1) end
       end
       return best
     end
@@ -202,7 +219,7 @@ do
     local function stance(R, node, cratePos)
       return {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
         path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = cur, cratePos = cratePos, limit = o.budget,
-        avoid = avoid, maxDrop = SAFE_DROP}
+        avoid = avoid, avoidLoad = avoidLoad, maxDrop = SAFE_DROP}
     end
     while all and not o.direct and #out < 3 do
       local list = {}
@@ -213,7 +230,7 @@ do
             local p = at(g, n)
             local d = flat(p, c.pos)
             if d < bestD and math.abs(p.y - c.pos.y) < 20 then node, bestD = n, d end
-            if i % 60 == 0 then world.pause(1) end
+            if i % 20 == 0 then world.pause(1) end
           end
           if node and here.dist[node] <= here.dist[goal] + DETOUR then list[#list + 1] = {ci = ci, node = node} end
         end

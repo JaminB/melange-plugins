@@ -262,6 +262,42 @@ do
   check(#t == 0 or t[#t].pos.y == 400, "stays up")
 end
 
+-- the walk to a phone's stops gives up the frame in time on the real maps, mines and all. Each slice of THINK is a call of its
+-- own with 500000 instructions; a walk search that ran over died, its walk was nothing, and the worm fired from where it stood
+-- (the tour asked whether each way into a node was beside a mine and charged nothing for it: up to 580000 in one slice).
+do
+  local PW = require("plan_world")
+  local ns = PW.plugin()
+  local most, tours, mined = 0, 0, 0
+  for _, i in ipairs{16, 19, 35, 45} do
+    local probe = PW.world(i)
+    local g, me = probe.nav, probe.me.pos
+    local function node(d)        -- the graph's node about d units away
+      local best, bestD
+      for _, n in ipairs(g.nodes) do
+        local dd = math.abs(math.sqrt((n[1] - me.x) ^ 2 + (n[3] - me.z) ^ 2) - d)
+        if not bestD or dd < bestD then best, bestD = n, dd end
+      end
+      return {x = best[1], y = best[2], z = best[3]}
+    end
+    if #probe.mines > 0 then mined = mined + 1 end
+    for _, stops in ipairs{{node(300)}, {node(200), node(400), node(600)}} do
+      local w = PW.world(i)
+      local t = PW.run(function()
+        return ns.MOVE.tour(w, ns.LEVELS.get(6), {stops = stops, budget = ns.REMOTE.walkLimit(6), maxMs = 40000})
+      end, function(co)
+        local n = 0
+        debug.sethook(co, function() if not PW.inLand then n = n + 1000 end most = math.max(most, n) end, "", 1000)
+      end)
+      tours = tours + 1
+      check(#t >= 1 and #t[#t].path > 0, "world " .. i .. ": a way towards the first stop")
+    end
+  end
+  check(mined >= 3, "the worlds have mines: " .. mined)
+  check(most < 250000, "a walk search's slice is well inside a call's 500000 instructions: " .. most)
+  print(string.format("walks: %d tours over recorded maps, at most %d instructions a slice", tours, most))
+end
+
 -- the options on a recorded world, and every listed pair is one the planner then plays
 do
   local PW = require("plan_world")

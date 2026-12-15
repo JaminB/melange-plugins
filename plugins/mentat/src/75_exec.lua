@@ -562,6 +562,7 @@ do
         if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
         local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct})
         while not job.done do frame() end
+        if not job.plan then U.log("warn", "remote: the way to stop " .. i .. " was not found (the search failed)") end
         local plan, cut = job.plan or {}, false
         for k, st in ipairs(plan) do
           if phase() ~= "play" or left() <= margin then break end

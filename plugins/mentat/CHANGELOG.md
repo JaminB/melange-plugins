@@ -13,3 +13,5 @@
 - Phone teams: a move tapped in time still counts when the phone link or a busy game delays it (Mentat waits 4 s past its stop).
 - Phone teams: up to 3 stops walked in order, with crates a small detour away picked up, and a move-only order that never fires.
   A phone's walk, and the retreat after its shot, keep off landmines, the water and drops that hurt, and the result says what was reached and picked up.
+- Phone teams: the walk to a phone's stops is searched in short slices on a map with landmines too, so it no longer runs out of
+  Melange's instruction budget (the worm then fired from where it stood and called its stop unreachable).

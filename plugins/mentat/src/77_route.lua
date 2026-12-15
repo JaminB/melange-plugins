@@ -304,7 +304,7 @@ do
       if not start then return false end
       local water = (wum.game.match() or {}).waterLevel or -1e9
       local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500, maxDist = stance.limit,
-        avoid = stance.avoid, maxDrop = stance.maxDrop}, pauser())
+        avoid = stance.avoid, avoidLoad = stance.avoidLoad, maxDrop = stance.maxDrop}, pauser())
       if not R.ms[stance.node] then return false end
       pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
       fromNode, i, stuck, best = start, 1, 0, nil
