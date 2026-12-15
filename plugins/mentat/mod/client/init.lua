@@ -1581,11 +1581,13 @@ do
   --   w.work    queries done so far, plus what w.did counts (a candidate)
   --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
   --   w.halt    nil, or a function: when it returns true a query raises PHYS.SPENT too (the plan's think-time deadline)
+  --   w.cut     nil, or a function: while it returns true a pause raises PHYS.SPENT (the ways to a place are worked out in time)
   --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
   --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
   function PHYS.queries(w, sweep, ray)
     w.work, w.load, w.slice = w.work or 0, 0, w.slice or K.slice
     function w.pause(n)
+      if w.cut and w.cut() then error(PHYS.SPENT, 0) end
       w.load = w.load + n
       if w.load >= w.slice and coroutine.isyieldable() then
         w.load = 0
@@ -3403,6 +3405,8 @@ do
   local PICK = 20        -- a crate is taken from this close
   local FLOOR = 8        -- a route stays this far over the water
 
+  MOVE.SHARE = 0.4      -- of the level's median think time, for the ways to a place while the plan's deadline is unknown
+
   local function allowances(world, lv)
     local jumps = MOVE.jumps ~= false
     return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR, hopMs = 2500}
@@ -3509,7 +3513,28 @@ do
   function MOVE.extra(fn) extras[#extras + 1] = fn end
   function MOVE.stances(world, lv)
     local out = MOVE.walk(world, lv)
-    for _, fn in ipairs(extras) do fn(world, lv, out) end
+    -- The anytime rule: a way to a place (rope, flight) is worked out only while there is time. It stops at the deadline less a
+    -- reserve for the shots, or, while the deadline is not known yet, at a share of the level's think time; what it has found stands.
+    local t0 = world.now and world.now()
+    local cap = world.now and math.max(400, MOVE.SHARE * 1000 * lv.pacing.thinkMedianSec)
+    local function cut()
+      local now = world.now()
+      local d = world.deadline
+      if d then return now >= d - 300 - 0.2 * (d - (world.t0 or t0)) end
+      return now - (world.t0 or t0) >= cap
+    end
+    for _, fn in ipairs(extras) do
+      local a, b = world.now and world.now(), world.work
+      world.cut = world.now and cut or nil
+      local ok, err = pcall(fn, world, lv, out)
+      world.cut = nil
+      if not ok and err ~= PHYS.SPENT then error(err, 0) end
+      if a then
+        world.extraMs = world.extraMs or {}
+        world.extraMs[#world.extraMs + 1] = string.format("%d/%d%s", world.now() - a, world.work - b, ok and "" or "cut")
+      end
+    end
+    world.walkMs = t0 and (world.now() - t0)
     return out
   end
   MOVE.provider = MOVE.stances
@@ -4189,6 +4214,7 @@ do
     world.halt = function() return best > 0 and late() end
     local list = pairsOf(ctx)
     ctx.pairs = #list
+    ctx.stage.pairs = world.now and world.now()
     local here = ctx.stances[1]
     for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
     world.pause(2)
@@ -4489,12 +4515,17 @@ do
   end
 
   function PLAN.decide(world, o)
+    local stage = {start = o.now and o.now() or world.now and world.now()}
     world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
     if world.now then world.t0 = world.t0 or world.now() end
     local ctx = prepare(world, o)
+    ctx.stage = stage
+    stage.prepared = world.now and world.now()
+    stage.workPrepared, stage.extraMs = world.work, world.extraMs
     local lv = ctx.lv
     local god = lv.search.threatCheck and ctx.shell ~= nil
     local found = search(ctx, god and GOD or 1)
+    stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
     local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
@@ -4509,6 +4540,8 @@ do
     else
       plan = fallback(ctx)
     end
+    stage.done = world.now and world.now()
+    plan.stage = stage
     plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
     plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
     plan.ranked = {}
@@ -4638,8 +4671,11 @@ do
 
   function THINK.waited(j, thinkMs)
     local over = math.max(0, (j.ms or ms() - j.t0) - thinkMs)
-    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms", j.o.level,
-      thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over))
+    local st, t0 = j.plan and j.plan.stage or {}, j.t0
+    local function at(k) return st[k] and st[k] - t0 or -1 end
+    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms, stages prepared %.0f pairs %.0f searched %.0f done %.0f, work at prepared %s, tried %s, extras %s",
+      j.o.level, thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over, at("prepared"), at("pairs"), at("searched"), at("done"),
+      tostring(st.workPrepared), tostring(j.plan and j.plan.tried), st.extraMs and table.concat(st.extraMs, " ") or "-"))
     return over
   end
 

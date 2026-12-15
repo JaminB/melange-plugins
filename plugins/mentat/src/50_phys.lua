@@ -103,11 +103,13 @@ do
   --   w.work    queries done so far, plus what w.did counts (a candidate)
   --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
   --   w.halt    nil, or a function: when it returns true a query raises PHYS.SPENT too (the plan's think-time deadline)
+  --   w.cut     nil, or a function: while it returns true a pause raises PHYS.SPENT (the ways to a place are worked out in time)
   --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
   --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
   function PHYS.queries(w, sweep, ray)
     w.work, w.load, w.slice = w.work or 0, 0, w.slice or K.slice
     function w.pause(n)
+      if w.cut and w.cut() then error(PHYS.SPENT, 0) end
       w.load = w.load + n
       if w.load >= w.slice and coroutine.isyieldable() then
         w.load = 0

@@ -200,6 +200,7 @@ do
     world.halt = function() return best > 0 and late() end
     local list = pairsOf(ctx)
     ctx.pairs = #list
+    ctx.stage.pairs = world.now and world.now()
     local here = ctx.stances[1]
     for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
     world.pause(2)
@@ -500,12 +501,17 @@ do
   end
 
   function PLAN.decide(world, o)
+    local stage = {start = o.now and o.now() or world.now and world.now()}
     world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
     if world.now then world.t0 = world.t0 or world.now() end
     local ctx = prepare(world, o)
+    ctx.stage = stage
+    stage.prepared = world.now and world.now()
+    stage.workPrepared, stage.extraMs = world.work, world.extraMs
     local lv = ctx.lv
     local god = lv.search.threatCheck and ctx.shell ~= nil
     local found = search(ctx, god and GOD or 1)
+    stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
     local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
@@ -520,6 +526,8 @@ do
     else
       plan = fallback(ctx)
     end
+    stage.done = world.now and world.now()
+    plan.stage = stage
     plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
     plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
     plan.ranked = {}

@@ -11,6 +11,8 @@ do
   local PICK = 20        -- a crate is taken from this close
   local FLOOR = 8        -- a route stays this far over the water
 
+  MOVE.SHARE = 0.4      -- of the level's median think time, for the ways to a place while the plan's deadline is unknown
+
   local function allowances(world, lv)
     local jumps = MOVE.jumps ~= false
     return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR, hopMs = 2500}
@@ -117,7 +119,28 @@ do
   function MOVE.extra(fn) extras[#extras + 1] = fn end
   function MOVE.stances(world, lv)
     local out = MOVE.walk(world, lv)
-    for _, fn in ipairs(extras) do fn(world, lv, out) end
+    -- The anytime rule: a way to a place (rope, flight) is worked out only while there is time. It stops at the deadline less a
+    -- reserve for the shots, or, while the deadline is not known yet, at a share of the level's think time; what it has found stands.
+    local t0 = world.now and world.now()
+    local cap = world.now and math.max(400, MOVE.SHARE * 1000 * lv.pacing.thinkMedianSec)
+    local function cut()
+      local now = world.now()
+      local d = world.deadline
+      if d then return now >= d - 300 - 0.2 * (d - (world.t0 or t0)) end
+      return now - (world.t0 or t0) >= cap
+    end
+    for _, fn in ipairs(extras) do
+      local a, b = world.now and world.now(), world.work
+      world.cut = world.now and cut or nil
+      local ok, err = pcall(fn, world, lv, out)
+      world.cut = nil
+      if not ok and err ~= PHYS.SPENT then error(err, 0) end
+      if a then
+        world.extraMs = world.extraMs or {}
+        world.extraMs[#world.extraMs + 1] = string.format("%d/%d%s", world.now() - a, world.work - b, ok and "" or "cut")
+      end
+    end
+    world.walkMs = t0 and (world.now() - t0)
     return out
   end
   MOVE.provider = MOVE.stances

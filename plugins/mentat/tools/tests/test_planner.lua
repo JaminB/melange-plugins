@@ -279,4 +279,30 @@ do
   check(not pcall(FAMILY.register, "test", {}), "a model without its functions is refused")
 end
 
+-- ------------------------------------------------------------ a way to a place that takes too long is cut at the deadline
+do
+  local spent = false
+  ns.MOVE.extra(function(world, lv, out)
+    if not world.slowExtra then return end
+    while true do
+      world.pause(1)           -- a long search of its own: it only stops when the pause says so
+      world.tick = world.tick + 1
+    end
+  end)
+  local function run(deadline)
+    local w
+    local p = PW.run(function()
+      w = PW.world(4, K)
+      w.slowExtra, w.tick = true, 0
+      return PLAN.decide(w, {level = 4, persona = "neutral", seed = 4, work = 3000, deadline = deadline, now = function() return w.tick end})
+    end)
+    return p, w
+  end
+  local p, w = run(5000)
+  check(w.tick >= 5000 - 300 - 0.2 * 5000 - 5 and w.tick <= 5000, "the extra stopped at the deadline less its reserve: " .. w.tick)
+  check(p.kind and p.stance, "and there is a plan")
+  local _, w2 = run(nil)
+  check(w2.tick > 0 and w2.tick <= 0.4 * 1000 * LEVELS.get(4).pacing.thinkMedianSec + 5, "with no deadline, at a share of the think time: " .. w2.tick)
+end
+
 H.finish("planner")

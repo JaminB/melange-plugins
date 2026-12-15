@@ -58,8 +58,11 @@ do
 
   function THINK.waited(j, thinkMs)
     local over = math.max(0, (j.ms or ms() - j.t0) - thinkMs)
-    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms", j.o.level,
-      thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over))
+    local st, t0 = j.plan and j.plan.stage or {}, j.t0
+    local function at(k) return st[k] and st[k] - t0 or -1 end
+    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms, stages prepared %.0f pairs %.0f searched %.0f done %.0f, work at prepared %s, tried %s, extras %s",
+      j.o.level, thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over, at("prepared"), at("pairs"), at("searched"), at("done"),
+      tostring(st.workPrepared), tostring(j.plan and j.plan.tried), st.extraMs and table.concat(st.extraMs, " ") or "-"))
     return over
   end
 
