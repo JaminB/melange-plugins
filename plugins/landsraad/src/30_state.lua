@@ -444,7 +444,7 @@ do
       return false, "not-loaded"
     end
     d.name = d.name or (type(name) == "string" and name) or slug
-    local done, why = ST.commit(d, "preset")
+    local done, why = ST.commit(d, "saved preset")
     if done then ST.preset = {slug = slug, name = d.name} end
     return done, why
   end

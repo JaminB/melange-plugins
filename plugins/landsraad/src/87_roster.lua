@@ -513,6 +513,15 @@ do
     return false, why
   end
 
+  -- An owner picker lists who was in the lobby when it opened: a Phone player would wait for one who has left since.
+  local GONE = "That player is no longer in the lobby"
+  local function inLobby(humans, ref)
+    for _, h in ipairs(humans) do
+      if h.ref == ref then return true end
+    end
+    return false
+  end
+
   -- Adds a Mentat: spec = {level, persona, worms, owner (a key; me by default), withOwner (on its owner's side), name}.
   function R.add(spec)
     if ST.readonly() then return false, "readonly" end
@@ -521,12 +530,7 @@ do
     if online then spec.owner = spec.owner or R.myKey() else spec.owner = nil end
     local why = R.refusal(spec.owner)
     if spec.persona == PHONE then
-      -- the picker lists who was in the lobby when it opened; a Phone player would wait for one who has left since
-      if online then
-        local here = false
-        for _, h in ipairs(humans) do here = here or h.ref == spec.owner end
-        if not here then why = "That player is no longer in the lobby" end
-      end
+      if online and not inLobby(humans, spec.owner) then why = GONE end
       if not R.phoneReady() then why = "A Phone player needs a newer Mentat plugin, switched on" end
     end
     if why then return refuse(why) end
@@ -577,6 +581,8 @@ do
       a.name = pickName(a.persona, t.ai, a.name)
     elseif field == "owner" then
       if v == a.owner then return true end
+      local humans, online = R.humans()
+      if online and not inLobby(humans, v) then return refuse(GONE) end
       local n = 0
       for _, o in ipairs(t.ai) do if o.owner == v then n = n + 1 end end
       if n >= R.perPlayer() then
@@ -644,9 +650,12 @@ do
   end
 
   -- Another mode, a reset or a preset brings its own turn time: a Phone player keeps theirs. No undo step of its own.
+  -- A turn time that the player's own changes carry over (a mode switch that keeps them, a saved preset) is left alone.
   U.on("state.changed", function(kind, label)
-    if kind ~= "commit" or (label ~= "mode" and label ~= "reset" and label ~= "preset") then return end
+    if kind ~= "commit" or (label ~= "mode" and label ~= "reset" and label ~= "preset" and label ~= "saved preset") then return end
     local nd = U.copy(ST.doc())
+    local own = type(nd.scheme) == "table" and nd.scheme.TurnTime
+    if own and (label == "mode" or label == "saved preset") then return end
     local told = R.phoneTurn(nd)
     if not told then return end
     local m = ST.mode(nd.mode)
@@ -1403,7 +1412,7 @@ do
         if pid == nil or pid == PHONE then
           for _, o in ipairs(old) do if o.name == m.name and R.isPhone(o) then pid, was = PHONE, o end end
         end
-        local owner = nil
+        local owner = was and was.owner or nil
         if online then
           owner = was and was.owner or R.myKey()
           if m.owner ~= nil then

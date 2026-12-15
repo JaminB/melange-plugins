@@ -373,6 +373,19 @@ do
   check(ns.ST.resetToMode() and turn() == 120000, "reset to the mode")
   check(ns.ST.rebase("sandtide/sandworms", "reset") and ns.ST.loadBuiltin("quick") and turn() == 120000, "preset")
   check(wum.rules.validate(ns.ST.doc()) == true, "still valid")
+  -- a turn the host chose stays through a mode switch that keeps changes, and through a saved preset
+  ns.ST.setField("TurnTime", 60000)
+  check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "keep") and turn() == 60000, "kept changes keep the turn")
+  local saved = ns.ST.doc()
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and turn() == 120000, "back to 120 s")
+  wum.rules.presets.load = function() return saved, "Short turns" end
+  check(ns.ST.loadPreset("short-turns") and turn() == 60000, "a saved preset keeps its turn")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and turn() == 120000, "and a reset switch does not")
+  -- the roster tool offline keeps the player a Phone player waits for
+  local away = ns.U.copy(ns.ST.doc())
+  away.teams.ai[1].owner = key(B)
+  local nd = R.apply(away, {mentats = {{name = "Phone"}, {name = "House X", level = 5}}})
+  check(nd and nd.teams.ai[1].owner == key(B) and nd.teams.ai[2].owner == nil, "offline apply keeps the owner")
   -- a second one shares the phone
   R.add{persona = "companion"}
   check(ns.ST.doc().teams.ai[3].name == "Phone 2", "names differ")
@@ -445,6 +458,7 @@ do
   -- a stale pick of a player who has left adds nothing
   local n = #ns.ST.doc().teams.ai
   check(R.add{persona = "companion", owner = key(B)} == false and #ns.ST.doc().teams.ai == n, "gone from the lobby")
+  check(R.update(1, "owner", key(B)) == false and ns.ST.doc().teams.ai[1].owner == key(A), "nor moves one there")
   -- a Mentat added after the host chose another turn leaves it alone; another Phone player brings 120 s back
   lobby(mock, {A, B}, A, A)
   mock.frames(120)
