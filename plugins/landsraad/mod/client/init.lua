@@ -8315,10 +8315,18 @@ do
   function R.add(spec)
     if ST.readonly() then return false, "readonly" end
     spec = U.copy(spec or {})
-    local _, online = R.humans()
+    local humans, online = R.humans()
     if online then spec.owner = spec.owner or R.myKey() else spec.owner = nil end
     local why = R.refusal(spec.owner)
-    if spec.persona == PHONE and not R.phoneReady() then why = "A Phone player needs a newer Mentat plugin, switched on" end
+    if spec.persona == PHONE then
+      -- the picker lists who was in the lobby when it opened; a Phone player would wait for one who has left since
+      if online then
+        local here = false
+        for _, h in ipairs(humans) do here = here or h.ref == spec.owner end
+        if not here then why = "That player is no longer in the lobby" end
+      end
+      if not R.phoneReady() then why = "A Phone player needs a newer Mentat plugin, switched on" end
+    end
     if why then return refuse(why) end
     local nd, t = begin()
     t.ai = type(t.ai) == "table" and t.ai or {}
@@ -8335,7 +8343,8 @@ do
       end
       storeSides(t, teams)
     end
-    local told = R.phoneTurn(nd)
+    -- only a new Phone player: the host may have set another turn time since the last one
+    local told = R.isPhone(e) and R.phoneTurn(nd) or nil
     local ok, code = commit(nd, (R.isPhone(e) and "Phone player " or "Mentat ") .. e.name)
     if ok then tellTurn(told) end
     return ok, code
@@ -9187,22 +9196,22 @@ do
       local old = type(t.ai) == "table" and t.ai or {}
       local ai, per = {}, {}
       for i, m in ipairs(spec.mentats) do
+        local pid, was = m.persona, nil
+        -- a Phone player repeated by name stays one, and stays its player's even while they are out of the lobby
+        if pid == nil or pid == PHONE then
+          for _, o in ipairs(old) do if o.name == m.name and R.isPhone(o) then pid, was = PHONE, o end end
+        end
         local owner = nil
         if online then
-          owner = R.myKey()
+          owner = was and was.owner or R.myKey()
           if m.owner ~= nil then
-            owner = refOf(m.owner)
+            owner = was and was.owner and tostring(was.owner) == tostring(m.owner) and was.owner or refOf(m.owner)
             if not owner then return nil, "mentats[" .. i .. "]: no player '" .. tostring(m.owner) .. "' in the lobby" end
           end
           if owner then
             per[owner] = (per[owner] or 0) + 1
             if per[owner] > R.perPlayer() then return nil, string.format("%s would run %d Mentats; the host allows %d per player", R.nameOf(owner), per[owner], R.perPlayer()) end
           end
-        end
-        local pid = m.persona
-        -- a Phone player repeated by name alone stays one
-        if pid == nil then
-          for _, o in ipairs(old) do if o.name == m.name and R.isPhone(o) then pid = PHONE end end
         end
         if pid ~= nil and not listedPersona(pid) and not (pid == PHONE and R.phoneReady()) then
           return nil, "mentats[" .. i .. "]: no persona '" .. tostring(pid) .. "'"

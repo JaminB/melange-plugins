@@ -426,13 +426,31 @@ do
   check(t.ai[1].owner == key(B) and t.ai[2].owner == nil, "offline too")
   check(R.add{persona = "companion", owner = key(A)}, "one here")
   local doc = ns.ST.doc()
-  doc.teams.ai[#doc.teams.ai + 1] = {name = "Away", persona = "companion", level = 1, worms = 4, owner = key(B)}
+  doc.teams.ai[#doc.teams.ai + 1] = {name = "Away", persona = "companion", level = 1, seed = 1, worms = 4, owner = key(B)}
   local said = table.concat(R.notes(doc), "\n")
   check(said:find("Away: waiting for its player", 1, true), "said: " .. said)
   -- a published document's seats are no Mentats of the roster
   local seat = {format = FORMAT, mode = "vanilla/FE.Scheme.Standard",
     teams = {ai = {{name = "Phone 1", persona = "companion", level = 1, worms = 4, owner = key(A), seat = true}}}}
   check(#R.ai(seat) == 0 and #R.teams(seat) == 1, "a seat adds no team")
+  -- the roster tool repeats it by name: it stays the absent player's, with or without that player's key
+  lobby(mock, {A}, A, A)
+  mock.frames(120)
+  for _, m in ipairs{{name = "Away"}, {name = "Away", owner = tostring(key(B))}, {name = "Away", persona = "companion"}} do
+    local nd, why = R.apply(doc, {mentats = {m, {name = "House X", level = 5}}})
+    check(nd and nd.teams.ai[1].owner == key(B) and nd.teams.ai[2].owner == key(A), "kept: " .. tostring(why))
+  end
+  local moved2 = R.apply(doc, {mentats = {{name = "Away", owner = tostring(key(A))}}})
+  check(moved2 and moved2.teams.ai[1].owner == key(A), "a given owner still moves it")
+  -- a stale pick of a player who has left adds nothing
+  local n = #ns.ST.doc().teams.ai
+  check(R.add{persona = "companion", owner = key(B)} == false and #ns.ST.doc().teams.ai == n, "gone from the lobby")
+  -- a Mentat added after the host chose another turn leaves it alone; another Phone player brings 120 s back
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  ns.ST.setField("TurnTime", 60000)
+  check(R.add{owner = key(B)} and ns.ST.fieldState("TurnTime").value == 60000, "the host's turn stays")
+  check(R.add{persona = "companion", owner = key(A)} and ns.ST.fieldState("TurnTime").value == 120000, "a new Phone player")
 end
 
 -- 13. a seat ahead of the Mentats (a hand-written document): a row edits and reports its own entry, not the seat's
