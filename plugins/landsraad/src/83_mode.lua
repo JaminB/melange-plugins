@@ -271,6 +271,7 @@ do
       total = total + widths[i]
     end
     if total > room then return nil, false end
+    for _, it in ipairs(items) do if same(it[2], current) then current = it[2] end end   -- (a decimal may come back a hair off)
     local picked = SHELL.kit.seg(id, x1 - total, y0, x1, y1, items, current, {size = 17 * s, enabled = enabled, widths = widths})
     return picked, true
   end

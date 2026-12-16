@@ -332,6 +332,23 @@ do
   end
 end
 
+-- what the old Mode tab did: a search finds the player's own settings too, and a decimal choice shows which one is on
+do
+  local _, mock, ns = H.load(base)
+  mock.hotkey("F8") mock.frames(15)
+  ns.SHELL.selectTab("rules") mock.frames(12)
+  ns.SHELL.setQuery("volume") mock.frames(3)
+  check(H.drawn(mock, "in your own settings") and H.press(mock, "rules.hint"), "the search points to the own settings")
+  mock.frames(12)
+  check(ns.SHELL.tab == "gear" and H.drawn(mock, "olume"), "and they show: " .. tostring(ns.SHELL.tab))
+  local seg, got = ns.SHELL.kit.seg, nil
+  ns.SHELL.kit.seg = function(_, _, _, _, _, _, current) got = current end
+  ns.ST.MODE.segmented("x", 900, 0, 30, {{"a", 0.1}, {"b", 0.3}}, 0.1 + 0.2, true, 1, 800)
+  ns.SHELL.kit.seg = seg
+  check(got == 0.3, "0.1 + 0.2 is the 0.3 of the list")
+  H.noErrors(mock, "own settings")
+end
+
 -- an older Melange without computer players: a person who was taken out can come back
 do
   local _, mock, ns = H.load(function(w) w.json = require("ai_fakes").json end)

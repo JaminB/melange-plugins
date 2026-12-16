@@ -32,7 +32,8 @@ One step in, with **Back**:
 A saved match can hold who played and the map. They are kept beside the file, in Landsraad's own data, so the file stays
 readable for older versions and for other people.
 
-In a lobby only the host changes the match; everyone else sees it, and can save a copy. A match holds 16 worms, or 32 on
+In a lobby only the host changes the match; everyone else sees all of it, and can save a copy. If the host leaves and you become
+the host, the normal game is next until you press **Play my match**. A match holds 16 worms, or 32 on
 Melange 0.20; a bigger total is cut down, the largest team first, and the page says so. Sandworms gives each team one clock
 for the whole match, which is short for somebody on a phone; the page offers more time.
 

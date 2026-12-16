@@ -64,6 +64,7 @@ do
 
   ---------------------------------------------------------------- rules and weapons
 
+  local gearSearch = W.newText("gear.search", "")
   local VIEW_W = {widths = {130, 142, 220}}
 
   SHELL.setPage("rules", {first = "rules.done",
@@ -88,6 +89,7 @@ do
       if W.textbox(box, px + 852 * s, py + 76 * s, px + 1252 * s, py + 114 * s, {placeholder = "Search rules and weapons", size = 17 * s}) == "submit" then W.blur() end
       local q = ctx.query
       if q ~= "" and def.count(q) == 0 then
+        local found = false
         for _, t in ipairs(list) do
           local m = t.id ~= cur and t.id ~= "changes" and t.count(q) or 0
           if m > 0 then
@@ -95,8 +97,16 @@ do
               SHELL.selectTab(t.id)
               return
             end
+            found = true
             break
           end
+        end
+        local own = not found and select(2, MODE.playerRows(q)) or 0
+        if own > 0 and W.link("rules.hint", px + 840 * s, py + 84 * s, KIT.n(own, "match", "matches") .. " in your own settings", 17 * s, {align = "right"}) then
+          local text = box.text
+          SHELL.go("gear")
+          gearSearch.text, gearSearch.caret, gearSearch.anchor = text, #text, nil
+          return
         end
       end
       local bx0, by0, bx1, by1 = px + 28 * s, py + 128 * s, px + 1252 * s, py + 694 * s
@@ -142,7 +152,6 @@ do
 
   ---------------------------------------------------------------- the gear
 
-  local gearSearch = W.newText("gear.search", "")
   local gearScroll = 0
 
   SHELL.setPage("gear", {title = "YOUR SETTINGS", sub = "Only on this PC, for every mod", gear = false, undo = false, first = "gear.done",

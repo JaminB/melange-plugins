@@ -6,7 +6,7 @@
 - **+ Computer player** adds one in a press, with Easy, Medium, Hard and Expert on its row. Expert is the level that was called God. A press on the row shows all six strengths, its character, side and worms.
 - **+ Person** adds somebody who passes the mouse round, or somebody on a phone. People on this PC can have names.
 - A saved match remembers who played and its map, if you want it to. The files stay readable for older versions.
-- Landsraad remembers whether your match or the normal game is next, also after a restart. When you host, your lobby plays it, and a message says so with a way back.
+- Landsraad remembers whether your match or the normal game is next, also after a restart (Melange 0.21). A lobby you make plays it, and a message says so with a way back. A lobby that becomes yours because the host left plays the normal game until you press **Play my match**. Missions and challenges keep their own rules.
 - The label in the corner of the menus always says which match is next.
 - The arrow keys, Tab and Enter work on every page.
 - Fixed: a team played from a phone was counted as an extra team for the worm limit.
