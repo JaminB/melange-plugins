@@ -10,7 +10,7 @@
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
--- T, the turn: index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
+-- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason, move, stops (reached, by stop), haul): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
 -- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
 -- (the inputs, for the log).
 do
@@ -95,7 +95,11 @@ do
         end
         local e = results[id]
         results[id] = nil
-        if e.ok then return true, e end
+        if e.ok then
+          -- the item was used: the fire key, or a cursor, scope or homing lock that fires with its click
+          if name == "fire" or (name == "target" and (...).commit) then T.pressed = true end
+          return true, e
+        end
         T.did[n] = T.did[n] .. " (" .. tostring(e.why) .. ")"
         return nil, e.why, e
       end
@@ -150,7 +154,8 @@ do
 
   -- The plan's item (at its target, unless `any`) from where the worm stands now; nil when there is no such shot.
   local function again(T, plan, any)
-    local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here"}
+    local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
+      safe = (any and T.phone) or T.safe or nil}
     local p = planned(T, think(T, {work = RESOLVE, force = force}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
@@ -280,7 +285,12 @@ do
         return true
       end)
       if phase() ~= "play" then return end
-      local p = again(T, plan) or again(T, plan, true)
+      -- (a phone's second shot goes elsewhere only when its target is gone, and then only where it hurts none of its own)
+      local p = again(T, plan)
+      if not p then
+        local w = T.phone and plan.target and REMOTE.enemies(T.team)[plan.target.slot]
+        if not (w and w.health > 0) then p = again(T, plan, true) end
+      end
       if not p or not shot(T, p, W) then return end
     end
   end
@@ -288,8 +298,9 @@ do
   -- The common items: shells, grenades, guns, melee, things put down. True when the item was used; nil, why when not.
   function EXEC.shoot(T, plan)
     local k, aw = KNOW.get(plan.item), T.lv.awareness
-    local own = not k.clone or aw.derived or (k.hint and aw.hints)
-    local W = PHYS.weapon(own and plan.item or k.base, aw.hints and k.hint or nil)
+    local hints = aw.hints or T.phone                  -- as the planner knows it (a phone's order: the truth)
+    local own = not k.clone or aw.derived or T.phone or (k.hint and hints)
+    local W = PHYS.weapon(own and plan.item or k.base, hints and k.hint or nil)
     if not W then return nil, "no-weapon" end
     if plan.option.fuse and wum.pilot.fuse then
       local ok, why = EXEC.call(T, "fuse " .. plan.option.fuse, "fuse", plan.option.fuse)
@@ -324,6 +335,7 @@ do
 
   local function run(T, retreat)
     if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
     local ok, why = EXEC.go(T, retreat, ms() + 12000)
     if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
   end
@@ -434,9 +446,206 @@ do
     MOVE.jumps = EXEC.jumps
   end
 
+  -- ------------------------------------------------------------ a phone's turn (73_remote): its order and its level
+  local ARRIVED, ARRIVED_UP = 30, 40      -- how near the chosen point counts as there
+  local WALK_MARGIN = 9000                -- ms of the turn a walk leaves for the shot
+  local MOVE_MARGIN = 2500                -- and of a move only, which has nothing to do after it
+  local LATE = 3000                       -- with less than this left nothing is searched: there is no time to fire it
+
+  local NOCLOCK = 18000                   -- a turn whose clock never starts (turnMsLeft 0 from play on) still ends, after 20 s
+  local NOCLOCK_LEFT = 8000               -- what of it is kept for the shot: the answer is waited for until then
+  local noClock                           -- when such a turn is taken to end; nil while the game's clock runs
+  local function left()
+    if noClock then return math.max(0, noClock - ms()) end
+    return (wum.game.match() or {}).turnMsLeft or 0
+  end
+  local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  local function nearest(T, enemies)
+    local me, best, bestD = EXEC.me(T).pos, nil, nil
+    for slot, w in pairs(enemies) do
+      local d = PHYS.dist(me, w.pos)
+      if not bestD or d < bestD or (d == bestD and slot < best) then best, bestD = slot, d end
+    end
+    return best
+  end
+
+  -- One shot tried: true once the press was made (or the turn takes no more).
+  local function attempt(T, plan)
+    if not plan or plan.kind ~= "attack" then return false end
+    T.pressed, T.shooting = false, plan.item   -- should the turn end inside follow, REMOTE.finish tells the press by these
+    tell(T, plan)
+    local done, why = follow(T, plan)
+    T.shooting = nil
+    if done and T.pressed then
+      T.fired = plan.item
+    elseif not done then
+      U.log("info", "remote: no shot with " .. plan.item .. ": " .. tostring(why))
+    end
+    return done
+  end
+
+  -- The shot of an attack order, searched from where the worm stands now: that weapon at that target, and nothing in its
+  -- place. Without an order, the bazooka at the nearest enemy (else at whom it can), and only where it hurts none of its own.
+  -- Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
+  local function shoot(T, order)
+    local enemies = REMOTE.enemies(T.team)
+    local weapon, target = order and order.weapon, order and order.target
+    T.want = weapon or REMOTE.DEFAULT
+    if order and order.gone then return order.gone end
+    if target and not enemies[target] then return "target_gone" end
+    local tries
+    if weapon and target then
+      tries = {{target = target}}
+    else
+      T.safe = true
+      tries = {{target = target or nearest(T, enemies)}}
+      if not target then tries[2] = {} end
+    end
+    for _, t in ipairs(tries) do
+      if left() < LATE or phase() ~= "play" then break end
+      local p = planned(T, think(T, {force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      if p.kind ~= "attack" then
+        U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
+          t.target and ("w" .. t.target) or "anyone"))
+      end
+      if attempt(T, p) then break end
+    end
+    return not T.fired and "no_shot" or nil
+  end
+
+  -- What the walk brings in, looked at every frame: the crates that go from beside the worm, the health it gains and what
+  -- its team's own weapon panel gains. Nothing is read of a crate but that it was there.
+  local function panel(T) return wum.game.ammo and wum.game.ammo(T.team) or {} end
+  local function haulLook(T)
+    local h, me = T.haul, nil
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.slot == T.worm then me = w break end
+    end
+    if not me then return end
+    if me.health > h.hp then h.health = h.health + (me.health - h.hp) end
+    h.hp = me.health
+    local now = {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities("crate") or {}) do
+      if e.pos then now[e.handle or e] = {x = e.pos.x, y = e.pos.y, z = e.pos.z} end
+    end
+    for id, pos in pairs(h.crates) do
+      if not now[id] and flat(pos, me.pos) < 40 and math.abs(pos.y - me.pos.y) < 50 then h.count = h.count + 1 end
+    end
+    h.crates = now
+    for k, n in pairs(panel(T)) do
+      local had = h.ammo[k] or 0
+      if had >= 0 and n > had then h.gained[k] = n - had end
+    end
+  end
+  local function haulStart(T)
+    local ammo = {}
+    for k, n in pairs(panel(T)) do ammo[k] = n end
+    T.haul = {on = true, crates = {}, ammo = ammo, hp = EXEC.me(T).health, health = 0, count = 0, gained = {}}
+    haulLook(T)
+  end
+
+  -- The stops of an order, in order, as far as the level's walk and the clock allow. Returns why a walk failed, else nil.
+  local function walkStops(T, order)
+    local stops = order.stops or {order.dest}
+    local margin = order.move and MOVE_MARGIN or WALK_MARGIN
+    local budget = REMOTE.walkLimit(T.level)
+    local why
+    T.arrived, T.careful, T.stops = false, true, {}
+    for i = 1, #stops do T.stops[i] = false end
+    haulStart(T)
+    local all = true
+    for i, stop in ipairs(stops) do
+      -- a way round by a crate that fails is planned again without any: the paths that followed it start elsewhere
+      for _, direct in ipairs{false, true} do
+        local maxMs = left() - margin
+        if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
+        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct})
+        while not job.done do frame() end
+        if not job.plan then U.log("warn", "remote: the way to stop " .. i .. " was not found (the search failed)") end
+        local plan, cut = job.plan or {}, false
+        for k, st in ipairs(plan) do
+          if phase() ~= "play" or left() <= margin then break end
+          local ok, failed = EXEC.go(T, st, ms() + left() - margin)
+          EXEC.wait(5000, function() return still(T) end)
+          budget = budget - st.dist
+          if not ok then
+            why = failed
+            T.did[#T.did + 1] = "walk: " .. tostring(failed)
+            cut = k < #plan
+            break
+          end
+        end
+        if not cut then break end
+      end
+      local me = EXEC.me(T).pos
+      T.stops[i] = flat(me, stop) <= ARRIVED and math.abs(me.y - stop.y) <= ARRIVED_UP
+      all = all and T.stops[i]
+    end
+    if T.haul.count > 0 then       -- the panel and the health bar take a moment
+      EXEC.wait(1500, function() return T.haul.health > 0 or next(T.haul.gained) ~= nil end)
+    end
+    T.haul.on, T.careful, T.arrived = false, false, all
+    return not all and why or nil
+  end
+
+  local function phone(T)
+    T.phone, noClock = true, nil
+    REMOTE.begin(T)
+    local t0 = ms()
+    -- what can be chosen is searched while the phone's player thinks
+    local world = THINK.start{run = REMOTE.search, key = T.key, level = LEVELS.GOD, seed = T.spec.seed, persona = T.spec.persona}
+    if not world then U.log("warn", "remote: no options this turn") end
+    while not wum.pilot.available() do
+      if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
+      frame()
+    end
+    T.start = ms()
+    -- the turn's clock is only true from here on
+    local turnMs = (wum.game.match() or {}).turnMs or 0
+    local stopAt = math.max(0, REMOTE.stopAt(turnMs) - REMOTE.GRACE)    -- a move tapped in time may still be coming
+    if turnMs > 0 and left() <= 0 then turnMs, stopAt, noClock = NOCLOCK, NOCLOCK_LEFT, T.start + NOCLOCK end
+    -- the phone is told of the stand-in clock: its player's stop is GRACE before the wait ends, as with a real one
+    REMOTE.playing(noClock and {stop = noClock - NOCLOCK_LEFT - REMOTE.GRACE, ends = noClock})
+    local cap = ms() + (turnMs > 0 and turnMs or 120000) - stopAt + 2000
+    local level
+    repeat
+      frame()
+      if phase() ~= "play" then error(OVER, 0) end
+      level = REMOTE.answered(T)
+    until level or (turnMs > 0 and left() <= stopAt) or ms() >= cap
+    THINK.cancel()
+    local answered = level ~= nil
+    level = level or 1
+    T.governed, T.level, T.spec.level, T.lv = level, level, level, assert(LEVELS.get(level), "no such level")
+    T.wait = ms() - T.start
+    local order = REMOTE.acting(T, level)
+    MOVE.jumps = EXEC.jumps
+    T.arrived, T.move = true, order and order.move or false
+    local walkWhy
+    if order and (order.stops or order.dest) then walkWhy = walkStops(T, order) end
+    EXEC.wait(5000, function() return still(T) end)
+    if T.move then                       -- a move only fires nothing, whatever happened on the way
+      T.reason = not T.arrived and (phase() ~= "play" and "turn_ended" or walkWhy and "walk_failed" or "unreachable")
+        or not answered and "no_answer"
+        or "ok"
+      if phase() == "play" then pass(T, true) end
+      return
+    end
+    gap(T)
+    local why = shoot(T, order)
+    T.reason = not T.fired and (phase() == "play" and why or "turn_ended")
+      or not T.arrived and (walkWhy and "walk_failed" or "unreachable")
+      or not answered and "no_answer"
+      or not order and "no_order"
+      or "ok"
+    if not T.fired and phase() == "play" then pass(T, true) end
+  end
+
   local function play(T)
     setup(T)
     if switches().route then return EXEC.routeTurn(T, switches().route) end
+    if REMOTE.isPhone(T.player) then return phone(T) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -497,6 +706,7 @@ do
   local function stop()
     if turn then
       report(turn)
+      REMOTE.finish(turn)
       THINK.cancel()
     end
     turn, co, watch, results = nil, nil, nil, {}
@@ -509,12 +719,14 @@ do
   local function step()
     if watch then look() end
     local T = turn
+    if T and T.haul and T.haul.on then haulLook(T) end
     if not T or not co then return end
     local ok, err = coroutine.resume(co)
     if coroutine.status(co) ~= "dead" then return end
     co = nil
     if ok then
       report(T)
+      REMOTE.finish(T)
     elseif err == OVER then
       stop()
     else                             -- an error of ours: let go of everything, and skip the turn
@@ -522,6 +734,7 @@ do
       THINK.cancel()
       if T.failed or T.shadow then return stop() end
       T.failed, T.start = true, T.start or ms()
+      if T.phone then T.reason = "error" end
       wum.pilot.cancel()
       start(T, function()
         EXEC.wait(15000, function() return (wum.pilot.available()) end)
@@ -540,7 +753,7 @@ do
     if not wum.pilot or not e.ai or not e.team or not e.worm or (ui and ui.attract) then return end
     THINK.want = true                -- the routes, for the turns to come
     local s = switches()
-    local T = {index = e.index, team = e.team, worm = e.worm, did = {}, shadow = s.shadow}
+    local T = {index = e.index, team = e.team, worm = e.worm, did = {}, shadow = s.shadow, key = REMOTE.key(e.index)}
     if s.shadow then return start(T, shadow) end
     if not e.pilot then return end
     if (s.silent or 0) > 0 and not e.fallback then

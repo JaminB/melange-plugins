@@ -5,6 +5,8 @@ local check = H.check
 local WEAPONS = {
   kWeaponBazooka = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6, MinAimAngle = -1.4, MaxAimAngle = 1.5,
     WormDamageMagnitude = 50, WormDamageRadius = 60, ImpulseMagnitude = 0.3, ImpulseRadius = 80, DetonatesOnLandImpact = true},
+  kWeaponGrenade = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6, MinAimAngle = -1.4, MaxAimAngle = 1.5,
+    WormDamageMagnitude = 50, WormDamageRadius = 60, ImpulseMagnitude = 0.3, ImpulseRadius = 80},
   kWeaponShotgun = {IsAimedWeapon = true, NumberOfBullets = 2, Range = 2000, WormDamageMagnitude = 25, MinAimAngle = -80, MaxAimAngle = 80},
 }
 
@@ -16,15 +18,28 @@ local function game(opt)
     m.weapons = WEAPONS
     m.testing = opt.testing
     m.registry.mods = {}
-    m.notes.mentat = {["team.2"] = {persona = "neutral", level = opt.level or 6, seed = 77}}
+    m.notes.mentat = {["team.2"] = {persona = opt.persona or "neutral", level = opt.level or 6, seed = 77}}
     g.me = {slot = 8, team = 2, name = "Oskel", alive = true, health = 100, pos = {x = 0, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}, yaw = 0, aim = 0,
       physicsState = 0}
     m.worms = {g.me, {slot = 0, team = 0, alive = true, health = 100, pos = {x = 300, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}, yaw = 0}}
     w.json = {encode = function(t) g.json = t return "json" end}
     w.game.tick = function() return g.tick end
     w.game.turn = function() return {index = g.index, team = 2, worm = 8, phase = g.phase, ai = true} end
-    w.game.match = function() return {turnMs = 30000, turnMsLeft = 25000} end
-    w.game.entities = function() return g.shells or {} end
+    w.game.match = function()
+      if not opt.turnMs then return {turnMs = 30000, turnMsLeft = 25000} end
+      if opt.noClock and g.playAt then return {turnMs = opt.turnMs, turnMsLeft = 0} end
+      -- a clock that runs from the start of play, and shows the last turn's rest until then
+      return {turnMs = opt.turnMs, turnMsLeft = g.playAt and opt.turnMs - (g.tick - g.playAt) * 20 or 1000}
+    end
+    w.game.entities = function(kind)
+      if kind == "crate" then
+        local out = {}
+        for i, c in pairs(g.crates or {}) do out[#out + 1] = c end
+        return out
+      end
+      if kind == "mine" then return g.mines or {} end
+      return g.shells or {}
+    end
     w.game.ammo = function() return g.ammo or {} end
     w.game.activeWorm = function() return g.active or 8 end
     local P = {}
@@ -41,6 +56,7 @@ local function game(opt)
     call("select", function() g.me.weapon = g.weaponId end)
     call("aim", function(a) g.me.yaw, g.me.aim = a.yaw, a.pitch + (g.drift or 0) g.drift = nil end)
     call("face", function(a) g.me.yaw = a.yaw end)
+    call("target", function() end)
     call("hold", function(keys, ticks)
       if g.wall then return end
       if keys[1] == "Jump" then       -- a forward jump: 80 units along the facing
@@ -55,6 +71,13 @@ local function game(opt)
       local a = g.camera + g.sideSign * math.atan(x, z)
       g.me.pos = {x = g.me.pos.x + 1.225 * ticks * math.sin(a), y = 50, z = g.me.pos.z + 1.225 * ticks * math.cos(a)}
       g.me.yaw = a
+      for i, c in pairs(g.crates or {}) do          -- walked into: it is taken, and gives what it gives
+        if (c.pos.x - g.me.pos.x) ^ 2 + (c.pos.z - g.me.pos.z) ^ 2 < 400 then
+          g.crates[i] = nil
+          if c.gives then g.ammo = g.ammo or {} g.ammo[c.gives] = (g.ammo[c.gives] or 0) + 1 end
+          if c.heals then g.me.health = g.me.health + c.heals end
+        end
+      end
     end)
     call("fire", function()
       if g.dud then return end
@@ -79,6 +102,19 @@ local function game(opt)
   g.plans = {}
   g.specs = {}
   ns.THINK.start = function(o)
+    if o.run == ns.REMOTE.search then       -- the options: test_remote has the search; here it just answers
+      ns.REMOTE.setOptions(o.key, g.options or {{name = "kWeaponBazooka", key = "Bazooka", ammo = -1, targets = {0}},
+        {name = "kWeaponGrenade", key = "Grenade", ammo = 2, targets = {0}}})
+      return {}
+    end
+    if o.run == ns.REMOTE.route then        -- the real way to the point, over the test's graph
+      g.route = o
+      local crates, mines = {}, {}
+      for _, c in pairs(g.crates or {}) do crates[#crates + 1] = {pos = c.pos, kind = "crate"} end
+      for _, m in ipairs(g.mines or {}) do mines[#mines + 1] = m.pos end
+      local world = {nav = ns.NAV.graph, water = 0, me = {pos = g.me.pos}, crates = crates, mines = mines, pause = function() end}
+      return {done = true, plan = o.run(world, o)}
+    end
     g.specs[#g.specs + 1] = o
     local p = g.plans[#g.specs] or g.plans[#g.plans]
     if type(p) == "function" then p = p(o) end
@@ -578,6 +614,389 @@ do
   hw.ammo.kUtilitySkipGo = 0
   p = PW.run(function() return ns.PLAN.decide(hw, {level = 3, persona = "neutral", seed = 1, work = 9000, force = {ban = {}}}) end)
   check(p.kind ~= nil, "a hopeless world is planned")
+end
+
+-- ---------------------------------------------------------------- a phone's team
+do
+  local function walkGraph(g)
+    local nodes = {}
+    for i = 1, 11 do nodes[i] = {(i - 1) * 30, 50, 0, 0} end
+    local links = {}
+    for i = 1, 10 do links[i] = {i, i + 1, "walk", 500} end
+    g.ns.NAV.graph = g.ns.NAV.index({cell = 30, nodes = nodes, links = links}, function() end)
+    g.ns.NAV.step = function() return true end
+  end
+  local function phone(opt)
+    opt = opt or {}
+    opt.persona, opt.turnMs, opt.level = "companion", opt.turnMs or 120000, 3
+    local g = game(opt)
+    walkGraph(g)
+    g.plans = {function(o) return attack{item = o.force.weapon, target = {id = "w0", slot = o.force.target or 0}} end}
+    function g.call(name, p) return g.mock.methods["mod.mentat." .. name](p) end
+    return g
+  end
+  local function result(g) return g.call("state", {}).result or {} end
+
+  -- the answer in time: nothing is posted before it, then the walk, the chosen weapon at the chosen target, at that level
+  local g = phone()
+  g.turn(3)
+  g.frame(1000)
+  check(#g.calls == 0 and g.ready and g.call("state", {}).phase == "ordering", "it waits, with the hot seat ended")
+  local key = g.call("state", {}).turn
+  check(g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0}).ok, "order")
+  check(g.call("answer", {turn = key, level = 6}).ok, "answer")
+  g.frame(1500)
+  g.ok("phone in time")
+  local f = find(g, "fire")
+  check(f and math.abs(g.me.pos.x - 150) < 3 and g.names():find("hold"), "walked to the point: x " .. g.me.pos.x .. " " .. g.names())
+  check(find(g, "select")[2] == "kWeaponGrenade", "the chosen weapon")
+  local spec = g.specs[#g.specs]
+  check(spec.level == 6 and spec.force.order and spec.force.stance == "here" and spec.force.weapon == "kWeaponGrenade"
+    and spec.force.target == 0, "the shot's search: the order, at the answer's level")
+  check(g.route.level == 6, "the walk at that level")
+  local r = result(g)
+  check(r.level == 6 and r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok", "result: " .. tostring(r.reason))
+  check(g.call("state", {}).phase == "done", "done")
+
+  -- late: the wait ends 4 s past the 25 s stop, level 1, and the answer is refused
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  check(g.call("order", {turn = key, dest = {300, 50, 0}, weapon = "kWeaponGrenade", target = 0}).ok, "order")
+  g.frame(4600)
+  check(#g.calls == 0, "still waiting with more than 25 s left")
+  g.frame(1500)
+  local first = g.calls[1]
+  local left = first and 120000 - (first.tick - g.playAt) * 20
+  check(first and left <= 21000 and left > 19000, "stops waiting with 21 s left: " .. tostring(left))
+  local late = g.call("answer", {turn = key, level = 6})
+  check(late.ok == false and late.code == "too_late", "a late answer: " .. late.code)
+  g.frame(900)
+  g.ok("phone late")
+  r = result(g)
+  check(r.level == 1 and r.fired and r.weapon == "kWeaponGrenade", "level 1, the chosen weapon still")
+  check(g.me.pos.x > 200 and g.me.pos.x < 245 and not r.arrived and r.reason == "unreachable",
+    "250 units and no more: x " .. g.me.pos.x .. " " .. tostring(r.reason))
+
+  -- tapped in time and on its way: taken after the stop
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.frame(4600 + 200)
+  check(#g.calls == 0 and g.call("state", {}).phase == "ordering", "past 25 s left and still listening")
+  check(g.call("answer", {turn = key, level = 4}).ok, "the answer is taken")
+  g.frame(600)
+  check(result(g).level == 4, "at its level: " .. tostring(result(g).level))
+
+  -- never: no order, no answer. It stays, and the bazooka goes to the nearest enemy
+  g = phone()
+  g.mock.worms[3] = {slot = 1, team = 0, alive = true, health = 100, pos = {x = 90, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}}
+  g.turn(3)
+  g.frame(6500)
+  g.ok("phone never")
+  spec = g.specs[#g.specs]
+  check(spec.level == 1 and spec.force.weapon == "kWeaponBazooka" and spec.force.target == 1, "bazooka, the nearest")
+  r = result(g)
+  check(g.names() == "select aim fire" and r.fired and r.reason == "no_answer" and r.arrived and r.level == 1, "never: " .. g.names())
+
+  -- a turn whose clock never runs: there is still time to answer, to walk and to shoot, inside the 20 s it lasts
+  g = phone{noClock = true}
+  g.turn(3)
+  g.frame(300)
+  check(#g.calls == 0 and g.call("state", {}).phase == "ordering", "no clock: still waiting")
+  -- the helper takes 25 s off msLeft: what remains is the time to the stop, 6 s from the start of play
+  local told, past = g.call("state", {}).msLeft - 25000, (g.tick - g.playAt) * 20
+  check(math.abs(told - (6000 - past)) <= 100, "no clock: the phone is told the time to answer: " .. told .. " at " .. past)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0})
+  check(g.call("answer", {turn = key, level = 6}).ok, "no clock: the answer is taken")
+  g.frame(600)
+  g.ok("no clock")
+  r = result(g)
+  check(r.fired and r.arrived and r.reason == "ok", "no clock: " .. tostring(r.reason))
+
+  g = phone{noClock = true}
+  g.turn(3)
+  g.frame(1000)
+  g.ok("no clock, never")
+  f = find(g, "fire")
+  check(f and (f.tick - g.playAt) * 20 < 20000 and result(g).reason == "no_answer", "no clock, never: " .. g.names())
+
+  -- the retreat after the shot keeps off a mine too, at a level that would risk a fall
+  g = phone()
+  g.mines = {{pos = {x = 150, y = 50, z = 0}}}
+  g.plans = {attack{retreat = {id = "r", kind = "walk", pos = {x = 300, y = 50, z = 0}}}}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(1500)
+  g.ok("retreat by a mine")
+  check(find(g, "fire") and find(g, "hold") and g.me.pos.x > 40 and g.me.pos.x <= 91,
+    "the retreat stops short of the mine: " .. g.me.pos.x)
+
+  -- an answer and no order
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 5})
+  g.frame(600)
+  check(g.names() == "select aim fire" and result(g).reason == "no_order" and result(g).level == 5, "no order: " .. g.names())
+
+  -- an order given before the turn
+  g = phone()
+  g.call("order", {turn = "next", weapon = "kWeaponGrenade"})
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 2})
+  g.frame(600)
+  check(find(g, "select")[2] == "kWeaponGrenade" and result(g).reason == "ok", "the early order: " .. g.names())
+
+  -- the walk fails (a wall): it shoots from where it is
+  g = phone()
+  g.wall = true
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0})
+  g.call("answer", {turn = key, level = 6})
+  g.frame(2000)
+  g.ok("failed walk")
+  r = result(g)
+  check(find(g, "fire") and not r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "walk_failed",
+    "failed walk: " .. tostring(r.reason) .. " " .. g.names())
+
+  local function crateAt(x, more)
+    local c = {handle = x, pos = {x = x, y = 50, z = 0}}
+    for k, v in pairs(more or {}) do c[k] = v end
+    return c
+  end
+  local function send(g, order, answer)
+    g.turn(3)
+    g.frame(60)
+    local key = g.call("state", {}).turn
+    order.turn = key
+    local reply = g.call("order", order)
+    check(reply.ok, "order: " .. tostring(reply.code))
+    if answer then g.call("answer", {turn = key, level = answer}) end
+    return key
+  end
+  -- no shot for the ordered pair: nothing else is fired, blind or otherwise, and the turn is skipped
+  local function decline(weapons)
+    return function(o)
+      if weapons[o.force.weapon] then return {kind = "skip", ranked = {}} end
+      return attack{item = o.force.weapon}
+    end
+  end
+  local function order(g, weapon)
+    g.turn(3)
+    g.frame(60)
+    local key = g.call("state", {}).turn
+    g.call("order", {turn = key, weapon = weapon, target = 0})
+    g.call("answer", {turn = key, level = 6})
+    g.frame(1500)
+  end
+  local function searched(g)
+    local out = {}
+    for _, s in ipairs(g.specs) do
+      if s.force then out[#out + 1] = s.force.weapon end
+    end
+    return table.concat(out, " ")
+  end
+  g = phone()
+  g.plans = {decline{kWeaponGrenade = true}}
+  order(g, "kWeaponGrenade")
+  g.ok("no shot")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.fired == false and r.reason == "no_shot" and r.weapon == "kWeaponGrenade",
+    "skips, and says why: " .. tostring(r.reason) .. " " .. g.names())
+  check(searched(g) == "kWeaponGrenade", "only the order is searched: " .. searched(g))
+
+  -- the same after a walk
+  g = phone()
+  g.plans = {decline{kWeaponGrenade = true}}
+  send(g, {stops = {{150, 50, 0}}, weapon = "kWeaponGrenade", target = 0}, 6)
+  g.frame(2000)
+  g.ok("walk, no shot")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.stops[1] and r.reason == "no_shot", "walked, then held fire: " .. g.names())
+
+  -- the game refuses the chosen weapon: nothing rather than another
+  g = phone()
+  local take = g.ns.EXEC.take
+  g.ns.EXEC.take = function(T, item)
+    if item == "kWeaponGrenade" then return nil, "no-ammo" end
+    return take(T, item)
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("refused")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.reason == "no_shot", "held: " .. g.names())
+
+  -- the target died before the shot
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, weapon = "kWeaponGrenade", target = 0})
+  for _, w in ipairs(g.mock.worms) do
+    if w.slot == 0 then w.alive = false end
+  end
+  g.call("answer", {turn = key, level = 6})
+  g.frame(1500)
+  g.ok("target gone")
+  r = result(g)
+  check(not find(g, "fire") and r.reason == "target_gone", "no other target is picked: " .. tostring(r.reason))
+
+  -- without an order the shot has to be one that hurts none of its own; with none such, nothing is fired
+  g = phone()
+  g.plans = {function(o)
+    if o.force.safe then return {kind = "skip", ranked = {}} end
+    return attack{item = o.force.weapon}
+  end}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(1500)
+  g.ok("unsafe")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.reason == "no_shot", "no order, no harm: " .. g.names())
+
+  -- a weapon that fires with its cursor's or scope's click (sniper, homing, a strike) is told as fired, and nothing follows
+  g = phone()
+  local of = g.ns.FAMILY.of
+  g.ns.FAMILY.of = function(k)
+    return {exec = function(T) return g.ns.EXEC.call(T, "scope", "target", {x = 300, y = 50, z = 0, commit = true}) end}, of(k)
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("scope")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok" and find(g, "target") and not find(g, "skip"),
+    "a scope shot is a shot: " .. tostring(r.reason) .. " " .. g.names())
+
+  -- nothing at all can be fired: still an input
+  g = phone()
+  g.refuse = {select = "no-ammo"}
+  order(g, "kWeaponGrenade")
+  g.ok("nothing")
+  check(find(g, "skip") and not find(g, "fire") and result(g).fired == false and result(g).reason == "no_shot", "skips: " .. g.names())
+
+  -- the turn ends while waiting: a result all the same, and nothing posted
+  g = phone()
+  g.turn(3)
+  g.frame(100)
+  g.phase = "settle"
+  g.frame(20)
+  g.ok("ended while waiting")
+  check(#g.calls == 0 and result(g).reason == "turn_ended" and result(g).fired == false, "turn_ended")
+
+  -- a move only: the walk, then Skip Go, and nothing is fired; with no answer either
+  g = phone()
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("move only")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and math.abs(g.me.pos.x - 150) < 3, "walks, skips, never fires: " .. g.names())
+  check(r.move and r.arrived and r.fired == false and r.weapon == nil and r.reason == "ok" and r.stops[1] == true and #r.stops == 1,
+    "move only result: " .. tostring(r.reason))
+  g = phone()
+  send(g, {stops = {{900, 50, 0}}, fire = false})
+  g.frame(6500)
+  g.ok("move only, no answer")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and not r.arrived and r.stops[1] == false and r.reason == "unreachable" and g.me.pos.x > 200,
+    "level 1 reach, still no shot: " .. g.names())
+  g = phone()
+  g.wall = true
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(2000)
+  g.ok("move only into a wall")
+  check(not find(g, "fire") and find(g, "skip") and result(g).reason == "walk_failed", "a failed walk is no reason to fire")
+
+  -- stops in order, a crate on the way picked up, then the shot
+  g = phone()
+  g.crates = {crateAt(90, {gives = "kWeaponHolyHandGrenade", heals = 25})}
+  send(g, {stops = {{150, 50, 0}, {60, 50, 0}}, weapon = "kWeaponGrenade", target = 0}, 6)
+  check(g.call("state", {}).order.stops[2][1] == 60, "the stops are echoed")
+  g.frame(3000)
+  g.ok("two stops and a shot")
+  r = result(g)
+  check(r.stops[1] and r.stops[2] and r.arrived and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "ok" and not r.move,
+    "both stops, then the shot: " .. tostring(r.reason) .. " x " .. g.me.pos.x)
+  check(math.abs(g.me.pos.x - 60) < 6, "the last stop is where it ends: " .. g.me.pos.x)
+  check(r.crates == 1 and r.health == 25 and #r.gained == 1 and r.gained[1].id == "kWeaponHolyHandGrenade"
+    and r.gained[1].name == "Holy Hand Grenade" and r.gained[1].count == 1, "what was picked up: " .. tostring(r.crates))
+
+  -- a crate that is a stop (tapped on the map), and one too far off the way to be worth it
+  g = phone()
+  g.crates = {crateAt(150)}
+  send(g, {stops = {{150, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("a crate as a stop")
+  r = result(g)
+  check(r.crates == 1 and r.health == nil and r.gained == nil and r.stops[1], "a crate with nothing to show: " .. tostring(r.crates))
+
+  -- no order: no walk, so no crate, as before
+  g = phone()
+  g.crates = {crateAt(30)}
+  g.turn(3)
+  g.frame(60)
+  g.call("answer", {turn = g.call("state", {}).turn, level = 6})
+  g.frame(900)
+  r = result(g)
+  check(r.crates == nil and r.stops == nil and r.fired and not r.move and not find(g, "hold"), "no order stays put")
+
+  -- a mine on the way: the worm keeps off it and says the stop was not reached
+  g = phone()
+  g.mines = {{pos = {x = 150, y = 50, z = 0}}}
+  send(g, {stops = {{300, 50, 0}}, fire = false}, 6)
+  g.frame(1500)
+  g.ok("mine")
+  r = result(g)
+  check(g.me.pos.x <= 91 and g.me.pos.x > 60 and not r.stops[1] and r.reason == "unreachable", "stops short of the mine: " .. g.me.pos.x)
+
+  -- a later shot of a phone's gun goes elsewhere only when its target is gone
+  for _, dies in ipairs{false, true} do
+    g = phone()
+    g.after = "play"
+    g.plans = {function(o)
+      if o.force.target then
+        if #g.specs > 1 then return {kind = "skip", ranked = {}} end      -- no second shot at it from here
+        return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan"}
+      end
+      return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan", target = {id = "w1", slot = 1}}
+    end}
+    g.mock.worms[3] = {slot = 1, team = 0, alive = true, health = 100, pos = {x = 90, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}}
+    g.onFire = function()
+      if dies then
+        for _, w in ipairs(g.mock.worms) do
+          if w.slot == 0 then w.alive = false end
+        end
+      end
+    end
+    order(g, "kWeaponShotgun")
+    g.frame(600)
+    g.ok("second shot")
+    check(g.fired == (dies and 2 or 1), "another target only for a dead one: " .. tostring(g.fired) .. " " .. tostring(dies))
+  end
+
+  -- the worm dies between a gun's shots: the first was fired, and the result says so
+  g = phone()
+  g.after = "play"
+  g.plans = {function() return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan"} end}
+  g.onFire = function() g.me.alive = false end
+  order(g, "kWeaponShotgun")
+  g.ok("died mid-gun")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponShotgun" and r.reason == "turn_ended", "fired, then over: " .. tostring(r.fired))
+
+  -- an AI team that is no phone's plays as before, with its own walk
+  g = game()
+  g.plans = {attack()}
+  g.turn(1)
+  g.frame(400)
+  check(g.names() == "select aim fire" and #g.mock.published > 0 and not g.mock.methods["mod.mentat.state"]({}).yours, "others")
 end
 
 H.finish("exec")

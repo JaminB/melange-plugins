@@ -1,0 +1,433 @@
+-- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
+-- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
+-- which fires nothing) and an answer
+-- (the level, 1 to 6, that governs how far it walks and how well it shoots). EXEC plays the turn.
+--
+--   wum.web.method     mod.mentat.state | options | order | answer. They only validate and store: every search runs in THINK
+--   wum.web.channel    mod.mentat.remote: {kind = "turn" | "options" | "result", ...}
+--
+-- The turn key is "<match serial>:<turns started>". The serial is wum.game.match().matchSerial where the game gives it, else
+-- the number of matches this mod has seen start: a client takes the key from mod.mentat.state and never builds it.
+do
+  REMOTE.PERSONA = "companion"
+  local WAIT = 25000            -- ms of the turn left when the phone's player must have answered
+  -- Waited past that: the helper takes a move that was tapped in time up to 3 s late, and a second hands it over.
+  REMOTE.GRACE = 4000
+  local DEFAULT = "kWeaponBazooka"
+  REMOTE.DEFAULT = DEFAULT
+  REMOTE.STOPS = 3              -- points an order may name, walked in order
+
+  local matches = 0
+  local cur                     -- the turn in play: {key, index, team, worm, yours, phase, playing, answer, order, options, ready}
+  local last                    -- the last phone turn's result
+  local pending = {}            -- "next" or a turn key -> an order for a turn that has not started
+  local phone                   -- the phone team last seen on this machine
+  local others = {}             -- companion teams another machine plays
+  local channel
+
+  -- How far a phone team's worm may walk: 250 units at level 1 to 1000 at level 6.
+  function REMOTE.walkLimit(level) return 100 + 150 * level end
+
+  -- The player's stop, in ms of the turn left (half of a turn too short for that). The wait itself ends GRACE later.
+  function REMOTE.stopAt(turnMs) return turnMs > 0 and turnMs < 2 * WAIT and turnMs // 2 or WAIT end
+
+  local function match() return wum.game.match and wum.game.match() end
+  function REMOTE.key(index)
+    local m = match()
+    return tostring(m and m.matchSerial or matches) .. ":" .. tostring(index)
+  end
+
+  local function note(team)
+    local notes = wum.game.notes("mentat") or {}
+    return notes["team." .. team]
+  end
+
+  -- The team the phone plays here, or nil. Another machine's phone team is not this one's: online every player may have one.
+  local function phoneTeam()
+    if phone then return phone end
+    local away = {}
+    for _, t in ipairs(wum.game.teams and wum.game.teams() or {}) do
+      -- Online, `local` is false for every computer's team; `pilot` marks the ones played here.
+      if t["local"] == false and not t.pilot then away[t.slot] = true end
+    end
+    local found
+    for key, n in pairs(wum.game.notes("mentat") or {}) do
+      local k = tonumber(key:match("^team%.(%d+)$"))
+      if k and n.persona == REMOTE.PERSONA and not others[k] and not away[k] and (not found or k < found) then found = k end
+    end
+    return found
+  end
+  REMOTE.team = phoneTeam
+
+  -- Living worms of another alliance than `team`'s, by slot.
+  function REMOTE.enemies(team)
+    local side = {}
+    for _, t in ipairs(wum.game.teams and wum.game.teams() or {}) do side[t.slot] = t.alliance or t.slot end
+    local out = {}
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.alive and (side[w.team] or w.team) ~= (side[team] or team) then out[w.slot] = w end
+    end
+    return out
+  end
+
+  local function publish(msg)
+    if not channel then return end
+    local ok, err = pcall(channel.publish, channel, msg)
+    if not ok then U.log("error", "remote: publish", tostring(err)) end
+  end
+
+  local function msLeft()
+    local m = match()
+    if not (cur and m) then return 0 end
+    local started
+    if cur.yours then
+      started = cur.playing
+    else
+      local t = wum.game.turn()
+      started = t and (t.phase == "play" or t.phase == "retreat")
+    end
+    -- A clock that never starts (REMOTE.playing): the helper takes REMOTE.stopAt off what is told here and takes an answer
+    -- by what remains, so while ordering that remainder is the time to EXEC's stand-in stop.
+    local own = started and cur.clock
+    if own then
+      local now = wum.game.tick() * 20
+      if cur.phase == "ordering" then return math.max(0, REMOTE.stopAt(m.turnMs or 0) + own.stop - now) end
+      return math.max(0, own.ends - now)
+    end
+    return math.max(0, started and m.turnMsLeft or m.turnMs or 0)    -- the clock is stale until play starts
+  end
+
+  local function publishTurn()
+    if not cur then return end
+    publish{kind = "turn", turn = cur.key, phase = cur.phase, yours = cur.yours, msLeft = msLeft()}
+  end
+
+  local function point(d) return {d.x, d.y, d.z} end
+  local function orderOut(o)
+    if not o then return nil end
+    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target}
+    if o.stops then
+      out.stops = {}
+      for i, s in ipairs(o.stops) do out.stops[i] = point(s) end
+    end
+    if o.move then out.fire = false end
+    return out
+  end
+
+  -- ------------------------------------------------------------ what an order may name
+  -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not,
+  -- nor the Binoculars.
+  function REMOTE.aimable(k)
+    local model, family = FAMILY.of(k)
+    if not model or family == "girder" or (k.share or k.key) == "Binoculars" then return false end
+    return family ~= "turn utility" or (k.share or k.key) == "Starburst"
+  end
+
+  -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
+  local function refusal(o, mine)
+    -- the list is every weapon the team can aim and every enemy: whether there is a shot is only known where it is taken
+    local options = mine and cur.options
+    local entry
+    if o.weapon then
+      local k = KNOW.items and KNOW.items[o.weapon] or KNOW.STOCK[o.weapon]
+      if not k or not REMOTE.aimable(k) then return "bad_weapon" end
+      if mine then
+        local ammo = wum.game.ammo and wum.game.ammo(cur.team)
+        if ammo and next(ammo) and (ammo[o.weapon] or 0) == 0 then return "bad_weapon" end
+      end
+      if options then
+        for _, w in ipairs(options) do
+          if w.id == o.weapon then entry = w end
+        end
+        if not entry then return "bad_weapon" end
+      end
+    end
+    if o.target then
+      local team = mine and cur.team or phoneTeam()
+      if team and not REMOTE.enemies(team)[o.target] then return "bad_target" end
+      if entry then
+        local listed = false
+        for _, slot in ipairs(entry.targets) do listed = listed or slot == o.target end
+        if not listed then return "bad_target" end
+      end
+    end
+  end
+
+  -- An order checked again as things are now: what no longer holds is left out.
+  local function recheck(o)
+    if not o then return nil end
+    local why = refusal(o, true)
+    if why == "bad_target" then
+      o.target, o.gone = nil, o.gone or "target_gone"
+    elseif why == "bad_weapon" then
+      o.weapon, o.gone = nil, o.gone or "weapon_gone"
+    end
+    if why then
+      U.log("info", "remote: order for " .. cur.key .. " no longer holds: " .. why)
+      return recheck(o)
+    end
+    return o
+  end
+
+  -- ------------------------------------------------------------ the web methods
+  local function finite(v) return type(v) == "number" and v == v and v > -1e6 and v < 1e6 end
+  local function no(code) return {ok = false, code = code} end
+
+  local function place(d)
+    if type(d) ~= "table" or #d ~= 3 or not (finite(d[1]) and finite(d[2]) and finite(d[3])) then return nil end
+    return {x = d[1], y = d[2], z = d[3]}
+  end
+
+  local function parse(p)
+    local o = {turn = p.turn}
+    if p.dest ~= nil then
+      o.dest = place(p.dest)
+      if not o.dest then return nil, "bad_target" end
+    end
+    if p.stops ~= nil then
+      if type(p.stops) ~= "table" or #p.stops > REMOTE.STOPS then return nil, "bad_target" end
+      for i, d in ipairs(p.stops) do
+        o.stops = o.stops or {}
+        o.stops[i] = place(d)
+        if not o.stops[i] then return nil, "bad_target" end
+      end
+    end
+    if p.fire == false then                     -- a move only: it names somewhere to go, and nothing to fire
+      if not (o.stops or o.dest) then return nil, "bad_target" end
+      o.move = true
+      return o
+    end
+    if p.weapon ~= nil then
+      if type(p.weapon) ~= "string" or #p.weapon > 64 then return nil, "bad_weapon" end
+      o.weapon = p.weapon
+    end
+    if p.target ~= nil then
+      local t = math.type(p.target) and math.tointeger(p.target)
+      if not t or t < 0 or t > 63 then return nil, "bad_target" end
+      o.target = t
+    end
+    return o
+  end
+
+  local function samePlace(x, y) return x == y or (x and y and x.x == y.x and x.y == y.y and x.z == y.z) or false end
+  local function same(a, b)
+    local x, y = a.stops or {}, b.stops or {}
+    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest) then
+      return false
+    end
+    for i = 1, #x do
+      if not samePlace(x[i], y[i]) then return false end
+    end
+    return true
+  end
+
+  function REMOTE.order(p)
+    local turn = type(p) == "table" and p.turn
+    if type(turn) ~= "string" or #turn > 32 then return no("stale_turn") end
+    local now = cur and cur.key == turn
+    if not now and turn ~= "next" then            -- a turn still to come, of this match
+      local serial, index = turn:match("^(%d+):(%d+)$")
+      local here, at = REMOTE.key(0):match("^(%d+):"), cur and cur.index or 0
+      if serial ~= here or tonumber(index) <= at then return no("stale_turn") end
+    end
+    local o, why = parse(p)
+    if not o then return no(why) end
+    if now then
+      if not cur.yours then return no("not_your_turn") end
+      if cur.phase ~= "ordering" then return no("too_late") end
+    end
+    local old
+    if now then old = cur.order else old = pending[turn] end
+    if old and same(old, o) then return {ok = true, code = "duplicate"} end
+    why = refusal(o, now)
+    if why then return no(why) end
+    if now then
+      cur.order = o
+    else
+      local n = 0
+      for _ in pairs(pending) do n = n + 1 end
+      if n >= 8 and not pending[turn] then pending = {} end
+      pending[turn] = o
+    end
+    return {ok = true, code = "ok"}
+  end
+
+  function REMOTE.answer(p)
+    local turn, level = type(p) == "table" and p.turn, type(p) == "table" and p.level
+    if not cur or turn ~= cur.key then return no("stale_turn") end
+    if not cur.yours then return no("not_your_turn") end
+    level = math.type(level) and math.tointeger(level)
+    if not level or level < 1 or level > LEVELS.COUNT then return no("bad_level") end
+    if cur.answer then
+      return {ok = cur.answer == level, code = "duplicate"}
+    end
+    if cur.phase ~= "ordering" then return no("too_late") end
+    cur.answer = level
+    return {ok = true, code = "ok"}
+  end
+
+  function REMOTE.state()
+    local out = {v = 1, phase = cur and cur.phase or "waiting", yours = cur and cur.yours or false, msLeft = msLeft(),
+      team = phoneTeam(), result = last}
+    if cur then
+      out.turn = cur.key
+      if cur.yours then out.worm, out.order, out.level = cur.worm, orderOut(cur.order), cur.level end
+    end
+    return out
+  end
+
+  local function optionsBody()
+    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS}
+  end
+  function REMOTE.options(p)
+    local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
+    local code = (not cur or turn ~= cur.key) and "stale_turn" or not cur.yours and "not_your_turn"
+    if code then return {turn = turn, ready = false, weapons = {}, code = code} end
+    return optionsBody()
+  end
+
+  -- ------------------------------------------------------------ the searches (in THINK's coroutine)
+  local function graph(world)
+    for _ = 1, 3000 do
+      if NAV.step() then break end
+      coroutine.yield("nav")
+    end
+    world.nav = NAV.graph
+  end
+
+  -- "weapon" from "kWeaponHolyHandGrenade": "Holy Hand Grenade".
+  local function title(key) return (tostring(key):gsub("^k%u%l+", ""):gsub("(%l)(%u)", "%1 %2")) end
+
+  -- The options of a turn: THINK.start{run = REMOTE.search, key = the turn's}. First what there is to choose, then which of
+  -- it has a shot from where the worm stands.
+  function REMOTE.search(world, o)
+    REMOTE.setOptions(o.key, PLAN.listing(world, o), false)
+    graph(world)
+    world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
+    local list = PLAN.options(world, o)
+    REMOTE.setOptions(o.key, list, true)
+    return list
+  end
+
+  -- list: PLAN.listing's (ready false) or PLAN.options'.
+  function REMOTE.setOptions(key, list, ready)
+    if not (cur and cur.key == key and cur.yours) then return end
+    if ready == nil then ready = true end
+    local out, clear = {}, 0
+    for _, e in ipairs(list) do
+      out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
+        here = ready and (e.here or e.targets) or nil}
+      if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
+    end
+    cur.options, cur.ready = out, ready
+    U.log("info", string.format("remote: %d weapons to choose from in turn %s%s", #out, key,
+      ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
+    local msg = optionsBody()
+    msg.kind = "options"
+    publish(msg)
+  end
+
+  -- The walk to the next chosen point: THINK.start{run = REMOTE.route, stops, budget, maxMs} (63_move.lua, MOVE.tour).
+  function REMOTE.route(world, o)
+    graph(world)
+    return MOVE.tour(world, LEVELS.get(o.level), o)
+  end
+
+  -- ------------------------------------------------------------ the turn, as EXEC plays it
+  function REMOTE.isPhone(player) return player ~= nil and player.persona == REMOTE.PERSONA end
+
+  function REMOTE.begin(T)
+    if not (cur and cur.key == T.key) then cur = {key = T.key, index = T.index} end
+    cur.team, cur.worm, cur.yours, cur.phase = T.team, T.worm, true, "ordering"
+    phone = T.team
+    cur.order = cur.order or pending[T.key] or pending.next    -- cur.order: given since the turn began
+    pending[T.key], pending.next = nil, nil
+    cur.order = recheck(cur.order)
+    publishTurn()
+  end
+
+  -- clock: for a turn whose own never starts, {stop, ends}: when the player's time and the turn are taken to end (sim ms).
+  function REMOTE.playing(clock)
+    if not cur then return end
+    cur.playing, cur.clock = true, clock
+    publishTurn()
+  end
+
+  function REMOTE.answered(T) return cur and cur.key == T.key and cur.answer or nil end
+
+  -- The wait is over: nothing is taken any more. Returns the order to carry out, or nil.
+  function REMOTE.acting(T, level)
+    if not (cur and cur.key == T.key) then return nil end
+    cur.phase, cur.level = "acting", level
+    cur.order = recheck(cur.order)
+    publishTurn()
+    return cur.order
+  end
+
+  -- The turn is over for us. Once.
+  function REMOTE.finish(T)
+    if not T.phone or T.finished then return end
+    T.finished = true
+    local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
+    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = fired ~= nil, weapon = fired or T.want,
+      reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- what the walk brought in: only what the player saw happen
+    local haul = T.haul
+    if haul then
+      if haul.count > 0 then last.crates = haul.count end
+      if haul.health > 0 then last.health = haul.health end
+      local keys = {}
+      for k in pairs(haul.gained) do keys[#keys + 1] = k end
+      table.sort(keys)
+      for _, k in ipairs(keys) do
+        last.gained = last.gained or {}
+        last.gained[#last.gained + 1] = {id = k, name = title(k), count = haul.gained[k]}
+      end
+    end
+    U.log("info", string.format("remote: turn %s level %s arrived %s fired %s %s (%s) crates %d health %d", last.turn,
+      tostring(last.level), tostring(last.arrived), tostring(last.fired), tostring(last.weapon), last.reason,
+      last.crates or 0, last.health or 0))
+    if cur and cur.key == T.key then
+      cur.phase = "done"
+      publishTurn()
+    end
+    local msg = {kind = "result"}
+    for k, v in pairs(last) do msg[k] = v end
+    publish(msg)
+  end
+
+  -- ------------------------------------------------------------ the match's turns
+  U.on("melange.turn", function(e)
+    cur = {key = REMOTE.key(e.index), index = e.index, team = e.team, worm = e.worm, yours = false, phase = "waiting"}
+    local n = e.ai and e.team and note(e.team)
+    if n and n.persona == REMOTE.PERSONA then
+      if e.pilot then
+        phone = e.team
+        -- (a fallback turn is played by the game's own AI: nothing of the phone's is taken)
+        if not e.fallback then cur.yours, cur.phase = true, "ordering" end
+      elseif not e.fallback then
+        others[e.team] = true
+      end
+    end
+    for turn in pairs(pending) do
+      local index = tonumber(turn:match(":(%d+)$"))
+      if index and index < e.index then pending[turn] = nil end
+    end
+    if not cur.yours then publishTurn() end     -- ours is told by REMOTE.begin, with the order that was waiting
+  end)
+
+  local function reset() cur, last, pending, phone, others = nil, nil, {}, nil, {} end
+  U.on("melange.match.start", function()
+    matches = matches + 1
+    reset()
+  end)
+  U.on("melange.match.end", reset)
+
+  if wum.web and wum.web.method then
+    local ok, err = pcall(function()
+      channel = wum.web.channel("remote")
+      for _, name in ipairs{"state", "options", "order", "answer"} do wum.web.method(name, REMOTE[name]) end
+    end)
+    if not ok then U.log("warn", "remote: no phone methods: " .. tostring(err)) end
+  end
+end

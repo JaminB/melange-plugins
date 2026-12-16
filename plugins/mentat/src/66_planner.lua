@@ -3,7 +3,12 @@
 --   PLAN.decide(world, o) -> plan      o: level (1..6), persona (id) or style (its vector), mood ({target = team}), seed, recent (the
 --                                      rules names of the team's last items), work (instead of the level's)
 --
---   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those}
+--   o.force: {weapon, target (a slot), stance (an id): only that; ban = {[weapon name] = true}: not those; order = true: a
+--            player's choice (the phone): taken whatever the level thinks of it, where it does anything at all}
+--
+--   PLAN.listing(world, o) -> {{name, key, ammo, targets = {slot...}}...}: every aimed weapon with ammo, at every enemy
+--   PLAN.options(world, o) -> the same, each with here = {slot...}: those with a confirmed shot from where the worm stands
+--     o.force.safe (with order): only a shot that keeps the worm's own side out of harm (the phone's unordered shot)
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate.
@@ -65,6 +70,13 @@ do
     local ctx = {world = world, level = o.level, lv = lv, me = world.me, mood = o.mood, recent = {}, bySlot = {}, range = {},
       nearest = {}, targets = {}, tried = 0, rings = {}}
     ctx.force = o.force or {}
+    -- A player's order is judged with everything known, as the options that offered it were: the level asked for governs the
+    -- walk and the aim, not whether the shot exists.
+    if ctx.force.order then
+      local all = LEVELS.get(LEVELS.GOD)
+      ctx.lv = setmetatable({awareness = all.awareness, weights = all.weights}, {__index = lv})
+      lv = ctx.lv
+    end
     ctx.style, ctx.persona = o.style or PERSONAS.style(o.persona), o.persona
     for _, key in ipairs(o.recent or {}) do ctx.recent[key] = true end
     for _, w in ipairs(world.worms) do
@@ -79,6 +91,11 @@ do
     for i = 1, math.min(#ctx.nearest, MAX_TARGETS) do
       local e = ctx.nearest[i]
       ctx.targets[i] = {id = "w" .. e.slot, slot = e.slot, pos = e.pos}
+    end
+    -- a target that was asked for by name is one, however far down the list it is
+    for i = MAX_TARGETS + 1, #ctx.nearest do
+      local e = ctx.nearest[i]
+      if e.slot == ctx.force.target then ctx.targets[#ctx.targets + 1] = {id = "w" .. e.slot, slot = e.slot, pos = e.pos} end
     end
     return ctx
   end
@@ -245,6 +262,7 @@ do
         d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
         d.full = true
         best = math.max(best, d.score)
+        ctx.hit = ctx.hit or d.gain > 0.5
       end
       if not d or d.gain <= 0.5 then
         c.gain = 0        -- it turned out to do nothing
@@ -265,10 +283,11 @@ do
         e = q.pop()
         world.pause(0.4)
       end
-      if not e or e.v < best * STOP then break end
+      if not e or (not ctx.force.order and e.v < best * STOP) then break end
       world.did(1)
       local step = e.c and further or e.stance and shots or aims
       if not standing(ctx, (e.c or e).stance or here, function() step(e) end) then break end
+      if ctx.force.first and ctx.hit then break end
     end
 
     local out = {}
@@ -284,6 +303,25 @@ do
   end
 
   -- ------------------------------------------------------------ 3. the choice
+  -- True when a candidate could hurt the worm's own side: by what it was flown to do, or because one of them stands so near
+  -- where it goes off that the level's aiming error could take the blast there. A shot nobody flew in full is not trusted.
+  local function harms(ctx, c)
+    if not c.full then return true end
+    local side = ctx.world.side
+    for _, r in ipairs(c.rows) do
+      local w = ctx.bySlot[r.slot]
+      if w and w.side == side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+    end
+    local at = c.option.pos
+    if not at then return true end
+    local spread = SKILL.spread(ctx.lv, c.item.W)
+    local near = (c.item.W.damageRadius or 0) + 30 + PHYS.dist(ctx.me.pos, at) * 2 * (spread.angle + spread.power)
+    for _, w in ipairs(ctx.world.worms) do
+      if w.side == side and PHYS.dist(w.pos, at) < near then return true end
+    end
+    return false
+  end
+
   -- The best plan of each item and target, with what the level's awareness lets it count for, best first.
   local function choices(ctx, found)
     local out, seen, known = {}, {}, 0
@@ -293,9 +331,10 @@ do
     end
     for _, c in ipairs(found) do
       local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
-      if not seen[key] and (c.score > 0 or ctx.force.weapon) then
+      if not seen[key] and (c.score > 0 or ctx.force.weapon) and not (ctx.force.safe and harms(ctx, c)) then
         seen[key] = true
-        local v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known)
+        local v, try
+        if ctx.force.order then v = c.score else v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known) end
         if v then
           c.value, c.try = v, try == "try"
           out[#out + 1] = c
@@ -303,7 +342,7 @@ do
       end
     end
     for _, s in ipairs(ctx.stances) do     -- a crate alone can be worth the turn
-      if s.crate and s.worth > 0 then
+      if s.crate and s.worth > 0 and not ctx.force.order then
         out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
       end
     end
@@ -495,6 +534,68 @@ do
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
+  end
+
+  -- What a player may order: every weapon aimed at an enemy (REMOTE.aimable) that the team has, at every living enemy.
+  local function listed(ctx)
+    local slots = {}
+    for _, e in ipairs(ctx.nearest) do slots[#slots + 1] = e.slot end
+    table.sort(slots)
+    local out, items = {}, {}
+    if #slots == 0 then return out, items end
+    for _, item in ipairs(ctx.items) do
+      if REMOTE.aimable(item.k) then
+        out[#out + 1] = {name = item.name, key = item.k.key, ammo = ctx.world.ammo[item.name], targets = slots}
+        items[#out] = item
+      end
+    end
+    return out, items
+  end
+
+  local function fromHere(world, o)
+    world.slice = PLAN.SLICE
+    local work, forced = o.work, o.force
+    o.work, o.force = math.huge, {stance = "here"}
+    local ctx = prepare(world, o)
+    o.work, o.force = work, forced
+    return ctx
+  end
+
+  PLAN.PAIR = 2000
+  PLAN.SLICE = 70       -- a smaller slice than a decision's: its pairs are short and heavy, and a call has its budget
+
+  -- The list alone, before any shot is searched: cheap, so the player can choose at once.
+  function PLAN.listing(world, o)
+    world.slice = PLAN.SLICE
+    local forced = o.force
+    o.force = nil
+    local ctx = context(world, o)
+    o.force = forced
+    world.limit = math.huge
+    ctx.items = items(ctx)
+    return (listed(ctx))
+  end
+
+  -- The list, with each pair searched as an order is (from where the worm stands: an order without stops walks nowhere) until
+  -- one confirmed shot is found, or PLAN.PAIR work is spent. `here` holds the targets that have one; the others need a walk,
+  -- if they can be hit at all.
+  function PLAN.options(world, o)
+    local ctx = fromHere(world, o)
+    local out, byEntry = listed(ctx)
+    for i, entry in ipairs(out) do
+      local here = {}
+      for _, t in ipairs(ctx.targets) do
+        ctx.items, ctx.hit = {byEntry[i]}, false
+        ctx.force = {target = t.slot, order = true, first = true}
+        world.limit = world.work + PLAN.PAIR
+        search(ctx, 1)
+        if ctx.hit then here[#here + 1] = t.slot end
+        world.pause(2)
+      end
+      table.sort(here)
+      entry.here = here
+    end
+    return out
   end
 
   -- For the tests: every item, target, stance and charge, precisely. Returns the best candidate (nil: none) and the context.

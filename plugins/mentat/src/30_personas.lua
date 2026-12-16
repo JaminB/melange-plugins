@@ -3,7 +3,7 @@ do
   PERSONAS.AXES = {"aggression", "caution", "patience", "melee", "novelty", "cruelty", "showmanship", "loyalty", "greed",
     "vengeance"}
   -- In the catalogue without a style of their own.
-  PERSONAS.PLAIN = {random = true, neutral = true}
+  PERSONAS.PLAIN = {random = true, neutral = true, companion = true}   -- companion: played from a phone (73_remote)
 
   function PERSONAS.check(data)
     local out, axis = {}, {}

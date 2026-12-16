@@ -7,6 +7,7 @@
 --                                 "no-jump", "crate", or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
+--   T.careful                     a phone's walk: at any level no step or hop that hurts, and none towards a landmine ("mine")
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
 --
 -- The model (re-nav, docs/re/hands-nav.md): a worm walks 1.225 units a tick; a forward jump leaves 15 ticks after the press at
@@ -64,6 +65,18 @@ do
     return nil
   end
 
+  -- Whether going from `from` to `to` closes in on a landmine.
+  local function mined(from, to)
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
+      local m = e.pos
+      if m and math.abs(m.y - from.y) < 60 then
+        local d = flat(to, m)
+        if d < MOVE.MINE - 10 and d < flat(from, m) then return true end
+      end
+    end
+    return false
+  end
+
   -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
   local function observe()
     local T = watch
@@ -111,10 +124,15 @@ do
     -- an edge the step would go over: a fall that hurts, or the sea
     local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
     if bad then
-      if bad == "sea" or T.lv.movement.fallRisk <= 0 then
+      if bad == "sea" or T.careful or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
         return nil, bad == "sea" and "sea" or "fall"
       end
+    end
+    local reach = ticks * SPEED + 4
+    if T.careful and mined(w.pos, {x = w.pos.x + math.sin(heading) * reach, z = w.pos.z + math.cos(heading) * reach}) then
+      T.did[#T.did + 1] = "stopped before a mine"
+      return nil, "mine"
     end
     local x0, z0 = w.pos.x, w.pos.z
     local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
@@ -165,7 +183,8 @@ do
       if not T.forceArc then          -- (a test can ask for the hop anyway, to see where it really goes)
         if not land then return false, "arc" end
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
-        if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+        if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
+        if T.careful and mined(w.pos, land) then return false, "mine" end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
@@ -245,7 +264,8 @@ do
     return pts
   end
   local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
-  local REROUTE = {arc = true, landing = true, fall = true, ["no-jump"] = true, stuck = true, level = true, face = true}
+  local REROUTE = {arc = true, landing = true, fall = true, ["no-jump"] = true, stuck = true, level = true, face = true,
+    mine = true}
 
   function EXEC.walk(T, stance, untilMs)
     T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0,
@@ -283,7 +303,8 @@ do
       local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
       if not start then return false end
       local water = (wum.game.match() or {}).waterLevel or -1e9
-      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500}, pauser())
+      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500, maxDist = stance.limit,
+        avoid = stance.avoid, avoidLoad = stance.avoidLoad, maxDrop = stance.maxDrop}, pauser())
       if not R.ms[stance.node] then return false end
       pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
       fromNode, i, stuck, best = start, 1, 0, nil

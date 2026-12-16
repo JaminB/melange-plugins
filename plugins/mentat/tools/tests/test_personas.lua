@@ -4,13 +4,14 @@ local P = ns.PERSONAS
 local spice = H.MW.spice()
 
 local want = {"sardaukar", "tactician", "fremen", "reaver", "bene-gesserit", "swordmaster", "smuggler", "navigator",
-  "random", "neutral"}
+  "companion", "random", "neutral"}
 local personas = spice.aiCatalog.personas
-H.check(#personas == #want, "10 personas")
+H.check(#personas == #want, "11 personas")
 local banks, seen = {}, {}
 for i, id in ipairs(want) do
   local p = personas[i]
   H.check(p.id == id, "persona " .. i .. " is " .. id)
+  -- companion is offered by name: Landsraad 1.3 adds it as a "Phone player" and leaves it out of Random
   H.check((p.hidden == true) == (id == "neutral"), id .. ": only neutral is hidden")
   if P.PLAIN[id] then
     H.check(P.style(id) == nil and p.names == nil and p.speech == nil, id .. " is plain")

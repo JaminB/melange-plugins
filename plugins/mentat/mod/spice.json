@@ -164,6 +164,10 @@
         }
       },
       {
+        "id": "companion",
+        "label": "Phone"
+      },
+      {
         "id": "random",
         "label": "Random"
       },

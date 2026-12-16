@@ -54,9 +54,22 @@ do
 
   -- Everything within reach of a node, nearest (in time) first: {order = {node...}, ms = {}, dist = {}, from = {}} by node.
   -- opt: maxMs, maxDist, jump, backflip (allowances), floor (a node under it is out), max (nodes), start (ms before the first step),
-  -- ban ({[a * 65536 + b] = true}: moves from node a to node b that are not to be used).
+  -- ban ({[a * 65536 + b] = true}: moves from node a to node b that are not to be used), avoid (function(node): true for a node
+  -- not to be entered; asked once a node), avoidLoad (what one answer of avoid costs, in pause units: 0.5 when not given),
+  -- maxDrop (a move that ends more than this below where it starts is out).
+  -- pause(n) is told the work as it goes, 0.5 a node and avoidLoad an answer: a search that runs in a frame's call must give it
+  -- up well inside the call's instruction budget.
   function NAV.reach(g, node, opt, pause)
     local ms, dist, from, done, order, via = {[node] = opt.start or 0}, {[node] = 0}, {}, {}, {}, {}
+    local avoid, avoidLoad, kept, owed = opt.avoid, opt.avoidLoad or 0.5, {}, 0
+    local function off(b)
+      local v = kept[b]
+      if v == nil then
+        v = avoid(b) and true or false
+        kept[b], owed = v, owed + avoidLoad
+      end
+      return v
+    end
     local heap, key, n = {node}, {ms[node]}, 1
     local function less(x, kx, i)   -- ties by number, so the order never depends on anything else
       if kx ~= key[i] then return kx < key[i] end
@@ -98,7 +111,8 @@ do
           local b = e % 2 == 1 and l >> 16 & 0xffff or l & 0xffff
           local need = NEEDS[l >> 32 & 3]      -- a walk, or a drop off an edge, needs nothing
           local q = g.nodes[b]
-          if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) and not (opt.ban and opt.ban[a * 65536 + b]) then
+          if not done[b] and (not need or opt[need]) and q[2] > (opt.floor or -1e9) and not (opt.ban and opt.ban[a * 65536 + b])
+            and not (opt.maxDrop and p[2] - q[2] > opt.maxDrop) and not (avoid and off(b)) then
             local t = ms[a] + (l >> 34) + (need and opt.hopMs or 0)      -- a hop is a risk: a walk round it is worth a little time
             local d = dist[a] + math.sqrt((p[1] - q[1]) ^ 2 + (p[3] - q[3]) ^ 2)
             if t <= (opt.maxMs or 1e9) and d <= (opt.maxDist or 1e9) and (not ms[b] or t < ms[b]) then
@@ -108,7 +122,11 @@ do
           end
           e = g.nxt[e]
         end
-        if #order % 4 == 0 then pause(2) end
+        owed = owed + 0.5
+        if owed >= 2 then
+          pause(owed)
+          owed = 0
+        end
       end
     end
     return {order = order, ms = ms, dist = dist, from = from, via = via}
