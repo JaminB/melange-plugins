@@ -149,7 +149,7 @@ function M.plugin()
     m.weapons = H.MW.jsonDecode(read("weapons.json"))
     m.registry.mods = {}
   end)
-  M.ns = ns
+  M.ns, M.wum = ns, wum
   return ns, mock, wum
 end
 
@@ -167,8 +167,10 @@ M.copy = copy
 
 function M.level(i) return (i - 1) % 6 + 1 end
 
--- Snapshot i as a fresh world. slice: see PHYS.queries. edit(snapshot) may change it first.
-function M.world(i, slice, edit)
+-- Snapshot i as a fresh world. slice: see PHYS.queries. edit(snapshot) may change it first. raw: the plugin also gets the game's
+-- own uncounted wum.game.landRay (the raw ray of the same land), as in the game: the flight search then does not spend the shots'
+-- work on its looks. (Without it that search falls back to the counted world.ray. It is slow, so a test asks for it.)
+function M.world(i, slice, edit, raw)
   local ns = M.ns
   local s = copy(M.snaps[i])
   if edit then edit(s) end
@@ -182,7 +184,9 @@ function M.world(i, slice, edit)
     local y = land.height(r.pos.x, r.pos.z)
     if y > r.pos.y - 0.3 then r.pos.y = y + 0.3 end
   end
-  ns.PHYS.queries(w, queries(land, s.water))
+  local sweep, ray = queries(land, s.water)
+  ns.PHYS.queries(w, sweep, ray)
+  if M.wum then M.wum.game.landRay = raw and ray or nil end
   return ns.WORLD.finish(w, s.me)
 end
 

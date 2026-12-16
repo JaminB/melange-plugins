@@ -28,7 +28,9 @@ stated as a model or an inference.
   for calibration, like the aiming error).
 - **Hard rules (H1)**: a level that may not jump forward (CPU 1) or backflip (below CPU 4) never gets a route with such a
   move from `NAV.reach`, and `EXEC.go` refuses one again (`allowance`).
-- **Falls**: every walking step looks ahead with `wum.game.landRay`. The sea always stops a step. A drop of more than 180
+- **Falls**: every walking step looks ahead with `wum.game.landRay`, every few units along it and at the slope beyond it (a steep
+  shore that slides into the sea is not stepped on; a look the game does not answer is asked again at the next frames, and
+  is never read as safe). A hop up a ledge the worm's width does not fit is not tried. The sea always stops a step. A drop of more than 180
   units (damage from there: `floor((-0.3 - vn) * 100) + 1`, the engine's) stops it too at a level whose
   `movement.fallRisk` is 0 (God). The graph's own drops are all under 180 units. Mentat never plans a fall that hurts: stock's
   hurting falls are 0.02 to 0.16 per 10 turns, inside S4's absolute tolerance.

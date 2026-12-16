@@ -7718,10 +7718,12 @@ end
 -- ROUTE: going to a stance. EXEC.go follows the stance's path of the nav graph by wum.pilot holds, a step at a time, and looks at
 -- where the worm is after every one (pure pursuit): walks, drops off an edge, forward jumps and backflips, then the crate the
 -- stance is for. What a level may do is checked here again (H1: no forward jump at CPU 1, backflips only at CPU 4 and up), and a
--- worm that is about to take a fall that hurts, or to leave the land, stops, when its level takes no such risk.
+-- worm that is about to take a fall that hurts, or to leave the land, stops, when its level takes no such risk. The sea always
+-- stops it: the whole step is looked at, a slope that slides into the sea is not stepped on, a look the game does not answer is no
+-- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
@@ -7757,28 +7759,63 @@ do
     return EXEC.fallDamage(-math.sqrt(-2 * G * h), ratio)
   end
 
-  -- The height of the ground under a point; nil when there is none (the sea, a pit). Unknown (no look) reads as "here".
-  local function ground(x, y, z)
+  local WALK_V = SPEED / 20        -- units per ms
+  -- How far down the ground is under a point: math.huge when there is none (the sea, a pit); nil when the game gave no answer for
+  -- a while (a look it refuses over its budget is asked again at the next frame). With no landRay at all, 0.
+  local function depth(x, y, z)
     local ray = wum.game.landRay
-    if not ray then return y end
-    local t, a = ray(x, y + 25, z, x, y - 600, z)
-    if t == nil then
-      if a == nil then return nil end         -- no land below at all
-      return y                                -- no answer now
+    if not ray then return 0 end
+    for _ = 1, 25 do
+      local t, why = ray(x, y + 25, z, x, y - 600, z)
+      if t then return t * 625 - 25 end
+      if why == nil then return math.huge end
+      EXEC.frame()
     end
-    return y + 25 - t * 625
   end
-
-  -- Looks ahead along a heading: how far the worm would fall, or "sea"; nil when the ground is safe.
-  local function dangerAhead(T, w, heading, len)
-    local water = (wum.game.match() or {}).waterLevel or -1e9
+  -- What lies `len` units along a heading: "sea", "fall" (and its damage: a drop that hurts), "unsure" (no answer: never read as
+  -- safe), or nil. A drop from an edge also carries the walker on, so the flight is followed to where it comes down (sea only: what a
+  -- level takes in falls is its own rule, in stepTo).
+  local function perilAt(w, heading, len, water)
     local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
-    local gy = ground(x, w.pos.y, z)
-    if not gy or gy < water + 4 then return "sea" end
-    local h = w.pos.y - gy
-    local ratio = 100
-    if h > 0 and EXEC.dropDamage(h, ratio) > 0 then return "fall", EXEC.dropDamage(h, ratio) end
-    return nil
+    local h = depth(x, w.pos.y, z)
+    if not h then return "unsure" end
+    if w.pos.y - h < water + 4 then return "sea" end
+    if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
+    if h > 20 and wum.game.sweep then
+      local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
+        {x = 0, y = G, z = 0}, 4000)
+      if hit and hit.y < water + 4 then return "sea" end
+    end
+  end
+  -- Whether a worm that sets foot `foot` units that way slides down a steep shore into the sea: steep there already, and all the
+  -- way down. (A cliff some steps further on is no reason not to set out.)
+  local function slides(w, heading, water, foot)
+    for _, len in ipairs{foot, 10, 20, 30, 45} do
+      local h = depth(w.pos.x + math.sin(heading) * len, w.pos.y, w.pos.z + math.cos(heading) * len)
+      if not h then return "unsure" end
+      if w.pos.y - h < water + 4 then return "sea" end
+      if h < 0.8 * len then return false end
+    end
+    return false
+  end
+  -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP. The whole step is looked at (its middle too), and
+  -- the slope beyond it. A look that is not answered is no "safe".
+  local function walkStep(T, w, heading, ticks)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    local bad, dmg
+    local function ahead(n)
+      local len = n * SPEED + 4
+      local m = math.ceil(len / 6)                      -- a look every 6 units or so, the end of the step last
+      for k = m, 1, -1 do
+        bad, dmg = perilAt(w, heading, len * k / m, water)
+        if bad then break end
+      end
+      if not bad then bad = slides(w, heading, water, n * SPEED + 1) or nil end
+      return bad
+    end
+    if ahead(ticks) and ticks > 5 then ticks = 5 bad, dmg = nil, nil ahead(ticks) end     -- a shorter step may still be safe
+    if bad then return nil, bad, dmg end
+    return ticks
   end
 
   -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
@@ -7826,11 +7863,12 @@ do
       k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
-    local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    local n, bad, dmg = walkStep(T, w, heading, ticks)
+    ticks = n or ticks
     if bad then
-      if bad == "sea" or T.lv.movement.fallRisk <= 0 then
+      if bad ~= "fall" or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
-        return nil, bad == "sea" and "sea" or "fall"
+        return nil, bad == "sea" and "sea" or bad == "unsure" and "look" or "fall"
       end
     end
     local x0, z0 = w.pos.x, w.pos.z
@@ -7867,6 +7905,18 @@ do
     return {x = hit.x, y = hit.y, z = hit.z, t = hit.t, damage = EXEC.fallDamage(a.vy + G * hit.t)}
   end
 
+  -- Whether a jump up a ledge has room for the worm's width: the arc is a line, and a worm whose side meets the lip falls back
+  -- (measured on Helter Skelter: 3 such jumps and 4 good ones, arcs 6 units to the left and right of the middle one).
+  function EXEC.hopFits(kind, pos, yaw, land)
+    if land.y - pos.y < 20 then return true end
+    for _, s in ipairs{-6, 6} do
+      local p = {x = pos.x + math.cos(yaw) * s, y = pos.y, z = pos.z - math.sin(yaw) * s}
+      local side = EXEC.hopLanding(kind, p, yaw)
+      if side and flat(side, pos) > 12 and (math.abs(side.y - land.y) > 5 or flat(side, land) > 18) then return false end
+    end
+    return true
+  end
+
   local function hop(T, kind, to, cell)
     local m = T.lv.movement
     if (kind == "jump" and not m.jump) or (kind == "backflip" and not m.backflip) then return false, "allowance" end
@@ -7882,6 +7932,7 @@ do
       if not T.forceArc then          -- (a test can ask for the hop anyway, to see where it really goes)
         if not land then return false, "arc" end
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
+        if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
       end
     end
