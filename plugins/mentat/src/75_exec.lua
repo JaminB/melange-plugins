@@ -139,6 +139,11 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if MOVE.safeReach then
+      local r = MOVE.safeReach
+      U.log("info", string.format("safe: turn %d team %d reach %d here %s line %.1f clock %s", T.index, T.team, r.n, tostring(r.here), r.line, tostring(r.clock)))
+      MOVE.safeReach = nil
+    end
     if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
       cand = plan.dump, prior = plan.dumpPrior, base = EXEC.shadowBase, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
