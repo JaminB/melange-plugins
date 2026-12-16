@@ -1,6 +1,7 @@
--- roster (87_roster): the Mentat rows of the Teams tab (Melange 0.21): computer-played teams, the sides teams play on, the
+-- roster (87_roster): who plays besides the people (Melange 0.21): computer-played teams, phones, the sides teams play on, the
 -- host's caps, seat takeover, and the requests other players send. On a core without the AI-team layer (0.19, 0.20)
--- ROSTER.visible() is false and the tab is 1.2's.
+-- ROSTER.visible() is false. This file is the calculations and the edits; the line-up (91_home) and the page of one team
+-- (92_team) draw them. The player reads "computer player"; "Mentat" is the mod that plays them and the word of this code.
 --
 -- The document's `teams` gets four more members, each written only when needed (a document without them hashes as before):
 --   ai        the Mentats: {name, level, persona, seed, worms, owner?, side?}. They start after the players' teams.
@@ -19,10 +20,9 @@
 -- takes an answered request back, and the host then forgets the answer. Nothing of this touches the match: an approved
 -- Mentat is an entry of the host's document, which every player agrees to as usual.
 do
-  local C = SKIN.C
   local R = {}
   ST.ROSTER = R
-  local TEAMS, MODE = ST.TEAMS, ST.MODE
+  local TEAMS = ST.TEAMS
 
   local BRAIN = "mentat"
   local MAX_SIDES, MAX_HUMANS = 4, 4
@@ -107,6 +107,32 @@ do
   function R.perPlayer() return setting("roster.per", 2, 0, 7) end
   function R.total() return math.min(setting("roster.total", 8, 2, 8), R.maxTeams()) end
 
+  -- The names of the people on this PC, {["2"] = "Sam"}; the first one is the player.
+  function R.names()
+    local t = sget("roster.names")
+    return type(t) == "table" and t or {}
+  end
+  function R.defaultName(i, name)
+    if type(name) == "string" and name ~= "" then return name end
+    return i == 1 and "You" or ("Player " .. i)
+  end
+  function R.setNames(t)
+    local out = {}
+    for k, v in pairs(type(t) == "table" and t or {}) do
+      if type(v) == "string" then out[tostring(k)] = U.trim(v, 24) end
+    end
+    pcall(wum.storage.set, "roster.names", next(out) ~= nil and out or nil)
+  end
+  function R.setName(i, name)
+    local t = U.copy(R.names())
+    name = U.trim(name, 24)
+    t[tostring(i)] = name ~= "" and name or nil
+    R.setNames(t)
+  end
+
+  -- Writes the number of people and nothing else (Undo, and the edits below that fix the document themselves).
+  function R.keepHumans(n) pcall(wum.storage.set, "roster.humans", U.clamp(n, 1, MAX_HUMANS)) end
+
   local settings = {}
   function R.set(k, v)
     pcall(wum.storage.set, "roster." .. k, v)
@@ -143,7 +169,8 @@ do
       end
       return out, true
     end
-    for i = 1, R.offlineHumans() do out[i] = {ref = i, name = "Team " .. i} end
+    local names = R.names()
+    for i = 1, R.offlineHumans() do out[i] = {ref = i, name = R.defaultName(i, names[tostring(i)]), me = i == 1} end
     return out, false
   end
 
@@ -158,7 +185,7 @@ do
     for _, h in ipairs((R.humans())) do
       if h.ref == ref then return h.name end
     end
-    if type(ref) == "number" then return "Team " .. ref end
+    if type(ref) == "number" then return R.defaultName(ref, R.names()[tostring(ref)]) end
     return tostring(ref)
   end
 
@@ -181,19 +208,17 @@ do
 
   ---------------------------------------------------------------- the catalogue
 
+  -- How good a computer player is, in words (the phone's own set-up says Easy, Medium and Hard for 1, 3 and 5 too).
+  local LEVELS = {"Easy", "Easy +", "Medium", "Medium +", "Hard", "Expert"}
+
   function R.levels()
     local out = {}
     local b = R.brain()
-    for _, l in ipairs(b and b.levels or {}) do out[#out + 1] = {level = l.level, label = l.label or ("CPU " .. tostring(l.level))} end
+    for _, l in ipairs(b and b.levels or {}) do out[#out + 1] = {level = l.level, label = LEVELS[l.level] or l.label or tostring(l.level)} end
     return out
   end
 
-  function R.levelText(n)
-    for _, l in ipairs(R.levels()) do
-      if l.level == n then return l.label end
-    end
-    return n == 6 and "God" or ("CPU " .. tostring(n))
-  end
+  function R.levelText(n) return LEVELS[n] or tostring(n) end
 
   local function persona(id)
     local b = R.brain()
@@ -210,13 +235,14 @@ do
     for _, p in ipairs(b and b.personas or {}) do
       if not p.hidden and p.id ~= "random" and p.id ~= PHONE then out[#out + 1] = {id = p.id, label = p.label or p.id} end
     end
-    out[#out + 1] = {id = "random", label = "Random"}
+    out[#out + 1] = {id = "random", label = "Surprise me"}
     return out
   end
 
   function R.personaText(id)
+    if id == "random" then return "Surprise me" end
     local p = persona(id)
-    return p and p.label or (id == "random" and "Random" or tostring(id))
+    return p and p.label or tostring(id)
   end
 
   local function listedPersona(id)
@@ -260,7 +286,7 @@ do
     if not s then return nil end
     local own = type(doc.mods) == "table" and type(doc.mods[m.mod]) == "table" and doc.mods[m.mod][CLOCK]
     local v = U.num(own) or U.num(s.default)
-    return v and v > 0 and v or nil, m.title or "This mode"
+    return v and v > 0 and v or nil, m.title or "This match", s, m.mod
   end
 
   local function phoneName(ai)
@@ -288,7 +314,7 @@ do
     local locked = m and type(m.lock) == "table" and m.lock.TurnTime
     if locked then
       if locked >= PHONE_TURN then return nil end
-      return string.format("This mode fixes the turn time at %s, so a Phone player has less time than the usual %s.",
+      return string.format("This match fixes the turn time at %s, so somebody on a phone has less time than the usual %s.",
         seconds(locked), seconds(PHONE_TURN))
     end
     local was = type(nd.scheme) == "table" and nd.scheme.TurnTime or turnOf(nd)
@@ -296,19 +322,12 @@ do
     nd.scheme = type(nd.scheme) == "table" and nd.scheme or {}
     if turnOf({format = nd.format, mode = nd.mode}) == PHONE_TURN then nd.scheme.TurnTime = nil else nd.scheme.TurnTime = PHONE_TURN end
     if next(nd.scheme) == nil then nd.scheme = nil end
-    return string.format("Turn time is now %s%s, so the Phone player has time to play.", seconds(PHONE_TURN),
+    return string.format("Turn time is now %s%s, so there is time to play on the phone.", seconds(PHONE_TURN),
       was and (" (it was " .. seconds(was) .. ")") or "")
   end
 
   local function tellTurn(text)
     if text then U.emit("toast", {id = "phone-turn", kind = "info", life = 9000, text = text}) end
-  end
-
-  -- A phone's team plays only by these rules, and the switch is off again after every start of the game: setting one up
-  -- turns it on.
-  local function useRules()
-    if ST.isActive() or not ST.setActive(true) then return end
-    U.emit("toast", {id = "phone-rules", kind = "info", life = 9000, text = "\"Use these rules\" is now on: without it the phone has no team."})
   end
 
   -- Random becomes one of the listed personas, one no other Mentat of the roster has while there is one.
@@ -337,8 +356,8 @@ do
     end
     if #free > 0 then return free[rand(#free) + 1] end
     local i = 1
-    while used["Mentat " .. i] do i = i + 1 end
-    return "Mentat " .. i
+    while used["Computer " .. i] do i = i + 1 end
+    return "Computer " .. i
   end
 
   -- A complete roster entry from a request or a click: {level, persona, worms, owner, name}.
@@ -472,7 +491,7 @@ do
   ---------------------------------------------------------------- the member, kept right
 
   -- Makes the roster members of a teams table right for the players of now: sides without players who left, at most 4
-  -- sides, `max` only past 4 teams. Called for every write of the Teams tab; a table without a roster is left alone.
+  -- sides, `max` only past 4 teams. Called for every write of the `teams` member; a table without a roster is left alone.
   function R.tidy(t)
     if not R.has(t) then return t end
     if type(t.ai) ~= "table" or #t.ai == 0 then t.ai = nil end
@@ -526,17 +545,17 @@ do
   -- Why one more Mentat of `owner` (a key; nil offline) cannot join, or nil.
   function R.refusal(owner, doc)
     doc = doc or ST.doc()
-    if not R.ready() then return "Mentats need the Mentat plugin, switched on" end
+    if not R.ready() then return "Computer players need the Mentat mod, switched on" end
     local humans, online = R.humans()
     local ai = R.ai(doc)
     if #humans + #ai + 1 > R.total() then
-      return string.format("No room for another Mentat: the match is set to %d teams at most", R.total())
+      return string.format("No room for another team: %d is the most here", R.total())
     end
     if online and owner then
       local n = 0
       for _, a in ipairs(ai) do if a.owner == owner then n = n + 1 end end
       if n >= R.perPlayer() then
-        return string.format("%s already has %d Mentat%s, the most per player", R.nameOf(owner), n, n == 1 and "" or "s")
+        return string.format("%s's PC runs %d computer player%s already, the most allowed", R.nameOf(owner), n, n == 1 and "" or "s")
       end
     end
     return nil
@@ -565,7 +584,7 @@ do
     local why = R.refusal(spec.owner)
     if spec.persona == PHONE then
       if online and not inLobby(humans, spec.owner) then why = GONE end
-      if not R.phoneReady() then why = "A Phone player needs a newer Mentat plugin, switched on" end
+      if not R.phoneReady() then why = "Playing from a phone needs a newer Mentat mod, switched on" end
     end
     if why then return refuse(why) end
     local nd, t = begin()
@@ -585,15 +604,17 @@ do
     end
     -- only a new Phone player: the host may have set another turn time since the last one
     local told = R.isPhone(e) and R.phoneTurn(nd) or nil
-    local ok, code = commit(nd, (R.isPhone(e) and "Phone player " or "Mentat ") .. e.name)
-    if ok then tellTurn(told) end
-    if ok and R.isPhone(e) then useRules() end
+    local ok, code = commit(nd, (R.isPhone(e) and "Phone " or "Computer player ") .. e.name)
+    if ok then
+      tellTurn(told)
+      R.added = {name = e.name, at = U.now(), full = #(select(2, R.teams(nd))) < #(R.teams(nd)) and not spec.withOwner}
+    end
     return ok, code
   end
 
   -- Why the player's own team cannot be played from a phone here, or nil.
   function R.ownRefusal()
-    if not R.phoneReady() then return "Playing from a phone needs a newer Mentat plugin, switched on" end
+    if not R.phoneReady() then return "Playing from a phone needs a newer Mentat mod, switched on" end
     local _, online = R.humans()
     if online then return "In a lobby, host or join from the phone to play your own team there" end
     return nil
@@ -610,10 +631,7 @@ do
       if #t.ai == 0 then t.ai = nil end
       return commit(nd, "Own team from the phone")
     end
-    if was then
-      useRules()
-      return true
-    end
+    if was then return true end
     local why = R.ownRefusal()
     if why then return refuse(why) end
     t.ai = type(t.ai) == "table" and t.ai or {}
@@ -634,7 +652,6 @@ do
     local ok, code = commit(nd, "Own team from the phone")
     if ok then
       tellTurn(told)
-      useRules()
     end
     return ok, code
   end
@@ -669,13 +686,13 @@ do
       local n = 0
       for _, o in ipairs(t.ai) do if o.owner == v then n = n + 1 end end
       if n >= R.perPlayer() then
-        return refuse(string.format("%s already has %d Mentat%s, the most per player", R.nameOf(v), n, n == 1 and "" or "s"))
+        return refuse(string.format("%s's PC runs %d computer player%s already, the most allowed", R.nameOf(v), n, n == 1 and "" or "s"))
       end
       a.owner = v
     elseif field == "level" then a.level = U.clamp(math.floor(v), 1, 6)
     elseif field == "worms" then a.worms = U.clamp(math.floor(v), 1, 8)
     else return false, "field" end
-    return commit(nd, "Mentat " .. a.name, "m" .. i .. "." .. field)
+    return commit(nd, "Computer player " .. a.name, "m" .. i .. "." .. field)
   end
 
   function R.remove(i)
@@ -684,7 +701,7 @@ do
     if not (type(t.ai) == "table" and t.ai[i]) then return false, "no-mentat" end
     local gone = table.remove(t.ai, i)
     if #t.ai == 0 then t.ai = nil end
-    return commit(nd, "Mentat " .. gone.name .. " removed")
+    return commit(nd, gone.name .. " taken out")
   end
 
   -- Takes everything of the roster out (Mentats, sides, takeover).
@@ -692,7 +709,7 @@ do
     if ST.readonly() then return false, "readonly" end
     local nd, t = begin()
     t.ai, t.sides, t.max, t.takeover = nil, nil, nil, nil   -- the phone's teams too: without Mentat nothing plays them
-    return commit(nd, "Mentats removed")
+    return commit(nd, "Computer players taken out")
   end
 
   -- Puts a team on a side: who = {human = ref} or {ai = index}; with = another such team, or false for a side of its own.
@@ -711,9 +728,9 @@ do
     a.side = nil
     if b then join(teams, a, b) end
     if #teams > MAX_SIDES and #sidesOf(teams) > MAX_SIDES then
-      return refuse("At most 4 sides: with more than 4 teams some have to be allies")
+      return refuse("There are four sides at most: with more teams than that, some have to play together")
     end
-    if #sidesOf(teams) < 2 then return refuse("Every team would be on one side: a match needs two") end
+    if #sidesOf(teams) < 2 then return refuse("Then everybody would be on one side: a match needs two") end
     storeSides(t, teams)
     if #t.ai == 0 then t.ai = nil end
     return commit(nd, "Sides", "sides")
@@ -726,10 +743,10 @@ do
 
   function R.setTakeover(on)
     if ST.readonly() then return false, "readonly" end
-    if on and not R.ready() then return refuse("Seat takeover needs the Mentat plugin, switched on") end
+    if on and not R.ready() then return refuse("This needs the Mentat mod, switched on") end
     local nd, t = begin()
     t.takeover = on and {on = true, level = 3, afkTurns = 2} or nil
-    return commit(nd, "Seat takeover")
+    return commit(nd, "Computer takes over")
   end
 
   -- Another mode, a reset or a preset brings its own turn time: a Phone player keeps theirs. No undo step of its own.
@@ -744,7 +761,7 @@ do
     local m = ST.mode(nd.mode)
     if m and type(m.lock) == "table" and m.lock.TurnTime then
       tellTurn(told)
-    elseif ST.amend(nd, "Turn time for the Phone player") then
+    elseif ST.amend(nd, "Turn time for the phone") then
       tellTurn(told)
     end
   end)
@@ -788,8 +805,8 @@ do
   end
 
   function R.askText(a)
-    return string.format("%s %s, %d worm%s, %s", R.levelText(a.level), R.personaText(a.persona), a.worms, a.worms == 1 and "" or "s",
-      a.withMe and "allied" or "a side of its own")
+    return string.format("%s, %s, %d worm%s, %s", R.levelText(a.level), R.personaText(a.persona), a.worms, a.worms == 1 and "" or "s",
+      a.withMe and "on their side" or "on its own side")
   end
 
   -- The host's list of what waits for an answer: {{member = {id, name, ref}, id, level, persona, worms, withMe}}.
@@ -868,17 +885,17 @@ do
 
   -- Why I cannot ask for one more now, or nil.
   function R.askRefusal()
-    if not R.ready() then return "Mentats need the Mentat plugin, switched on" end
-    if not LOBBY.isPeer() then return "You are the host: add it yourself" end
-    if not channel() then return "Requests are not available (the peer channel is off)" end
-    if not hostCaps then return "The host has no Landsraad 1.3 with Mentats" end
+    if not R.ready() then return "Computer players need the Mentat mod, switched on" end
+    if not LOBBY.isPeer() then return "You are the host: add one yourself" end
+    if not channel() then return "Asking is not possible here: Melange's link between players is off" end
+    if not hostCaps then return "The host's Landsraad can't take requests" end
     if not R.myKey() then return "You are not in the lobby yet" end
     local doc, mine = LOBBY.doc(), #asks
     local ai = R.ai(doc)
     for _, a in ipairs(ai) do if a.owner == R.myKey() then mine = mine + 1 end end
-    if mine >= hostCaps[1] then return string.format("The host allows %d Mentat%s per player", hostCaps[1], hostCaps[1] == 1 and "" or "s") end
+    if mine >= hostCaps[1] then return string.format("The host allows %d computer player%s each", hostCaps[1], hostCaps[1] == 1 and "" or "s") end
     if #(R.humans()) + #ai + #asks + 1 > hostCaps[2] then return string.format("The host allows %d teams in all", hostCaps[2]) end
-    if #asks >= MAX_ASKS then return "You already have " .. MAX_ASKS .. " requests waiting" end
+    if #asks >= MAX_ASKS then return "You already have " .. MAX_ASKS .. " questions waiting" end
     return nil
   end
 
@@ -922,7 +939,7 @@ do
       local k = req.member.id .. "/" .. req.id
       waiting[k] = true
       if not told[k] then
-        U.emit("toast", {id = "mentat-request", text = req.member.name .. " asks for a Mentat: " .. R.askText(req), kind = "info",
+        U.emit("toast", {id = "mentat-request", text = req.member.name .. " would like a computer player: " .. R.askText(req), kind = "info",
           life = 10000, actions = {{"Show", function()
             SHELL.setOpen(true)
             SHELL.selectTab("teams")
@@ -949,7 +966,7 @@ do
       for _, a in ipairs(asks) do
         if a.id == tonumber(id) then
           U.emit("toast", {id = "mentat-answer", kind = "info", life = 8000,
-            text = (v == "a" and "The host added your Mentat: " or "The host turned your Mentat down: ") .. R.askText(a)})
+            text = (v == "a" and "The host added your computer player: " or "The host said no to your computer player: ") .. R.askText(a)})
           R.withdraw(a.id)
           break
         end
@@ -988,33 +1005,19 @@ do
   local brought = nil
   function R.mismatch() return brought ~= R.offlineHumans() and brought or nil end
 
-  local function teamsText(n) return n .. (n == 1 and " team" or " teams") end
   function R.mismatchText()
     local n = R.mismatch()
     if not n then return nil end
-    return string.format("Your last local match got %s from the game's own set-up, but Players' teams says %d. %s", teamsText(n), R.offlineHumans(),
-      n > R.offlineHumans() and "Take the extra one out there, or change it here." or "Change it here.")
+    return string.format("Your last local match had %s from the game's own menu, but there %s here. Set the same number in both%s.",
+      n == 1 and "one person's team" or (n .. " people's teams"), R.offlineHumans() == 1 and "is one person" or ("are " .. R.offlineHumans() .. " people"),
+      ST.PLAY and ST.PLAY.canStartHere() and ", or press Start match here" or "")
   end
 
-  -- "Use these rules" is off and a team is meant for a phone: what to say, or nil.
-  function R.rulesOff(doc)
-    if ST.readonly() or not hasPhone(doc) or ST.isActive() then return nil end
-    return "\"Use these rules\" is OFF, so nothing plays from the phone. Turn it on below."
-  end
-
-  local inMatch, reminded = false, false
+  local inMatch = false
   function R.watchLocal()
     local now = LOBBY.inMatch()
     if not now then
       inMatch = false
-      -- the game starts with the switch off and the draft of last time: said once, while there is time to do something
-      if not reminded and not LOBBY.inLobby() and R.ready() then
-        reminded = true
-        if R.rulesOff(ST.doc()) then
-          U.emit("toast", {id = "phone-rules", kind = "info", life = 15000, text = "A team is set up to play from your phone, but \"Use these rules\" is off.",
-            actions = {{"Turn it on", function() ST.setActive(true) end}}})
-        end
-      end
       return
     end
     if inMatch or LOBBY.inLobby() then return end
@@ -1057,13 +1060,13 @@ do
       if not seen[k] then
         seen[k] = true
         parts[#parts + 1] = {k, k == 1 and string.format("a team on its own plays 1 turn in %d", n)
-          or string.format("each of %d allies 1 in %d", k, n * k)}
+          or string.format("each of %d that play together 1 in %d", k, n * k)}
       end
     end
     table.sort(parts, function(a, b) return a[1] < b[1] end)
     local out = {}
     for i, p in ipairs(parts) do out[i] = p[2] end
-    return string.format("Turns go round the %d sides: %s.", n, table.concat(out, ", "))
+    return string.format("Sides take turns, %d of them: %s.", n, table.concat(out, ", "))
   end
 
   -- "With 2 teams + 2 Mentats: 8/8 + 4/4 - 24 worms ...": the core's own plan, n players' teams then the Mentats.
@@ -1072,15 +1075,15 @@ do
     local ai = R.ai(doc)
     local p = #phones(doc)
     local head = string.format("With %d team%s", n, n == 1 and "" or "s")
-    if #ai > p then head = head .. string.format(" + %d Mentat%s", #ai - p, #ai - p == 1 and "" or "s") end
-    if p > 0 then head = head .. string.format(" + %d Phone player%s", p, p == 1 and "" or "s") end
+    if #ai > p then head = head .. string.format(" + %d computer player%s", #ai - p, #ai - p == 1 and "" or "s") end
+    if p > 0 then head = head .. string.format(" + %d on a phone", p) end
     head = head .. ": "
     local arr = TEAMS.worms(doc)
     local lobby, w6 = false, TEAMS.LOBBY_WORST
     for i = 1, n do lobby = lobby or arr[i] == 0 end
     local ok, plan = pcall(wum.rules.teamPlan, t, n, lobby and {w6, w6, w6, w6} or nil)
     if not ok or type(plan) ~= "table" then
-      return head .. string.format("too many. A match here holds %d teams: remove a Mentat.", R.maxTeams())
+      return head .. string.format("too many. A match here holds %d teams: take one out.", R.maxTeams())
     end
     local got, asked = {{}, {}}, {{}, {}}
     for i = 1, n + #ai do
@@ -1101,27 +1104,26 @@ do
     local out = {}
     local t = type(doc) == "table" and doc.teams
     if not (R.visible() and R.has(t)) then return out end
-    out[#out + 1] = R.rulesOff(doc)
     local clock, mode = R.teamClock(doc)
     if clock and hasPhone(doc) then
-      out[#out + 1] = string.format("%s gives each team %s for the whole match, and it runs while you plan on the phone: one turn can use it up. Pick another mode.",
-        mode, seconds(clock))
+      out[#out + 1] = string.format("%s gives each team %s for the whole match, and that runs on while somebody plans on a phone.",
+        mode, ST.seconds(clock))
     end
     if not LOBBY.inLobby() then out[#out + 1] = R.mismatchText() end
     if R.ownSeat(doc) then
-      out[#out + 1] = "The first team of the game's own set-up is played from the phone. On this PC, open Connect phone in Melange and scan the code."
-      if #phones(doc) > 0 then out[#out + 1] = "One phone plays one team: take the Phone player out, or turn this off." end
+      out[#out + 1] = "You play from your phone. On this PC, open Connect phone in Melange and scan the code."
+      if #phones(doc) > 0 then out[#out + 1] = "One phone plays one team: take the other phone out." end
     end
     out[#out + 1] = R.turnShare(doc)
     local teams, groups = R.teams(doc)
-    if #teams > 1 and #groups < 2 then out[#out + 1] = "Every team is on one side: a match needs two." end
+    if #teams > 1 and #groups < 2 then out[#out + 1] = "Everybody is on one side: a match needs two." end
     if #teams > R.maxTeams() then
-      out[#out + 1] = string.format("%d teams are too many: a match here holds %d. Remove a Mentat to start.", #teams, R.maxTeams())
+      out[#out + 1] = string.format("%d teams are too many: a match here holds %d. Take one out to start.", #teams, R.maxTeams())
     elseif #teams > 4 then
-      out[#out + 1] = "Maps laid out per team (Statue Defend, Fort) hold 4 teams: with more the match is refused there."
+      out[#out + 1] = "Statue Defend and Fort maps hold 4 teams: with more the match can't be played there."
     end
     local s = LOBBY.state()
-    if s.inLobby and s.holding and type(s.why) == "string" and s.why ~= "" then out[#out + 1] = "Start held: " .. U.trim(s.why, 140) end
+    if s.inLobby and s.holding and type(s.why) == "string" and s.why ~= "" then out[#out + 1] = "The game can't start: " .. U.trim(s.why, 140) end
     local owners, seen = {}, {}
     local humans, online = R.humans()
     local here = {}
@@ -1129,7 +1131,7 @@ do
     for _, a in ipairs(phones(doc)) do
       local k = online and a.owner or "here"
       if k ~= "here" and not here[k] then
-        out[#out + 1] = tostring(a.name) .. ": waiting for its player to join. Remove it to start without them."
+        out[#out + 1] = tostring(a.name) .. ": waiting for its player to join. Take it out to start without them."
       else
         if not seen[k] then owners[#owners + 1] = k end
         seen[k] = (seen[k] or 0) + 1
@@ -1138,42 +1140,42 @@ do
     for _, k in ipairs(owners) do
       local where = (k == "here" or k == R.myKey()) and "this PC" or (R.nameOf(k) .. "'s PC")
       out[#out + 1] = "Phone: on " .. where .. ", open Connect phone in Melange and scan the code."
-      if seen[k] > 1 then out[#out + 1] = string.format("The %d Phone players on %s share one phone: pass it round.", seen[k], where) end
+      if seen[k] > 1 then out[#out + 1] = string.format("The %d phone teams on %s share one phone: pass it round.", seen[k], where) end
     end
     if #owners > 0 or R.ownSeat(doc) then
       local turn = ST.fieldState("TurnTime").value
       if turn == PHONE_TURN then
-        out[#out + 1] = "Turn time is " .. seconds(PHONE_TURN) .. " for Phone players."
+        out[#out + 1] = "Turn time is " .. seconds(PHONE_TURN) .. ", so there is time to play on the phone."
       elseif turn then
-        out[#out + 1] = string.format("Turn time is %s: Phone players are meant to have %s.", seconds(turn), seconds(PHONE_TURN))
+        out[#out + 1] = string.format("Turn time is %s. On a phone %s is better.", seconds(turn), seconds(PHONE_TURN))
       end
     end
-    if LOBBY.inLobby() and R.has(t) then out[#out + 1] = "Every player needs Melange 0.21" .. ((t.ai or t.takeover) and ", Landsraad 1.3 and Mentat." or ".") end
+    if LOBBY.inLobby() and R.has(t) then out[#out + 1] = "Every player needs Melange 0.21" .. ((t.ai or t.takeover) and ", Landsraad 1.3 or later and the Mentat mod." or " or later.") end
     return out
   end
 
   -- One Mentat in words: "House Varkesh (CPU 3, Fremen, 4 worms)".
   function R.mentatText(a)
     if R.isPhone(a) then
-      return string.format("%s (Phone player, %d worm%s)", tostring(a.name), a.worms or 0, a.worms == 1 and "" or "s")
+      return string.format("%s (on a phone, %d worm%s)", tostring(a.name), a.worms or 0, a.worms == 1 and "" or "s")
     end
     return string.format("%s (%s, %s, %d worm%s)", tostring(a.name), R.levelText(a.level), R.personaText(a.persona), a.worms or 0,
       a.worms == 1 and "" or "s")
   end
 
-  local FIELD = {name = "name", level = "level", persona = "persona", worms = "worms", side = "side", owner = "player", seed = "seed", brain = "brain"}
+  local FIELD = {name = "name", level = "strength", persona = "character", worms = "worms", side = "side", owner = "player", seed = "seed", brain = "brain"}
 
   -- The label and the value text of a change of a roster member (30_state asks), or nil for the other team keys.
   function R.changeLabel(key)
     key = tostring(key)
     local n, f = key:match("^ai%.(%d+)%.?(%a*)$")
-    if n then return "Mentat " .. n .. (FIELD[f] and (" " .. FIELD[f]) or "") end
+    if n then return "Computer player " .. n .. (FIELD[f] and (" " .. FIELD[f]) or "") end
     n = key:match("^sides%.(%d+)$")
     if n then return "Side " .. n end
     if key == "max" then return "Team limit" end
-    if key == "takeover.on" then return "Seat takeover" end
-    if key == "takeover.level" then return "Takeover level" end
-    if key == "takeover.afkTurns" then return "Takeover after idle turns" end
+    if key == "takeover.on" then return "A computer takes over" end
+    if key == "takeover.level" then return "Strength of who takes over" end
+    if key == "takeover.afkTurns" then return "Turns until it takes over" end
     return nil
   end
 
@@ -1197,40 +1199,7 @@ do
     return tostring(v)
   end
 
-  ---------------------------------------------------------------- the rows
-
-  local picked = {}
-
-  -- A button that opens a list; returns the picked value once.
-  local function picker(id, x0, y0, x1, y1, shown, list, enabled, sc)
-    local v = picked[id]
-    if v ~= nil then
-      picked[id] = nil
-      return v
-    end
-    if W.button(id, x0, y0, x1, y1, shown, {size = 16 * sc, enabled = enabled}) then
-      W.togglePopover(id, x0, y0, x1, y1, list, function(x) picked[id] = x end)
-    end
-    W.isOpen(id)
-    return nil
-  end
-
-  local function levelList(cur)
-    local out = {}
-    for _, l in ipairs(R.levels()) do out[#out + 1] = {label = l.label, value = l.level, on = l.level == cur} end
-    return out
-  end
-  local function personaList(cur)
-    local out = {}
-    for _, p in ipairs(R.personas()) do out[#out + 1] = {label = p.label, value = p.id, on = p.id == cur} end
-    return out
-  end
-  local function wormText(n) return n .. (n == 1 and " worm" or " worms") end
-  local function wormList(cur)
-    local out = {}
-    for n = 1, 8 do out[n] = {label = wormText(n), value = n, on = n == cur} end
-    return out
-  end
+  ---------------------------------------------------------------- what the pages ask
 
   -- Where a team can go: a side of its own, or with any other team. Values are strings ("own", "h:<ref>", "a:<index>").
   local function sideList(doc, who)
@@ -1275,269 +1244,120 @@ do
   end
   R.sideText = sideText
 
-  local function stripe(x0, y0, x1, y1, sc, idx)
-    if idx % 2 == 0 then SKIN.rect(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, C.black, 0.12) end
-  end
+  R.sideList, R.sideTarget = sideList, sideTarget
+  R.PHONE, R.PHONE_TURN, R.MAX_HUMANS = PHONE, PHONE_TURN, MAX_HUMANS
+  function R.hasPhone(doc) return hasPhone(doc) end
+  function R.phones(doc) return phones(doc) end
+  function R.phoneName(doc) return phoneName(R.ai(doc)) end
 
-  -- A Mentat: name, player, level, persona, worms, side, remove.
-  local function drawMentat(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    local a, i = it.mentat, it.index
-    local id = "teams.m" .. i
-    local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
-    local x = x0 + 22 * sc
-    SKIN.rect(x0 + 8 * sc, y0, x0 + 13 * sc, y1 - 2 * sc, C.seek)
-    local edit = not ro and R.ready()
-    local function cell(w)
-      local a0 = x
-      x = x + (w + 6) * sc
-      return a0, a0 + w * sc
-    end
-    local function text(w, s, col)
-      local a0, a1 = cell(w)
-      SKIN.text(a0 + 4 * sc, y0, s, 17 * sc, col or C.cream, {vcenter = y1 - y0 - 2 * sc, maxWidth = a1 - a0 - 8 * sc})
-    end
-    local _, online = R.humans()
-    local owner = online and (a.owner and R.nameOf(a.owner) or "-") or "this PC"
-    if not edit then
-      text(236, a.name, C.title)
-      text(186, owner)
-      if R.isPhone(a) then
-        text(294, "Phone player")
-      else
-        text(112, R.levelText(a.level))
-        text(176, R.personaText(a.persona))
-      end
-      text(112, wormText(a.worms))
-      text(236, sideText(doc, {ai = i}))
-      return
-    end
-    local phone = R.isPhone(a)
-    local a0, a1
-    if phone then
-      text(236, a.name, C.title)
-    else
-      a0, a1 = cell(236)
-      if W.button(id .. ".name", a0, cy0, a1, cy1, a.name, {size = 17 * sc}) then R.update(i, "name") end
-    end
-    a0, a1 = cell(186)
-    local owners = {}
-    for _, h in ipairs((R.humans())) do owners[#owners + 1] = {label = h.name, value = h.ref, on = h.ref == a.owner} end
-    local v = picker(id .. ".owner", a0, cy0, a1, cy1, owner, owners, online, sc)
-    if v ~= nil and online then R.update(i, "owner", v) end
-    if phone then
-      text(294, "Phone player")          -- where a Mentat has its level and persona
-    else
-      a0, a1 = cell(112)
-      v = picker(id .. ".level", a0, cy0, a1, cy1, R.levelText(a.level), levelList(a.level), true, sc)
-      if v ~= nil then R.update(i, "level", v) end
-      a0, a1 = cell(176)
-      v = picker(id .. ".persona", a0, cy0, a1, cy1, R.personaText(a.persona), personaList(a.persona), true, sc)
-      if v ~= nil then R.update(i, "persona", v) end
-    end
-    a0, a1 = cell(112)
-    v = picker(id .. ".worms", a0, cy0, a1, cy1, wormText(a.worms), wormList(a.worms), true, sc)
-    if v ~= nil then R.update(i, "worms", v) end
-    a0, a1 = cell(200)
-    v = picker(id .. ".side", a0, cy0, a1, cy1, sideText(doc, {ai = i}), sideList(doc, {ai = i}), true, sc)
-    if v ~= nil then R.setSide({ai = i}, sideTarget(v)) end
-    a0, a1 = cell(98)
-    if W.button(id .. ".remove", a0, cy0, a1, cy1, "Remove", {size = 16 * sc}) then R.remove(i) end
-  end
+  -- What I want to ask the host for (a player who is not the host).
+  R.want = {level = DEF_LEVEL, persona = "random", worms = DEF_WORMS, withMe = true}
 
-  local function label(it, x0, y0, sc, w, col)
-    SKIN.text(x0 + 46 * sc, y0 + 6 * sc, it.label, 19 * sc, col or C.cream, {maxWidth = w})
-    if it.help then SKIN.text(x0 + 46 * sc, y0 + 31 * sc, it.help, 14 * sc, C.offText, {maxWidth = w}) end
-  end
-
-  -- A player's request, for the host.
-  local function drawRequest(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    SKIN.rect(x0 + 8 * sc, y0, x0 + 13 * sc, y1 - 2 * sc, C.ok)
-    label(it, x0, y0, sc, (x1 - x0) * 0.66, C.title)
-    local id = "teams.q." .. it.req.member.ref:sub(4) .. "." .. it.req.id
-    local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
-    if W.button(id .. ".no", x1 - 142 * sc, cy0, x1 - 22 * sc, cy1, "Deny", {size = 17 * sc}) then R.deny(it.req) end
-    if W.button(id .. ".yes", x1 - 290 * sc, cy0, x1 - 150 * sc, cy1, "Approve", {size = 17 * sc}) then R.approve(it.req) end
-  end
-
-  -- What I want to ask for (a player who is not the host).
-  local want = {level = DEF_LEVEL, persona = "random", worms = DEF_WORMS, withMe = true}
-  R.want = want
-
-  local function drawAsk(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, 330 * sc)
-    local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
-    local x = x0 + 390 * sc
-    local function cell(w)
-      local a0 = x
-      x = x + (w + 6) * sc
-      return a0, a0 + w * sc
-    end
-    local ready = R.ready()
-    local a0, a1 = cell(112)
-    want.level = picker("teams.ask.level", a0, cy0, a1, cy1, R.levelText(want.level), levelList(want.level), ready, sc) or want.level
-    a0, a1 = cell(176)
-    want.persona = picker("teams.ask.persona", a0, cy0, a1, cy1, R.personaText(want.persona), personaList(want.persona), ready, sc) or want.persona
-    a0, a1 = cell(112)
-    want.worms = picker("teams.ask.worms", a0, cy0, a1, cy1, wormText(want.worms), wormList(want.worms), ready, sc) or want.worms
-    a0, a1 = cell(150)
-    if W.button("teams.ask.side", a0, cy0, a1, cy1, want.withMe and "On my side" or "Own side", {size = 16 * sc, enabled = ready}) then
-      want.withMe = not want.withMe
-    end
-    if W.button("teams.ask.send", x1 - 190 * sc, cy0, x1 - 22 * sc, cy1, "Ask the host", {size = 17 * sc, enabled = it.why == nil}) then R.ask(want) end
-  end
-
-  local function drawMine(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.7, C.title)
-    if W.button("teams.mine." .. it.ask.id, x1 - 162 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc, "Take back", {size = 17 * sc}) then
-      R.withdraw(it.ask.id)
-    end
-  end
-
-  -- A number of this machine's settings ([-] value [+]).
-  local function drawStep(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.6)
-    local dir = MODE.stepper(it.id, x1 - 22 * sc, y0 + 8 * sc, y1 - 10 * sc, tostring(it.value), it.value > it.lo, it.value < it.hi, true, sc)
-    if dir ~= 0 then R.set(it.key, U.clamp(it.value + dir, it.lo, it.hi)) end
-  end
-
-  local function drawTakeover(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.6)
-    local on = R.takeover(doc)
-    local v = MODE.segmented(it.id, x1 - 22 * sc, y0 + 8 * sc, y1 - 10 * sc, {{"Off", false}, {"On", true}}, on, not ro and (on or R.ready()), sc, (x1 - x0) * 0.4)
-    if v ~= nil and v ~= on then R.setTakeover(v) end
-  end
-
-  local function drawSide(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.5)
-    local who = {human = it.human}
-    if ro then
-      SKIN.text(x1 - 22 * sc, y0, sideText(doc, who), 18 * sc, C.cream, {align = "right", vcenter = y1 - y0, maxWidth = 300 * sc})
-      return
-    end
-    local v = picker(it.id, x1 - 322 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc, sideText(doc, who), sideList(doc, who), true, sc)
-    if v ~= nil then R.setSide(who, sideTarget(v)) end
-  end
-
-  local function drawOwn(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.6)
-    local on = R.ownSeat(doc) ~= nil
-    local v = MODE.segmented(it.id, x1 - 22 * sc, y0 + 8 * sc, y1 - 10 * sc, {{"Off", false}, {"On", true}}, on, on or R.ownRefusal() == nil, sc, (x1 - x0) * 0.4)
-    if v ~= nil and v ~= on then R.setOwn(v) end
-  end
-
-  -- "Add a Phone player": offline it is this PC's; in a lobby the host picks whose PC the phone connects to.
-  local function drawPhoneAdd(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.6)
-    local bx0, cy0, bx1, cy1 = x1 - 300 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc
-    local humans, online = R.humans()
-    if not online then
-      if W.button("teams.addphone", bx0, cy0, bx1, cy1, "Add a Phone player", {size = 17 * sc, enabled = R.refusal(nil, doc) == nil}) then
-        R.add{persona = PHONE}
-      end
-      return
-    end
-    local list = {}
-    for _, h in ipairs(humans) do
-      if R.refusal(h.ref, doc) == nil then list[#list + 1] = {label = "On " .. h.name .. "'s PC", value = h.ref} end
-    end
-    local v = picker("teams.addphone", bx0, cy0, bx1, cy1, "Add a Phone player", list, #list > 0, sc)
-    if v ~= nil then R.add{persona = PHONE, owner = v} end
-  end
-
-  -- Shown while the turn is not the one a Phone player is meant to have (the host changed it since).
-  local function drawPhoneTurn(it, x0, y0, x1, y1, sc, ro, doc, idx)
-    stripe(x0, y0, x1, y1, sc, idx)
-    label(it, x0, y0, sc, (x1 - x0) * 0.6)
-    if W.button("teams.phoneturn", x1 - 300 * sc, y0 + 8 * sc, x1 - 22 * sc, y1 - 10 * sc, "Use " .. seconds(PHONE_TURN), {size = 17 * sc}) then
-      local nd = U.copy(ST.doc())
-      local told = R.phoneTurn(nd)
-      if told and ST.commit(nd, "Turn time") then tellTurn(told) end
-    end
-  end
-
-  -- The rows of the Teams tab below the players' worms: row(r) adds one (after the search), items takes sections and notes.
-  function R.items(items, row, q, doc)
-    if not R.visible() then return end
-    local ro = ST.readonly()
-    local ai, at = R.ai(doc)
-    local humans, online = R.humans()
-    local shown = #items
-    local function section(title, sub, button) items[#items + 1] = {kind = "section", title = title, sub = sub, button = button} end
-    local function note(text)
-      if SHELL.matches(q, text, "mentat") then items[#items + 1] = {kind = "note", text = text} end
-    end
-    local add = nil
-    if not ro then
-      if R.ready() then
-        add = {id = "teams.addmentat", text = "Add a Mentat", enabled = R.refusal(online and R.myKey() or nil, doc) == nil, fn = function() R.add() end}
-      elseif R.has(doc.teams) then
-        add = {id = "teams.clearmentats", text = "Remove the Mentats", enabled = true, fn = R.clear}
+  -- The line-up, side by side: {{side = 1..4, joined = true when the one before is on the same side, human = {ref, name, me,
+  -- host, id} | nil, ai = entry | nil, index = its place in teams.ai, team = its number in start order}...}, and the sides.
+  function R.lineup(doc)
+    local t = type(doc) == "table" and type(doc.teams) == "table" and doc.teams or {}
+    local humans = R.humans()
+    local byRef = {}
+    for _, h in ipairs(humans) do byRef[h.ref] = h end
+    local teams, groups = R.teams(doc)
+    for i, x in ipairs(teams) do x.team = i end
+    local out = {}
+    for s, g in ipairs(groups) do
+      for n, x in ipairs(g.teams) do
+        out[#out + 1] = {side = s, joined = n > 1, human = x.human ~= nil and byRef[x.human] or nil, ai = x.ai and t.ai[x.ai] or nil,
+          index = x.ai, team = x.team}
       end
     end
-    section("MENTATS", ro and "(computer teams: ask the host)" or "(computer teams, each run by a player's PC)", add)
-    local rows = 0
-    local function r(t)
-      local before = #items
-      t.mentats = true
-      row(t)
-      if #items > before then rows = rows + 1 end
+    return out, groups
+  end
+
+  local function peopleCommit(nd, label, before)
+    local ok, why = ST.commit(nd, label, nil, before)
+    if not ok then R.keepHumans(before) end
+    return ok, why
+  end
+
+  -- One more person on this PC.
+  function R.addPerson()
+    if ST.readonly() then return false, "readonly" end
+    local n = R.offlineHumans()
+    if n >= MAX_HUMANS then return refuse("Four people on one PC is the most") end
+    if n + #R.ai(ST.doc()) + 1 > R.maxTeams() then return refuse(string.format("No room for another team: a match here holds %d", R.maxTeams())) end
+    R.keepHumans(n + 1)
+    local nd = U.copy(ST.doc())
+    if R.has(nd.teams) then TEAMS.settle(nd) end
+    local ok, why = peopleCommit(nd, "person", n)
+    if ok then R.added = {name = R.nameOf(n + 1), person = n + 1, at = U.now()} end
+    return ok, why
+  end
+
+  -- Takes person i (2 to 4) out: the ones after move up, with their sides, worms and names.
+  function R.removePerson(i)
+    if ST.readonly() then return false, "readonly" end
+    local n = R.offlineHumans()
+    if i < 2 or i > n then return false, "no-person" end
+    local nd = U.copy(ST.doc())
+    local t = type(nd.teams) == "table" and nd.teams or nil
+    if t and type(t.worms) == "table" then
+      table.remove(t.worms, i)
+      while #t.worms < 4 do t.worms[#t.worms + 1] = 0 end
     end
-    if not R.ready() then note("Mentats need the Mentat plugin, switched on for every player.") end
-    for _, req in ipairs(R.pending()) do
-      r{id = "teams.q", label = req.member.name .. " asks for a Mentat", help = R.askText(req), req = req, draw = drawRequest}
-    end
-    for n, a in ipairs(ai) do
-      local i = at and at[n] or n
-      r{id = "teams.m" .. i, label = a.name, help = R.isPhone(a) and "Phone player" or "Mentat", mentat = a, index = i, draw = drawMentat}
-    end
-    if not ro and not online and R.phoneReady() then
-      r{id = "teams.own", label = "Play my own team from my phone", help = "Your first team in the game's set-up. No team is added.", draw = drawOwn}
-    end
-    if not ro and R.phoneReady() then
-      r{id = "teams.phone", label = "Phone player", help = online and "Someone plays a team of their own from their phone." or "One more team, played from the phone.", draw = drawPhoneAdd}
-    end
-    local turn = ST.fieldState("TurnTime")
-    if not ro and hasPhone(doc) and not turn.locked and turn.value and turn.value ~= PHONE_TURN then
-      r{id = "teams.phoneturn", label = "Turn time for the Phone player", help = "Now " .. seconds(turn.value) .. ".", draw = drawPhoneTurn}
-    end
-    if ro then
-      local why = R.askRefusal()
-      r{id = "teams.ask", label = "Ask for a Mentat", help = why or "It plays on your PC when the host agrees.", why = why, draw = drawAsk}
-      for _, a in ipairs(asks) do r{id = "teams.mine", label = "Waiting for the host", help = R.askText(a), ask = a, draw = drawMine} end
-    else
-      if not online then
-        r{id = "teams.humans", key = "humans", label = "Players' teams", help = "How many teams you pick in the game's own set-up.",
-          value = R.offlineHumans(), lo = 1, hi = MAX_HUMANS, draw = drawStep}
-      else
-        r{id = "teams.per", key = "per", label = "Mentats per player", help = "The most one player's PC may run.", value = R.perPlayer(), lo = 0,
-          hi = 7, draw = drawStep}
+    for _, side in ipairs(t and type(t.sides) == "table" and t.sides or {}) do
+      for k = #side, 1, -1 do
+        if side[k] == i then table.remove(side, k) elseif type(side[k]) == "number" and side[k] > i then side[k] = side[k] - 1 end
       end
-      r{id = "teams.total", key = "total", label = "Teams in all", help = "Players and Mentats together, at most " .. R.maxTeams() .. ".",
-        value = R.total(), lo = 2, hi = R.maxTeams(), draw = drawStep}
     end
-    r{id = "teams.takeover", label = "Seat takeover", help = "A Mentat plays for a player who leaves or goes idle for 2 turns.", draw = drawTakeover}
-    if #humans + #ai > 1 then
-      local at = #items
-      section("SIDES", "(teams on one side win together)")
-      local before = #items
-      for _, h in ipairs(humans) do
-        r{id = "teams.s." .. tostring(h.ref), label = h.name, help = "The side this team plays on.", human = h.ref, draw = drawSide}
-      end
-      if #items == before then table.remove(items, at + 1) end
+    local names, kept = R.names(), {}
+    for k = 2, n do if k ~= i then kept[tostring(k > i and k - 1 or k)] = names[tostring(k)] end end
+    kept["1"] = names["1"]
+    R.keepHumans(n - 1)
+    if t and R.has(t) then TEAMS.settle(nd) end
+    local ok, why = peopleCommit(nd, "person taken out", n)
+    if ok then R.setNames(kept) end
+    return ok, why
+  end
+
+  -- One person against one computer player: one that is there already stays as it is, else a Medium one.
+  function R.duel()
+    if ST.readonly() then return false, "readonly" end
+    if not R.ready() then return refuse(R.refusal() or "Computer players are not ready") end
+    local n = R.offlineHumans()
+    local nd, t = begin()
+    local ai, at = R.ai(nd)
+    local keep = nil
+    if n == 1 and #ai == 1 and not R.isPhone(ai[1]) then keep = ai[1] end
+    if not keep then
+      local w = TEAMS.common(nd)
+      keep = R.entry({level = DEF_LEVEL, persona = "random", worms = w and w > 0 and w or DEF_WORMS}, {})
     end
-    -- a search that finds none of it shows none of it
-    if q ~= nil and q ~= "" and rows == 0 then
-      while #items > shown do table.remove(items) end
-    end
+    keep.side = nil
+    local own = R.ownSeat(nd)
+    t.ai = {keep, own and nd.teams.ai[own] or nil}
+    t.sides, t.max = nil, nil
+    R.keepHumans(1)
+    TEAMS.settle(nd)
+    return peopleCommit(nd, "me against a computer", n)
+  end
+
+  -- Gives the teams of a match with one clock per team more time (somebody plans on a phone): the most its setting allows, up
+  -- to 10 minutes.
+  function R.longClock()
+    local nd = U.copy(ST.doc())
+    local _, _, s, mod = R.teamClock(nd)
+    if not s or not mod then return false end
+    local v = math.min(600000, U.num(s.max) or 600000)
+    nd.mods = type(nd.mods) == "table" and nd.mods or {}
+    nd.mods[mod] = type(nd.mods[mod]) == "table" and nd.mods[mod] or {}
+    nd.mods[mod][CLOCK] = v
+    return ST.commit(nd, "clock for the phone")
+  end
+
+  -- The turn time a phone needs, as an edit of its own.
+  function R.usePhoneTurn()
+    local nd = U.copy(ST.doc())
+    local told = R.phoneTurn(nd)
+    return told ~= nil and ST.commit(nd, "Turn time") == true
   end
 
   ---------------------------------------------------------------- for the MCP tools (72_ai_tools)
@@ -1545,7 +1365,7 @@ do
   -- A copy of doc with this roster: spec = {mentats = {{level, persona, worms, owner, with, name}},
   -- takeover = bool}. A member left out stays as it is. Returns the document, or nil and a message.
   function R.apply(doc, spec)
-    if not R.ready() then return nil, "Mentats need Melange 0.21 and the Mentat plugin, switched on here" end
+    if not R.ready() then return nil, "Computer players need Melange 0.21 and the Mentat mod, switched on here" end
     local nd = U.copy(doc)
     local t = type(nd.teams) == "table" and nd.teams or {spawns = "safe"}
     nd.teams = t
@@ -1555,13 +1375,13 @@ do
     local function refOf(v)
       if known[v] then return v end
       for _, h in ipairs(humans) do
-        if h.name == v or tostring(h.ref) == tostring(v) then return h.ref end
+        if h.name == v or tostring(h.ref) == tostring(v) or (not online and v == "Team " .. tostring(h.ref)) then return h.ref end
       end
       return nil
     end
     if type(spec.mentats) == "table" then
       if #humans + #spec.mentats > R.total() then
-        return nil, string.format("%d players' teams and %d Mentats are more than %d teams", #humans, #spec.mentats, R.total())
+        return nil, string.format("%d people and %d computer players are more than %d teams", #humans, #spec.mentats, R.total())
       end
       local old = type(t.ai) == "table" and t.ai or {}
       local ai, per = {}, {}
@@ -1580,7 +1400,7 @@ do
           end
           if owner then
             per[owner] = (per[owner] or 0) + 1
-            if per[owner] > R.perPlayer() then return nil, string.format("%s would run %d Mentats; the host allows %d per player", R.nameOf(owner), per[owner], R.perPlayer()) end
+            if per[owner] > R.perPlayer() then return nil, string.format("%s's PC would run %d computer players; the host allows %d each", R.nameOf(owner), per[owner], R.perPlayer()) end
           end
         end
         if pid ~= nil and not listedPersona(pid) and not (pid == PHONE and R.phoneReady()) then
