@@ -30,13 +30,25 @@ do
 
   ---------------------------------------------------------------- registry
 
+  -- The player's words for the catalog's fields (the field names and the stored values stay the core's).
+  local PLAIN = {RoundTime = "Round length", LandTime = "Retreat time", HotSeat = "Time between turns", DisplayTime = "Show the clock",
+    HelpPanelDelay = "Weapon help appears after", SuddenDeath = "When time runs out", RandomCrateChancePerTurn = "Chance of a crate",
+    HealthInCrates = "Health in a crate", WeaponChance = "Weapon crates", UtilityChance = "Tool crates", MysteryChance = "Surprise crates",
+    HealthChance = "Health crates", ArtileryMode = "Worms can't walk", TeleportIn = "Place your own worms", WormSelect = "Pick which worm plays",
+    FallDamage = "Falling hurts", Stockpiling = "Weapons carry over", AssistedShot = "Aiming help", AssistedShotLevel = "Aiming help",
+    MineFactoryOn = "Mine factories", TelepadsOn = "Telepads", WindMaxStrength = "Strongest wind", Objects = "Mines and barrels"}
+  ST.PLAIN = PLAIN
+
   function ST.registry()
     if reg then return reg end
     local ok, r = rules("registry")
     if not ok or type(r) ~= "table" or type(r.modes) ~= "table" then return nil end
     reg, modeIndex, fieldIndex, modIndex = r, {}, {}, {}
     for _, m in ipairs(r.modes) do modeIndex[m.id] = m end
-    for _, f in ipairs(r.fields or {}) do fieldIndex[f.name] = f end
+    for _, f in ipairs(r.fields or {}) do
+      f.label = PLAIN[f.name] or f.label
+      fieldIndex[f.name] = f
+    end
     for _, m in ipairs(r.mods or {}) do modIndex[m.id] = m end
     return reg
   end
@@ -230,7 +242,7 @@ do
       return true
     end
     if b == "conflict" then
-      setStatus("error", "The draft changed elsewhere; your change was not applied")
+      setStatus("error", "The match changed elsewhere at the same moment; your change was not made")
       ST.sync()
       return false, "conflict"
     elseif b == "invalid" then
@@ -247,7 +259,9 @@ do
   -- Makes nd the working document (one undo step labelled `label`). Returns true, or false and a reason.
   -- mergeKey: commits with the same key within a second and a half of each other are one undo step (a stepper held
   -- down, a run of clicks on one field).
-  function ST.commit(nd, label, mergeKey)
+  -- people: how many people were in the line-up before this change, when the change moves that too (it is this machine's and
+  -- not in the document): Undo puts it back with the document.
+  function ST.commit(nd, label, mergeKey, people)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
     local ok, why, problems = write(nd, true)
@@ -256,7 +270,8 @@ do
     if mergeKey and top and top.key == mergeKey and t - top.at < 1500 then
       top.at = t
     else
-      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t}
+      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t,
+        people = people or (ST.ROSTER and ST.ROSTER.offlineHumans())}
     end
     if #undo > UNDO_MAX then table.remove(undo, 1) end
     redo = {}
@@ -267,7 +282,7 @@ do
   end
 
   -- Writes nd as the draft with no undo step of its own and no merge: a correction the panel makes by itself (the
-  -- Teams tab's `slots` when the lobby's team count changes). Undo still goes back to the step before. The core
+  -- `slots` of the teams when the lobby's team count changes). Undo still goes back to the step before. The core
   -- publishes it like any edit, so the peers ack it again. Returns true, or false and a reason.
   function ST.amend(nd, label)
     if ST.readonly() then return false, "readonly" end
@@ -294,9 +309,10 @@ do
       return false
     end
     if undo[#undo] then undo[#undo].key = nil end
-    to[#to + 1] = {doc = doc, label = e.label}
+    to[#to + 1] = {doc = doc, label = e.label, people = ST.ROSTER and ST.ROSTER.offlineHumans()}
     if #to > UNDO_MAX then table.remove(to, 1) end
     doc = U.copy(e.doc)
+    if e.people and ST.ROSTER then ST.ROSTER.keepHumans(e.people) end
     U.emit("state.changed", "undo", e.label)
     return true, e.label
   end
@@ -341,16 +357,138 @@ do
     return true
   end
 
-  -- Re-bases the draft on another mode. how = "keep": the player's changes stay on top of the new mode, minus what
-  -- the new mode refuses (locked fields, a mod that is not there): returns true, dropped. how = "reset": a clean
-  -- document on the new mode: true, 0.
-  function ST.rebase(id, how)
+  -- The values a version's built-in preset adds to its mode, as {scheme = ..., mods = ...} (either may be missing). A key
+  -- that is not one of the mod's settings but is a scheme field goes under scheme (spice.md); a value that is the setting's
+  -- default anyway is left out.
+  local function presetParts(m, p)
+    local out = {}
+    for k, v in pairs(p and type(p.values) == "table" and p.values or {}) do
+      local s = m.mod and ST.setting(m.mod, k)
+      if not s and ST.field(k) then
+        out.scheme = out.scheme or {}
+        out.scheme[k] = U.copy(v)
+      elseif m.mod and not (s and s.default == v) then
+        out.mods = out.mods or {[m.mod] = {}}
+        out.mods[m.mod][k] = U.copy(v)
+      end
+    end
+    return out
+  end
+
+  local function presetOf(m, id)
+    for _, p in ipairs(id and m and m.presets or {}) do
+      if p.id == id then return p end
+    end
+    return nil
+  end
+
+  -- fn(table, key, value) for every value of parts, with the matching table of d (made when `make`).
+  local function eachPart(d, parts, make, fn)
+    local function at(t, k)
+      if type(t[k]) ~= "table" then
+        if not make then return nil end
+        t[k] = {}
+      end
+      return t[k]
+    end
+    for k, v in pairs(parts.scheme or {}) do
+      local t = at(d, "scheme")
+      fn(t, k, v)
+    end
+    for mod, vals in pairs(parts.mods or {}) do
+      local ms = at(d, "mods")
+      local t = ms and at(ms, mod)
+      for k, v in pairs(vals) do fn(t, k, v) end
+    end
+  end
+
+  local function dropEmpty(d)
+    for mod, t in pairs(type(d.mods) == "table" and d.mods or {}) do
+      if next(t) == nil then d.mods[mod] = nil end
+    end
+    if d.mods and next(d.mods) == nil then d.mods = nil end
+    if d.scheme and next(d.scheme) == nil then d.scheme = nil end
+    return d
+  end
+
+  -- The id of the mode's built-in preset a document plays (the one with the most values, all of them in the document), or
+  -- nil for the mode as it is. Read from the document itself, so it is right after Undo, a restart and for the host's rules.
+  function ST.versionPreset(d)
+    local m = type(d) == "table" and ST.mode(d.mode)
+    local best, most = nil, 0
+    for _, p in ipairs(m and m.presets or {}) do
+      local n, all = 0, true
+      eachPart(d, presetParts(m, p), false, function(t, k, v)
+        n = n + 1
+        all = all and t ~= nil and t[k] == v
+      end)
+      if all and n > most then best, most = p.id, n end
+    end
+    return best
+  end
+
+  -- A clean document on a mode, or on one of its presets.
+  function ST.versionDoc(id, presetId)
+    local m = ST.mode(id)
+    local nd = blank(id)
+    if m then
+      eachPart(nd, presetParts(m, presetOf(m, presetId)), true, function(t, k, v) t[k] = U.copy(v) end)
+    end
+    return nd
+  end
+
+  -- true when the preset changes nothing: it is the mode's own values under another name.
+  function ST.presetIsOriginal(m, p) return next(presetParts(m, p)) == nil end
+
+  -- What the player changed in the match itself: rules, weapons and match settings against the version it started from. Who
+  -- plays is not counted: the line-up shows that. {list, n}, cached per document.
+  local ruleChangesBy = setmetatable({}, {__mode = "k"})
+  function ST.ruleChanges(d)
+    d = d or ST.view()
+    if type(d) ~= "table" then return {}, 0 end
+    local hit = ruleChangesBy[d]
+    if hit then return hit, #hit end
+    local pid = ST.versionPreset(d)
+    local list, _, good = ST.changes(d, pid and ST.versionDoc(d.mode, pid) or nil)
+    hit = {}
+    for _, c in ipairs(list) do
+      if c.kind ~= "teams" and c.kind ~= "mode" then hit[#hit + 1] = c end
+    end
+    if good then ruleChangesBy[d] = hit end
+    return hit, #hit
+  end
+
+  -- Puts one changed value back to the version's own.
+  function ST.putBack(c)
+    if ST.readonly() or type(c) ~= "table" or type(c.path) ~= "string" then return false end
+    local nd = U.copy(ST.doc())
+    prune(nd, c.path)
+    eachPart(nd, presetParts(ST.mode(nd.mode) or {}, presetOf(ST.mode(nd.mode), ST.versionPreset(ST.doc()))), true, function(t, k, v)
+      if t[k] == nil then t[k] = U.copy(v) end
+    end)
+    return ST.commit(dropEmpty(nd), "put back " .. ST.labelText(c))
+  end
+
+  -- Re-bases the draft on another mode (and one of its presets). how = "keep": the player's changes stay on top of the new
+  -- one, minus what the new mode refuses (locked fields, a mod that is not there): returns true, dropped. how = "reset": a
+  -- clean document on the new mode: true, 0.
+  function ST.rebase(id, how, presetId)
     if ST.readonly() then return false, "readonly" end
-    if not ST.mode(id) then return false, "unknown-mode" end
+    local m = ST.mode(id)
+    if not m then return false, "unknown-mode" end
     local cur = ST.doc()
+    local preset = presetOf(m, presetId)
     local nd
     if how == "keep" then
       nd = U.copy(cur)
+      -- the old version's own values are not the player's changes
+      local was = ST.mode(cur.mode)
+      if was then
+        eachPart(nd, presetParts(was, presetOf(was, ST.versionPreset(cur))), false, function(t, k, v)
+          if t and t[k] == v then t[k] = nil end
+        end)
+        dropEmpty(nd)
+      end
       nd.mode = id
       local dropped = 0
       for _ = 1, 4 do
@@ -365,34 +503,41 @@ do
         end
         if not did then break end
       end
+      eachPart(nd, presetParts(m, preset), true, function(t, k, v)
+        if t[k] == nil then t[k] = U.copy(v) end
+      end)
+      dropEmpty(nd)
       local ok, why = ST.commit(nd, "mode")
       if not ok then return false, why end
       return true, dropped
     end
-    nd = carryTeams(blank(id))
+    nd = carryTeams(ST.versionDoc(id, presetId))
     local ok, why = ST.commit(nd, "mode")
     ST.preset = nil
     if not ok then return false, why end
     return true, 0
   end
 
-  -- A card was clicked: a clean draft re-bases at once; one with changes asks first (SHELL shows the modal).
+  -- A match was picked: a clean draft re-bases at once; one with changes asks first (SHELL shows the question).
   -- Returns "same", "ask", "done" or false.
-  function ST.pickMode(id)
+  function ST.pickMode(id, presetId)
     if ST.readonly() then return false end
-    if id == ST.modeId() then return "same" end
-    local _, n = ST.changes(ST.doc())
+    if id == ST.modeId() and ST.versionPreset(ST.doc()) == presetId then
+      ST.setActive(true)   -- choosing the match that is there already: it is played
+      return "same"
+    end
+    local _, n = ST.ruleChanges(ST.doc())
     if n > 0 then
-      SHELL.askRebase(id, n)
+      SHELL.askRebase(id, n, presetId)
       return "ask"
     end
-    local ok = ST.rebase(id, "reset")
+    local ok = ST.rebase(id, "reset", presetId)
     return ok and "done" or false
   end
 
   function ST.resetToMode()
     if ST.readonly() then return false end
-    local ok = ST.commit(carryTeams(blank(ST.modeId())), "reset")
+    local ok = ST.commit(carryTeams(ST.versionDoc(ST.modeId(), ST.versionPreset(ST.doc()))), "reset")
     if ok then ST.preset = nil end
     return ok
   end
@@ -414,20 +559,8 @@ do
     local m = ST.mode(ST.modeId())
     for _, p in ipairs(m and m.presets or {}) do
       if p.id == presetId then
-        local nd = carryTeams(blank(m.id, p.label))
-        -- a preset sets the mode's settings and game style fields (spice.md): a key that is not one of the mod's
-        -- settings but is a scheme field goes under scheme
-        if type(p.values) == "table" then
-          for k, v in pairs(p.values) do
-            if not (m.mod and ST.setting(m.mod, k)) and ST.field(k) then
-              nd.scheme = nd.scheme or {}
-              nd.scheme[k] = U.copy(v)
-            elseif m.mod then
-              nd.mods = nd.mods or {[m.mod] = {}}
-              nd.mods[m.mod][k] = U.copy(v)
-            end
-          end
-        end
+        local nd = carryTeams(ST.versionDoc(m.id, p.id))
+        nd.name = p.label
         local ok = ST.commit(nd, "preset")
         if ok then ST.preset = {builtin = p.id, name = p.label} end
         return ok
@@ -441,10 +574,21 @@ do
     if type(p) ~= "table" or type(p.load) ~= "function" then return false, "unavailable" end
     local ok, d, name = pcall(p.load, slug)
     if not ok or type(d) ~= "table" then
-      setStatus("error", "The preset could not be loaded" .. ((ok and name) and (": " .. problemText(name)) or ""))
+      setStatus("error", "The saved match could not be opened" .. ((ok and name) and (": " .. problemText(name)) or ""))
       return false, "not-loaded"
     end
     d.name = d.name or (type(name) == "string" and name) or slug
+    -- A match saved with its players brings exactly those. One without (or from an older Landsraad) holds only rules: whoever is
+    -- in the line-up stays there; so do they in a lobby.
+    if ST.PLAY.savedPeople(slug) and not LOBBY.inLobby() then
+      d.teams = type(d.teams) == "table" and d.teams or nil
+    elseif type(d.teams) ~= "table" then
+      carryTeams(d)
+    elseif not d.teams.ai and doc and type(doc.teams) == "table" then
+      for _, k in ipairs{"ai", "sides", "max", "takeover"} do
+        if d.teams[k] == nil then d.teams[k] = U.copy(doc.teams[k]) end
+      end
+    end
     local done, why = ST.commit(d, "saved preset")
     if done then ST.preset = {slug = slug, name = d.name} end
     return done, why
@@ -458,7 +602,8 @@ do
     return ST.loadBuiltin(pr.builtin)
   end
 
-  -- The local "use these rules" switch; the first time it goes on the working document becomes the draft.
+  -- Whether the next match is this one (on) or the normal game (off): Melange's switch, which is off at every start of the
+  -- game. 89_play remembers the choice. The first time it goes on the working document becomes the draft.
   function ST.setActive(on)
     if ST.readonly() then return false end
     if on then
@@ -466,6 +611,7 @@ do
       if not (ok and type(d) == "table") then write(ST.doc(), false) end
     end
     local ok = rules("active", on and true or false)
+    if ok then U.emit("state.active", on and true or false) end
     return ok
   end
 
@@ -544,7 +690,7 @@ do
 
   -- The name of a change: "Turn time", "Bazooka ammo", "Rounds to win".
   function ST.labelText(c)
-    if c.kind == "mode" then return "Mode" end
+    if c.kind == "mode" then return "Match" end
     if c.kind == "scheme" then
       local f = ST.field(c.key)
       return f and f.label or tostring(c.key)
@@ -575,7 +721,6 @@ do
   end
 
   -- The tab a kind of change is shown on.
-  ST.TAB_OF = {mode = "rules", scheme = "rules", weapon = "weapons", setting = "mode", teams = "teams"}
 
   -- Keep the status line from outliving its news.
   function ST.statusLine()
