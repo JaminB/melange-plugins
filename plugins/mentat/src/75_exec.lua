@@ -158,7 +158,7 @@ do
   -- The plan's item (at its target, unless `any`) from where the worm stands now; nil when there is no such shot.
   local function again(T, plan, any)
     local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
-      safe = (any and T.phone) or T.safe or nil}
+      safe = (any and T.phone) or T.safe or nil, kind = T.phone}
     local p = planned(T, think(T, {work = RESOLVE, force = force, places = T.phone and PLAN.here or nil}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
@@ -464,6 +464,13 @@ do
   end
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
 
+  -- What a walk took of the level's units: all of it when it was made, else what the worm really went (a hop: a cell and a half).
+  local function pace(T)
+    local m = T.moves or {}
+    return (m.walk or 0) + 45 * ((m.jumps or 0) + (m.backflips or 0))
+  end
+  local function took(T, stance, ok, before) return ok and stance.dist or math.min(stance.dist, pace(T) - before) end
+
   local function nearest(T, enemies)
     local me, best, bestD = EXEC.me(T).pos, nil, nil
     for slot, w in pairs(enemies) do
@@ -488,29 +495,82 @@ do
     return done
   end
 
-  -- The shot of an attack order, searched from where the worm stands now: that weapon at that target, and nothing in its
-  -- place. Without an order, the bazooka at the nearest enemy (else at whom it can), and only where it hurts none of its own.
-  -- Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
-  local function shoot(T, order)
+  -- An attack order: SEEK finds the shot (that weapon at that target if it can be done, after a walk if need be; else what comes
+  -- nearest to it), the worm goes there, and the shot is searched again from where it then stands. What fails is not tried
+  -- again, and the search goes on from there, while there is time.
+  local TRIES = 7
+  local function attack(T, order)
     local enemies = REMOTE.enemies(T.team)
-    local weapon, target = order and order.weapon, order and order.target
-    T.want = weapon or REMOTE.DEFAULT
-    if order and order.gone then return order.gone end
-    if target and not enemies[target] then return "target_gone" end
-    local tries
-    if weapon and target then
-      tries = {{target = target}}
-    else
-      T.safe = true
-      tries = {{target = target or nearest(T, enemies)}}
-      if not target then tries[2] = {} end
+    local asked = order.asked or {weapon = order.weapon, target = order.target}
+    T.asked, T.want = asked, asked.weapon or REMOTE.DEFAULT
+    local target, gone = order.target, order.gone
+    if target and not enemies[target] then target, gone = nil, "target_gone" end
+    if not target and not asked.target then target = nearest(T, enemies) end
+    local bad, worse, no, fails, long = {}, {}, {}, {}, false
+    for _ = 1, TRIES do
+      local time = left()
+      if time < LATE or phase() ~= "play" then break end
+      local note = {}
+      local job = think(T, {run = SEEK.find, weapon = (order.weapon or not asked.weapon) and T.want or nil, target = target, level = T.level,
+        budget = REMOTE.walkLimit(T.level) - (T.walked or 0), maxMs = time - WALK_MARGIN,
+        till = ms() + (long and math.max(500, time - LATE - 2000) or math.max(500, math.min(6000, (time - LATE) / 3))),
+        store = REMOTE.scouted(T), bad = bad, worse = worse, no = no, ban = T.banned, blocked = T.blocked, note = note})
+      while not job.done do frame() end
+      local s = job.plan
+      if not s then
+        U.log("info", "remote: no shot found" .. (note.cut and " in the time there was" or ""))
+        if long or not note.cut then break end
+        long = true                            -- once more, with all the time there is
+      else
+        local key = SEEK.key(s.item, s.slot)
+        U.log("info", string.format("remote: %s at w%d (%s, %s) %s", s.item, s.slot, s.step, tostring(s.how),
+          s.stance and string.format("from %s, %.0f units away", s.stance.id, s.stance.dist) or "from here"))
+        local there = true
+        if s.stance then
+          local from, before, ok, why = EXEC.me(T).pos, pace(T), nil, nil
+          T.careful = true
+          ok, why = EXEC.go(T, s.stance, ms() + left() - WALK_MARGIN + 1000)
+          if ok and s.stance.spot then EXEC.reach(T, s.stance.spot, ms() + left() - WALK_MARGIN + 1500) end
+          T.careful = false
+          EXEC.wait(5000, function() return still(T) end)
+          T.walked = (T.walked or 0) + took(T, s.stance, ok, before)
+          local moved = flat(from, EXEC.me(T).pos) > 5
+          T.closer = T.closer or moved
+          worse[key .. "/" .. s.stance.id] = true       -- not to that place again
+          if moved then bad = {} end                    -- nothing has been tried from here yet
+          if not ok then
+            T.did[#T.did + 1] = "walk: " .. tostring(why)
+            there = false
+          end
+        end
+        -- (a walk that ended early has the search look again, from where it ended)
+        if there and left() >= LATE / 2 and phase() == "play" then
+          local p = planned(T, think(T, {places = PLAN.here,
+            force = {weapon = s.item, target = s.slot, stance = "here", order = true, kind = true}}))
+          T.shot = s
+          if gone then s.why = "gone" end
+          if attempt(T, p) or T.pressed then break end
+          T.shot, bad[key] = nil, true
+          if p.kind == "attack" then
+            fails[s.item] = (fails[s.item] or 0) + 1
+            if fails[s.item] >= 2 then no[s.item] = true end     -- the game will not take it
+          end
+        end
+      end
     end
-    for _, t in ipairs(tries) do
+    return not T.fired and (gone or "no_shot") or nil
+  end
+
+  -- Without an attack order, the bazooka at the nearest enemy (else at whom it can) from where the worm stands, and only where a
+  -- poor aim too hurts none of its own. Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
+  local function shoot(T, order)
+    if order and (order.weapon or order.target or order.asked) then return attack(T, order) end
+    T.want, T.safe = REMOTE.DEFAULT, true
+    for _, t in ipairs{{target = nearest(T, REMOTE.enemies(T.team))}, {}} do
       if left() < LATE or phase() ~= "play" then break end
-      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = true}}))
       if p.kind ~= "attack" then
-        U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
-          t.target and ("w" .. t.target) or "anyone"))
+        U.log("info", string.format("remote: no safe shot with %s at %s from here", T.want, t.target and ("w" .. t.target) or "anyone"))
       end
       if attempt(T, p) then break end
     end
@@ -559,23 +619,26 @@ do
     haulStart(T)
     local all = true
     for i, stop in ipairs(stops) do
-      -- a way round by a crate that fails is planned again without any: the paths that followed it start elsewhere
-      for _, direct in ipairs{false, true} do
+      -- a way that fails is planned again from where the worm then is, without the detours and round what stopped it
+      for try = 1, 4 do
+        local direct = try > 1
         local maxMs = left() - margin
         if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
-        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct})
+        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct,
+          ban = T.banned, blocked = T.blocked})
         while not job.done do frame() end
         if not job.plan then U.log("warn", "remote: the way to stop " .. i .. " was not found (the search failed)") end
         local plan, cut = job.plan or {}, false
         for k, st in ipairs(plan) do
           if phase() ~= "play" or left() <= margin then break end
+          local before = pace(T)
           local ok, failed = EXEC.go(T, st, ms() + left() - margin)
           EXEC.wait(5000, function() return still(T) end)
-          budget = budget - st.dist
+          budget = budget - took(T, st, ok, before)
           if not ok then
             why = failed
             T.did[#T.did + 1] = "walk: " .. tostring(failed)
-            cut = k < #plan
+            cut = true
             break
           end
         end
@@ -589,6 +652,7 @@ do
       EXEC.wait(1500, function() return T.haul.health > 0 or next(T.haul.gained) ~= nil end)
     end
     T.haul.on, T.careful, T.arrived = false, false, all
+    T.walked = REMOTE.walkLimit(T.level) - budget
     return not all and why or nil
   end
 
@@ -626,7 +690,11 @@ do
     MOVE.jumps = EXEC.jumps
     T.arrived, T.move = true, order and order.move or false
     local walkWhy
-    if order and (order.stops or order.dest) then walkWhy = walkStops(T, order) end
+    T.banned, T.blocked = {}, {}         -- moves and places a walk of this turn failed at
+    -- an order to move to where the worm stands is one to stay there
+    local stay = order and order.move and (not order.stops and order.dest or order.stops and #order.stops == 1 and order.stops[1])
+    if stay then stay = flat(EXEC.me(T).pos, stay) <= ARRIVED and math.abs(EXEC.me(T).pos.y - stay.y) <= ARRIVED_UP end
+    if order and (order.stops or order.dest) and not stay then walkWhy = walkStops(T, order) end
     EXEC.wait(5000, function() return still(T) end)
     if T.move then                       -- a move only fires nothing, whatever happened on the way
       T.reason = not T.arrived and (phase() ~= "play" and "turn_ended" or walkWhy and "walk_failed" or "unreachable")
@@ -637,7 +705,10 @@ do
     end
     gap(T)
     local why = shoot(T, order)
+    local s, a = T.shot, T.asked
+    local switched = s and a and (a.weapon and a.weapon ~= s.item or a.target and a.target ~= s.slot)
     T.reason = not T.fired and (phase() == "play" and why or "turn_ended")
+      or switched and "fallback_shot"
       or not T.arrived and (walkWhy and "walk_failed" or "unreachable")
       or not answered and "no_answer"
       or not order and "no_order"

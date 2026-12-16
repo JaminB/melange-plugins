@@ -153,6 +153,62 @@ do
     end, 0.1 + 0.02 * #near
   end
 
+  -- Everything a phone's worm can walk to: NAV.reach's table, by the rules of a phone's walk (no mine, no water, no drop that
+  -- hurts). o: level (what it may do: jumps), budget (units), maxMs, ban and blocked (T's: see EXEC.walk). nil: nowhere.
+  function MOVE.ways(world, o)
+    local me, g = world.me, world.nav
+    if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return nil end
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
+    if not start then return nil end
+    local a = allowances(world, LEVELS.get(o.level))
+    a.avoid, a.avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    a.avoid = MOVE.around(g, o.blocked, a.avoid, start)
+    if o.blocked then a.avoidLoad = (a.avoidLoad or 0) + 0.1 * #o.blocked end
+    a.maxDist, a.maxMs, a.max, a.maxDrop, a.ban = o.budget, o.maxMs, #g.nodes, SAFE_DROP, o.ban
+    local R = NAV.reach(g, start, a, world.pause)
+    R.start, R.avoid, R.avoidLoad, R.budget, R.level = start, a.avoid, a.avoidLoad, o.budget, o.level
+    return R
+  end
+  function MOVE.stanceOf(world, R, node)
+    return {id = "n" .. node, kind = "walk", node = node, pos = at(world.nav, node), ms = R.ms[node], dist = R.dist[node],
+      path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = R.start, limit = R.budget, avoid = R.avoid, avoidLoad = R.avoidLoad,
+      maxDrop = SAFE_DROP, level = R.level}
+  end
+
+  -- Places where the worm got stuck ({x, y, z, from = where it stood}) are walked round: off every node beside one that lies
+  -- ahead of where it stood. nil: none.
+  local function stuckAt(g, blocked)
+    if not blocked or #blocked == 0 then return nil end
+    local r2 = (1.1 * g.cell) ^ 2
+    return function(n)
+      for _, p in ipairs(blocked) do
+        if (n[1] - p.x) ^ 2 + (n[3] - p.z) ^ 2 < r2 and math.abs(n[2] - p.y) < 30
+          and (n[1] - p.from.x) * (p.x - p.from.x) + (n[3] - p.from.z) * (p.z - p.from.z) > 0 then return true end
+      end
+      return false
+    end
+  end
+  function MOVE.around(g, blocked, avoid, start)
+    local off = stuckAt(g, blocked)
+    if not off then return avoid end
+    return function(i) return (avoid and avoid(i)) or (i ~= start and off(g.nodes[i])) or false end
+  end
+
+  -- The node a phone's walk starts from: the nearest, as ever; for a worm that slid or fell off the graph, or stands against
+  -- something it got stuck at, the nearest within 3 cells and 40 up or down that is not in that place.
+  function MOVE.start(g, pos, pause, blocked)
+    local off = stuckAt(g, blocked)
+    local near = NAV.nearest(g, pos, pause)
+    if near and not (off and off(g.nodes[near])) then return near end
+    local best, bestD = nil, (3 * g.cell) ^ 2
+    for i, n in ipairs(g.nodes) do
+      local d = (n[1] - pos.x) ^ 2 + (n[3] - pos.z) ^ 2
+      if d < bestD and math.abs(n[2] - pos.y) < 40 and not (off and off(n)) then best, bestD = i, d end
+      if i % 150 == 0 then pause(2) end
+    end
+    return best or near
+  end
+
   -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
   function MOVE.safe(stance, from)
     local mines, out = {}, {}
@@ -164,18 +220,20 @@ do
 
   -- The walk to o.stops[1], with o.stops[2..] still to come: up to three crates that are a small detour, then the stop. A list
   -- of stances, to be walked in order (empty: stay). o: {stops = {pos, ...}, budget (units left), maxMs (left for walking),
-  -- direct (no detour)}.
+  -- direct (no detour), ban and blocked (moves and places an earlier try failed at: EXEC.walk)}.
   -- A detour is taken only when every stop is still in reach and on time after it. No route goes near a mine, into the water
   -- or down a drop that hurts.
   function MOVE.tour(world, lv, o)
     local me, g = world.me, world.nav
     if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return {} end
-    local start = NAV.nearest(g, me.pos, world.pause)
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
     if not start then return {} end
     local avoid, avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    avoid = MOVE.around(g, o.blocked, avoid, start)
+    if o.blocked then avoidLoad = (avoidLoad or 0) + 0.1 * #o.blocked end
     local function reach(node, dist, ms)
       local a = allowances(world, lv)
-      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP
+      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop, a.ban = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP, o.ban
       return NAV.reach(g, node, a, world.pause)
     end
     local function closest(R, pos)

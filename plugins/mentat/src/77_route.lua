@@ -65,6 +65,53 @@ do
     return nil
   end
 
+  -- A phone's worm looks harder (T.careful): the whole step, what lies to either side of it (the camera's heading is only known to
+  -- some degrees) and, over an edge, the flight: a worm that walks off one keeps its speed, and comes down well beyond it.
+  local WALK_V = SPEED / 20        -- units per ms
+  local function depth(x, y, z)    -- how far down the ground is; math.huge: none; nil: the game gave no answer for a while
+    local ray = wum.game.landRay
+    if not ray then return 0 end
+    for _ = 1, 25 do
+      local t, why = ray(x, y + 25, z, x, y - 600, z)
+      if t then return t * 625 - 25 end
+      if why == nil then return math.huge end
+      EXEC.frame()
+    end
+  end
+  local function perilAt(w, heading, len, water)
+    local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
+    local h = depth(x, w.pos.y, z)
+    if not h then return "fall" end
+    if w.pos.y - h < water + 4 then return "sea" end
+    if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
+    if h > 20 and wum.game.sweep then
+      local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
+        {x = 0, y = G, z = 0}, 4000)
+      if not hit or hit.y < water + 4 then return "sea" end
+      local dmg = EXEC.fallDamage(G * hit.t)
+      if dmg > 0 then return "fall", dmg end
+    end
+  end
+  -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP.
+  local function carefulStep(T, w, heading, ticks)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
+      for k = 0, 7 do
+        if perilAt(w, k * math.pi / 4, 9, water) then return 2 end
+      end
+      return ticks
+    end
+    local function ahead(n, off) return perilAt(w, heading + off, n * SPEED + 4, water) end
+    if ticks > 5 then
+      local ok = not ahead(ticks, 0) and not ahead(ticks // 2, 0) and not ahead(ticks, 0.35) and not ahead(ticks, -0.35)
+      if ok then return ticks end
+      ticks = 5
+    end
+    local bad, dmg = ahead(ticks, 0)
+    if bad then return nil, bad, dmg end
+    return ticks
+  end
+
   -- Whether going from `from` to `to` closes in on a landmine.
   local function mined(from, to)
     for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
@@ -122,7 +169,15 @@ do
       k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
-    local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    local bad, dmg
+    if T.careful then
+      local n
+      n, bad, dmg = carefulStep(T, w, heading, ticks)
+      ticks = n or ticks
+      w = EXEC.me(T)
+    else
+      bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    end
     if bad then
       if bad == "sea" or T.careful or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
@@ -285,28 +340,37 @@ do
       return true
     end
     if not allowed() then return false, "allowance" end
-    local fromNode = stance.from
+    local fromNode, goal = stance.from, stance.goal or stance.node
     local i, stuck, best = 1, 0, nil
-    local banned, reroutes = {}, 0
+    local careful = T.careful
+    local banned, reroutes = careful and T.banned or {}, 0        -- a phone's are kept for the rest of its turn
     local function result(ok, why)
       watch = nil
       return ok, why
     end
     -- the way from where the worm is, when the one planned has failed
-    local function ban()
+    local function ban(why)
       local a = pts[i - 1] and pts[i - 1].node or fromNode
       if a and pts[i] and pts[i].node then banned[a * 65536 + pts[i].node] = true end
+      -- what stopped it is wider than one link of the graph: a phone's worm goes round the place
+      if careful and T.blocked and pts[i] and (why == "stuck" or why == "mine") then 
+        local p = EXEC.me(T).pos
+        T.blocked[#T.blocked + 1] = {x = pts[i].x, y = pts[i].y, z = pts[i].z, from = {x = p.x, y = p.y, z = p.z}}
+      end
     end
     local function reroute(why)
-      if reroutes >= 3 or not (g and stance.node) then return false end
+      if reroutes >= (careful and 5 or 3) or not (g and goal) then return false end
       reroutes = reroutes + 1
-      local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
+      local start
+      if careful then start = MOVE.start(g, EXEC.me(T).pos, pauser(), T.blocked) else start = NAV.nearest(g, EXEC.me(T).pos, pauser()) end
       if not start then return false end
+      local avoid, load = stance.avoid, stance.avoidLoad
+      if careful and T.blocked and #T.blocked > 0 then avoid, load = MOVE.around(g, T.blocked, avoid, start), (load or 0) + 0.1 * #T.blocked end
       local water = (wum.game.match() or {}).waterLevel or -1e9
       local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500, maxDist = stance.limit,
-        avoid = stance.avoid, avoidLoad = stance.avoidLoad, maxDrop = stance.maxDrop}, pauser())
-      if not R.ms[stance.node] then return false end
-      pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
+        avoid = avoid, avoidLoad = load, maxDrop = stance.maxDrop}, pauser())
+      if not R.ms[goal] then return false end
+      pts = points(g, NAV.path(R, goal), NAV.kinds(R, goal))
       fromNode, i, stuck, best = start, 1, 0, nil
       T.moves.reroutes = T.moves.reroutes + 1
       T.did[#T.did + 1] = "another way (" .. why .. ")"
@@ -365,8 +429,8 @@ do
     while i <= #pts do
       local why = step()
       if why then
-        if not REROUTE[why] then return result(false, why) end
-        ban()
+        if not REROUTE[why] and not (careful and why == "sea") then return result(false, why) end
+        ban(why)
         if not reroute(why) then return result(false, why) end
       end
     end
@@ -377,6 +441,19 @@ do
     return result(true)
   end
   EXEC.go = EXEC.walk
+
+  -- The last few units to an exact spot, straight and carefully: as near as it gets.
+  function EXEC.reach(T, to, untilMs)
+    local stuck = 0
+    for _ = 1, 14 do
+      local d = flat(EXEC.me(T).pos, to)
+      if d < 2.5 or stuck > 2 or phase() ~= "play" or ms() >= untilMs then return d < 6 end
+      local moved = stepTo(T, to.x, to.z, math.max(1, math.min(8, math.floor(d / SPEED))))
+      if not moved then return false end
+      stuck = moved < 0.5 and stuck + 1 or 0
+    end
+    return false
+  end
   EXEC.fetch = fetch
 
   -- ------------------------------------------------------------ a test turn that only goes to a place

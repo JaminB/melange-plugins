@@ -153,10 +153,11 @@ do
     end
   end
 
-  -- An order checked again as things are now: what no longer holds is left out.
+  -- An order checked again as things are now: what no longer holds is left out, and kept in `asked` (the attack goes on without).
   local function recheck(o)
     if not o then return nil end
     local why = refusal(o, true)
+    if why then o.asked = o.asked or {weapon = o.weapon, target = o.target} end
     if why == "bad_target" then
       o.target, o.gone = nil, o.gone or "target_gone"
     elseif why == "bad_weapon" then
@@ -277,7 +278,9 @@ do
   end
 
   local function optionsBody()
-    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS}
+    -- finds: an attack order finds its shot by itself (73_seek.lua)
+    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
+      searched = cur.searched or nil}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -299,29 +302,51 @@ do
   local function title(key) return (tostring(key):gsub("^k%u%l+", ""):gsub("(%l)(%u)", "%1 %2")) end
 
   -- The options of a turn: THINK.start{run = REMOTE.search, key = the turn's}. First what there is to choose, then which of
-  -- it has a shot from where the worm stands.
+  -- it has a shot from where the worm stands, then which has one after a walk. What is known is kept as it is found: the turn
+  -- uses it, however early the answer comes.
   function REMOTE.search(world, o)
     REMOTE.setOptions(o.key, PLAN.listing(world, o), false)
     graph(world)
     world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
-    local list = PLAN.options(world, o)
+    local store = SEEK.store(world.me.pos)
+    if cur and cur.key == o.key then cur.scout, cur.searched = store, nil end
+    local list = PLAN.options(world, o, function(name, slot, how, own)
+      local key = SEEK.key(name, slot)
+      store.here[key], store.own[key] = how, own or nil
+    end)
     REMOTE.setOptions(o.key, list, true)
+    SEEK.scout(world, o, store, function() REMOTE.setOptions(o.key, list, true, store) end)
     return list
   end
 
-  -- list: PLAN.listing's (ready false) or PLAN.options'.
-  function REMOTE.setOptions(key, list, ready)
+  -- What the searches have found of the turn's shots (SEEK.store), or nil.
+  function REMOTE.scouted(T) return cur and cur.key == T.key and cur.scout or nil end
+
+  -- list: PLAN.listing's (ready false) or PLAN.options'. store: SEEK.scout's, as far as it has come (`done` at its end).
+  function REMOTE.setOptions(key, list, ready, store)
     if not (cur and cur.key == key and cur.yours) then return end
     if ready == nil then ready = true end
     local out, clear = {}, 0
     for _, e in ipairs(list) do
+      -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
+      local walk, levels, none
+      if store then
+        walk, levels, none = {}, {}, {}
+        for _, slot in ipairs(e.targets) do
+          local key = SEEK.key(e.name, slot)
+          local w = store.walk[key]
+          if w then walk[#walk + 1], levels[#levels + 1] = slot, w.level
+          elseif w == false and not store.here[key] then none[#none + 1] = slot end
+        end
+      end
       out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
-        here = ready and (e.here or e.targets) or nil}
+        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none}
       if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
     end
-    cur.options, cur.ready = out, ready
+    cur.options, cur.ready, cur.searched = out, ready, store and store.done or nil
     U.log("info", string.format("remote: %d weapons to choose from in turn %s%s", #out, key,
-      ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
+      store and (store.done and string.format(", walks searched too (%d work)", store.work) or ", walks being searched")
+        or ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
     local msg = optionsBody()
     msg.kind = "options"
     publish(msg)
@@ -369,8 +394,17 @@ do
     if not T.phone or T.finished then return end
     T.finished = true
     local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
-    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = fired ~= nil, weapon = fired or T.want,
-      reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- arrived: a walk was asked for, and made. shot: what SEEK found for the order, when it was that
+    local shot = fired and T.shot
+    last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
+      weapon = fired or T.want, reason = T.reason or "turn_ended", move = T.move or nil,
+      stops = T.stops and {table.unpack(T.stops)} or nil}
+    if shot then
+      last.target, last.closer = shot.slot, T.closer or nil
+      if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then
+        last.asked, last.why = {weapon = T.asked.weapon, target = T.asked.target}, shot.why
+      end
+    end
     -- what the walk brought in: only what the player saw happen
     local haul = T.haul
     if haul then

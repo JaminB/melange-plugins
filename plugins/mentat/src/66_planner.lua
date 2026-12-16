@@ -9,6 +9,9 @@
 --   PLAN.listing(world, o) -> {{name, key, ammo, targets = {slot...}}...}: every aimed weapon with ammo, at every enemy
 --   PLAN.options(world, o) -> the same, each with here = {slot...}: those with a confirmed shot from where the worm stands
 --     o.force.safe (with order): only a shot that keeps the worm's own side out of harm (the phone's unordered shot)
+--     o.force.kind (with order): only a shot that, as it was flown, hurts none of its own side (every shot of a phone)
+--   PLAN.prober(world, o) -> ctx, entries, try: one item at one target from one place at a time (the phone's: 73_seek.lua)
+--   o.places: a function(world) -> the stances, in MOVE.provider's place (the phone's: PLAN.here)
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate. One exception, the anytime rule: when the world has a deadline
@@ -275,7 +278,7 @@ do
         d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
         d.full = true
         best = math.max(best, d.score)
-        ctx.hit = ctx.hit or d.gain > 0.5
+        ctx.hit = ctx.hit or d.gain > 0.5 and (not ctx.force.accept or ctx.force.accept(d))
       end
       if not d or d.gain <= 0.5 then
         c.gain = 0        -- it turned out to do nothing
@@ -356,6 +359,27 @@ do
     return false
   end
 
+  -- True when a candidate, as it was flown, does something to the enemy it was ordered at (not only to others beside it).
+  local function strikes(ctx, c)
+    local slot = ctx.force.target
+    if not slot then return true end
+    for _, r in ipairs(c.rows or {}) do
+      if r.slot == slot and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+    end
+    return false
+  end
+
+  -- True when a candidate, as it was flown, hurts the worm's own side: the shot a player asked for is refused only for what is
+  -- known, not for what a bad aim might do. One nobody flew in full is not known.
+  local function hurts(ctx, c)
+    if not c.full then return true end
+    for _, r in ipairs(c.rows) do
+      local w = ctx.bySlot[r.slot]
+      if w and w.side == ctx.world.side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+    end
+    return false
+  end
+
   -- The best plan of each item and target, with what the level's awareness lets it count for, best first.
   local function choices(ctx, found)
     local out, seen, known = {}, {}, 0
@@ -365,7 +389,8 @@ do
     end
     for _, c in ipairs(found) do
       local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
-      if not seen[key] and (c.score > 0 or ctx.force.weapon) and not (ctx.force.safe and harms(ctx, c)) then
+      if not seen[key] and (c.score > 0 or ctx.force.weapon) and not (ctx.force.safe and harms(ctx, c))
+        and not (ctx.force.kind and (hurts(ctx, c) or not strikes(ctx, c))) then
         seen[key] = true
         local v, try
         if ctx.force.order then v = c.score else v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known) end
@@ -640,21 +665,47 @@ do
     return (listed(ctx))
   end
 
-  -- The list, with each pair searched as an order is (from where the worm stands: an order without stops walks nowhere) until
-  -- one confirmed shot is found, or PLAN.PAIR work is spent. `here` holds the targets that have one; the others need a walk,
-  -- if they can be hit at all.
-  function PLAN.options(world, o)
+  -- For the phone: the context of a search from where the worm stands, what it may order (PLAN.listing's, `items` beside it), and
+  -- try(stance, item, slot): nil when that item has no shot at that target from there that hurts none of its own side, else
+  -- "clear", or "near" when a poor aim could still hurt them. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
+  function PLAN.prober(world, o)
     local ctx = fromHere(world, o)
-    local out, byEntry = listed(ctx)
+    ctx.home = ctx.stances[1]
+    local entries, byEntry = listed(ctx)
+    local function accept(c) return not hurts(ctx, c) and strikes(ctx, c) end
+    local function try(stance, item, slot)
+      stance.index, stance.worth = 1, 0
+      ctx.items, ctx.stances, ctx.hit = {item}, {stance}, false
+      ctx.force = {target = slot, order = true, first = true, accept = accept}
+      world.limit = world.work + PLAN.PAIR
+      local found = search(ctx, 1)
+      world.pause(2)
+      if not ctx.hit then
+        local own = false                -- the second value: the only shots there are would hurt its own side
+        for _, c in ipairs(found) do own = own or c.full and strikes(ctx, c) or false end
+        return nil, own
+      end
+      local close = item.W.class == "gun" or item.W.class == "melee"      -- no blast to come near with
+      for _, c in ipairs(found) do
+        if accept(c) and (close or not harms(ctx, c)) then return "clear" end
+      end
+      return "near"
+    end
+    return ctx, entries, try, byEntry
+  end
+
+  -- The list, with each pair searched as an order is until one confirmed shot is found that hurts none of its own side, or
+  -- PLAN.PAIR work is spent. `here` holds the targets that have one from where the worm stands; the others need a walk, if they
+  -- can be hit at all (73_seek.lua). each(item, slot, how, own): told of every pair as it is done.
+  function PLAN.options(world, o, each)
+    local ctx, out, try, byEntry = PLAN.prober(world, o)
+    local stance = ctx.stances[1]
     for i, entry in ipairs(out) do
       local here = {}
       for _, t in ipairs(ctx.targets) do
-        ctx.items, ctx.hit = {byEntry[i]}, false
-        ctx.force = {target = t.slot, order = true, first = true}
-        world.limit = world.work + PLAN.PAIR
-        search(ctx, 1)
-        if ctx.hit then here[#here + 1] = t.slot end
-        world.pause(2)
+        local how, own = try(stance, byEntry[i], t.slot)
+        if how then here[#here + 1] = t.slot end
+        if each then each(entry.name, t.slot, how or false, own) end
       end
       table.sort(here)
       entry.here = here

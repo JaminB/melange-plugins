@@ -7,7 +7,7 @@ local ADAPT, KNOW, LEARN = {}, {}, {}
 local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 local RAND, NAV, WORLD, MOVE, FAMILY, SCORE, PLAN, THINK = {}, {}, {}, {}, {}, {}, {}, {}
 local TALK, SKILL, EXEC, SEATS, UI, UTIL, WALK = {}, {}, {}, {}, {}, {}, {}
-local CURSOR, ROPE, FLIGHT, REMOTE, TERRAIN = {}, {}, {}, {}, {}
+local CURSOR, ROPE, FLIGHT, REMOTE, TERRAIN, SEEK = {}, {}, {}, {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -21,7 +21,7 @@ if wum._mentatTest then
     PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER,
     RAND = RAND, NAV = NAV, WORLD = WORLD, MOVE = MOVE, FAMILY = FAMILY, SCORE = SCORE, PLAN = PLAN, THINK = THINK,
     TALK = TALK, SKILL = SKILL, EXEC = EXEC, SEATS = SEATS, UI = UI, UTIL = UTIL, WALK = WALK,
-    CURSOR = CURSOR, ROPE = ROPE, FLIGHT = FLIGHT, REMOTE = REMOTE, TERRAIN = TERRAIN}
+    CURSOR = CURSOR, ROPE = ROPE, FLIGHT = FLIGHT, REMOTE = REMOTE, TERRAIN = TERRAIN, SEEK = SEEK}
 end
 
 -- ==== mod/client/levels.lua ====
@@ -3565,6 +3565,62 @@ do
     end, 0.1 + 0.02 * #near
   end
 
+  -- Everything a phone's worm can walk to: NAV.reach's table, by the rules of a phone's walk (no mine, no water, no drop that
+  -- hurts). o: level (what it may do: jumps), budget (units), maxMs, ban and blocked (T's: see EXEC.walk). nil: nowhere.
+  function MOVE.ways(world, o)
+    local me, g = world.me, world.nav
+    if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return nil end
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
+    if not start then return nil end
+    local a = allowances(world, LEVELS.get(o.level))
+    a.avoid, a.avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    a.avoid = MOVE.around(g, o.blocked, a.avoid, start)
+    if o.blocked then a.avoidLoad = (a.avoidLoad or 0) + 0.1 * #o.blocked end
+    a.maxDist, a.maxMs, a.max, a.maxDrop, a.ban = o.budget, o.maxMs, #g.nodes, SAFE_DROP, o.ban
+    local R = NAV.reach(g, start, a, world.pause)
+    R.start, R.avoid, R.avoidLoad, R.budget, R.level = start, a.avoid, a.avoidLoad, o.budget, o.level
+    return R
+  end
+  function MOVE.stanceOf(world, R, node)
+    return {id = "n" .. node, kind = "walk", node = node, pos = at(world.nav, node), ms = R.ms[node], dist = R.dist[node],
+      path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = R.start, limit = R.budget, avoid = R.avoid, avoidLoad = R.avoidLoad,
+      maxDrop = SAFE_DROP, level = R.level}
+  end
+
+  -- Places where the worm got stuck ({x, y, z, from = where it stood}) are walked round: off every node beside one that lies
+  -- ahead of where it stood. nil: none.
+  local function stuckAt(g, blocked)
+    if not blocked or #blocked == 0 then return nil end
+    local r2 = (1.1 * g.cell) ^ 2
+    return function(n)
+      for _, p in ipairs(blocked) do
+        if (n[1] - p.x) ^ 2 + (n[3] - p.z) ^ 2 < r2 and math.abs(n[2] - p.y) < 30
+          and (n[1] - p.from.x) * (p.x - p.from.x) + (n[3] - p.from.z) * (p.z - p.from.z) > 0 then return true end
+      end
+      return false
+    end
+  end
+  function MOVE.around(g, blocked, avoid, start)
+    local off = stuckAt(g, blocked)
+    if not off then return avoid end
+    return function(i) return (avoid and avoid(i)) or (i ~= start and off(g.nodes[i])) or false end
+  end
+
+  -- The node a phone's walk starts from: the nearest, as ever; for a worm that slid or fell off the graph, or stands against
+  -- something it got stuck at, the nearest within 3 cells and 40 up or down that is not in that place.
+  function MOVE.start(g, pos, pause, blocked)
+    local off = stuckAt(g, blocked)
+    local near = NAV.nearest(g, pos, pause)
+    if near and not (off and off(g.nodes[near])) then return near end
+    local best, bestD = nil, (3 * g.cell) ^ 2
+    for i, n in ipairs(g.nodes) do
+      local d = (n[1] - pos.x) ^ 2 + (n[3] - pos.z) ^ 2
+      if d < bestD and math.abs(n[2] - pos.y) < 40 and not (off and off(n)) then best, bestD = i, d end
+      if i % 150 == 0 then pause(2) end
+    end
+    return best or near
+  end
+
   -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
   function MOVE.safe(stance, from)
     local mines, out = {}, {}
@@ -3576,18 +3632,20 @@ do
 
   -- The walk to o.stops[1], with o.stops[2..] still to come: up to three crates that are a small detour, then the stop. A list
   -- of stances, to be walked in order (empty: stay). o: {stops = {pos, ...}, budget (units left), maxMs (left for walking),
-  -- direct (no detour)}.
+  -- direct (no detour), ban and blocked (moves and places an earlier try failed at: EXEC.walk)}.
   -- A detour is taken only when every stop is still in reach and on time after it. No route goes near a mine, into the water
   -- or down a drop that hurts.
   function MOVE.tour(world, lv, o)
     local me, g = world.me, world.nav
     if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return {} end
-    local start = NAV.nearest(g, me.pos, world.pause)
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
     if not start then return {} end
     local avoid, avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    avoid = MOVE.around(g, o.blocked, avoid, start)
+    if o.blocked then avoidLoad = (avoidLoad or 0) + 0.1 * #o.blocked end
     local function reach(node, dist, ms)
       local a = allowances(world, lv)
-      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP
+      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop, a.ban = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP, o.ban
       return NAV.reach(g, node, a, world.pause)
     end
     local function closest(R, pos)
@@ -4191,6 +4249,9 @@ end
 --   PLAN.listing(world, o) -> {{name, key, ammo, targets = {slot...}}...}: every aimed weapon with ammo, at every enemy
 --   PLAN.options(world, o) -> the same, each with here = {slot...}: those with a confirmed shot from where the worm stands
 --     o.force.safe (with order): only a shot that keeps the worm's own side out of harm (the phone's unordered shot)
+--     o.force.kind (with order): only a shot that, as it was flown, hurts none of its own side (every shot of a phone)
+--   PLAN.prober(world, o) -> ctx, entries, try: one item at one target from one place at a time (the phone's: 73_seek.lua)
+--   o.places: a function(world) -> the stances, in MOVE.provider's place (the phone's: PLAN.here)
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
 -- level, persona and seed give the same plan at any frame rate. One exception, the anytime rule: when the world has a deadline
@@ -4457,7 +4518,7 @@ do
         d = weigh(ctx, c.stance, c.item, c.target, c.option, KNOCKS)
         d.full = true
         best = math.max(best, d.score)
-        ctx.hit = ctx.hit or d.gain > 0.5
+        ctx.hit = ctx.hit or d.gain > 0.5 and (not ctx.force.accept or ctx.force.accept(d))
       end
       if not d or d.gain <= 0.5 then
         c.gain = 0        -- it turned out to do nothing
@@ -4538,6 +4599,27 @@ do
     return false
   end
 
+  -- True when a candidate, as it was flown, does something to the enemy it was ordered at (not only to others beside it).
+  local function strikes(ctx, c)
+    local slot = ctx.force.target
+    if not slot then return true end
+    for _, r in ipairs(c.rows or {}) do
+      if r.slot == slot and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+    end
+    return false
+  end
+
+  -- True when a candidate, as it was flown, hurts the worm's own side: the shot a player asked for is refused only for what is
+  -- known, not for what a bad aim might do. One nobody flew in full is not known.
+  local function hurts(ctx, c)
+    if not c.full then return true end
+    for _, r in ipairs(c.rows) do
+      local w = ctx.bySlot[r.slot]
+      if w and w.side == ctx.world.side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+    end
+    return false
+  end
+
   -- The best plan of each item and target, with what the level's awareness lets it count for, best first.
   local function choices(ctx, found)
     local out, seen, known = {}, {}, 0
@@ -4547,7 +4629,8 @@ do
     end
     for _, c in ipairs(found) do
       local key = c.item.name .. "@" .. tostring(c.target.slot or c.target.id)
-      if not seen[key] and (c.score > 0 or ctx.force.weapon) and not (ctx.force.safe and harms(ctx, c)) then
+      if not seen[key] and (c.score > 0 or ctx.force.weapon) and not (ctx.force.safe and harms(ctx, c))
+        and not (ctx.force.kind and (hurts(ctx, c) or not strikes(ctx, c))) then
         seen[key] = true
         local v, try
         if ctx.force.order then v = c.score else v, try = KNOW.judge(c.item.k, ctx.lv.awareness, c.score, known) end
@@ -4822,21 +4905,47 @@ do
     return (listed(ctx))
   end
 
-  -- The list, with each pair searched as an order is (from where the worm stands: an order without stops walks nowhere) until
-  -- one confirmed shot is found, or PLAN.PAIR work is spent. `here` holds the targets that have one; the others need a walk,
-  -- if they can be hit at all.
-  function PLAN.options(world, o)
+  -- For the phone: the context of a search from where the worm stands, what it may order (PLAN.listing's, `items` beside it), and
+  -- try(stance, item, slot): nil when that item has no shot at that target from there that hurts none of its own side, else
+  -- "clear", or "near" when a poor aim could still hurt them. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
+  function PLAN.prober(world, o)
     local ctx = fromHere(world, o)
-    local out, byEntry = listed(ctx)
+    ctx.home = ctx.stances[1]
+    local entries, byEntry = listed(ctx)
+    local function accept(c) return not hurts(ctx, c) and strikes(ctx, c) end
+    local function try(stance, item, slot)
+      stance.index, stance.worth = 1, 0
+      ctx.items, ctx.stances, ctx.hit = {item}, {stance}, false
+      ctx.force = {target = slot, order = true, first = true, accept = accept}
+      world.limit = world.work + PLAN.PAIR
+      local found = search(ctx, 1)
+      world.pause(2)
+      if not ctx.hit then
+        local own = false                -- the second value: the only shots there are would hurt its own side
+        for _, c in ipairs(found) do own = own or c.full and strikes(ctx, c) or false end
+        return nil, own
+      end
+      local close = item.W.class == "gun" or item.W.class == "melee"      -- no blast to come near with
+      for _, c in ipairs(found) do
+        if accept(c) and (close or not harms(ctx, c)) then return "clear" end
+      end
+      return "near"
+    end
+    return ctx, entries, try, byEntry
+  end
+
+  -- The list, with each pair searched as an order is until one confirmed shot is found that hurts none of its own side, or
+  -- PLAN.PAIR work is spent. `here` holds the targets that have one from where the worm stands; the others need a walk, if they
+  -- can be hit at all (73_seek.lua). each(item, slot, how, own): told of every pair as it is done.
+  function PLAN.options(world, o, each)
+    local ctx, out, try, byEntry = PLAN.prober(world, o)
+    local stance = ctx.stances[1]
     for i, entry in ipairs(out) do
       local here = {}
       for _, t in ipairs(ctx.targets) do
-        ctx.items, ctx.hit = {byEntry[i]}, false
-        ctx.force = {target = t.slot, order = true, first = true}
-        world.limit = world.work + PLAN.PAIR
-        search(ctx, 1)
-        if ctx.hit then here[#here + 1] = t.slot end
-        world.pause(2)
+        local how, own = try(stance, byEntry[i], t.slot)
+        if how then here[#here + 1] = t.slot end
+        if each then each(entry.name, t.slot, how or false, own) end
       end
       table.sort(here)
       entry.here = here
@@ -5697,10 +5806,11 @@ do
     end
   end
 
-  -- An order checked again as things are now: what no longer holds is left out.
+  -- An order checked again as things are now: what no longer holds is left out, and kept in `asked` (the attack goes on without).
   local function recheck(o)
     if not o then return nil end
     local why = refusal(o, true)
+    if why then o.asked = o.asked or {weapon = o.weapon, target = o.target} end
     if why == "bad_target" then
       o.target, o.gone = nil, o.gone or "target_gone"
     elseif why == "bad_weapon" then
@@ -5821,7 +5931,9 @@ do
   end
 
   local function optionsBody()
-    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS}
+    -- finds: an attack order finds its shot by itself (73_seek.lua)
+    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
+      searched = cur.searched or nil}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -5843,29 +5955,51 @@ do
   local function title(key) return (tostring(key):gsub("^k%u%l+", ""):gsub("(%l)(%u)", "%1 %2")) end
 
   -- The options of a turn: THINK.start{run = REMOTE.search, key = the turn's}. First what there is to choose, then which of
-  -- it has a shot from where the worm stands.
+  -- it has a shot from where the worm stands, then which has one after a walk. What is known is kept as it is found: the turn
+  -- uses it, however early the answer comes.
   function REMOTE.search(world, o)
     REMOTE.setOptions(o.key, PLAN.listing(world, o), false)
     graph(world)
     world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
-    local list = PLAN.options(world, o)
+    local store = SEEK.store(world.me.pos)
+    if cur and cur.key == o.key then cur.scout, cur.searched = store, nil end
+    local list = PLAN.options(world, o, function(name, slot, how, own)
+      local key = SEEK.key(name, slot)
+      store.here[key], store.own[key] = how, own or nil
+    end)
     REMOTE.setOptions(o.key, list, true)
+    SEEK.scout(world, o, store, function() REMOTE.setOptions(o.key, list, true, store) end)
     return list
   end
 
-  -- list: PLAN.listing's (ready false) or PLAN.options'.
-  function REMOTE.setOptions(key, list, ready)
+  -- What the searches have found of the turn's shots (SEEK.store), or nil.
+  function REMOTE.scouted(T) return cur and cur.key == T.key and cur.scout or nil end
+
+  -- list: PLAN.listing's (ready false) or PLAN.options'. store: SEEK.scout's, as far as it has come (`done` at its end).
+  function REMOTE.setOptions(key, list, ready, store)
     if not (cur and cur.key == key and cur.yours) then return end
     if ready == nil then ready = true end
     local out, clear = {}, 0
     for _, e in ipairs(list) do
+      -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
+      local walk, levels, none
+      if store then
+        walk, levels, none = {}, {}, {}
+        for _, slot in ipairs(e.targets) do
+          local key = SEEK.key(e.name, slot)
+          local w = store.walk[key]
+          if w then walk[#walk + 1], levels[#levels + 1] = slot, w.level
+          elseif w == false and not store.here[key] then none[#none + 1] = slot end
+        end
+      end
       out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
-        here = ready and (e.here or e.targets) or nil}
+        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none}
       if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
     end
-    cur.options, cur.ready = out, ready
+    cur.options, cur.ready, cur.searched = out, ready, store and store.done or nil
     U.log("info", string.format("remote: %d weapons to choose from in turn %s%s", #out, key,
-      ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
+      store and (store.done and string.format(", walks searched too (%d work)", store.work) or ", walks being searched")
+        or ready and string.format(", %d with a shot from here", clear) or " (shots not searched yet)"))
     local msg = optionsBody()
     msg.kind = "options"
     publish(msg)
@@ -5913,8 +6047,17 @@ do
     if not T.phone or T.finished then return end
     T.finished = true
     local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
-    last = {turn = T.key, level = T.governed or 1, arrived = T.arrived or false, fired = fired ~= nil, weapon = fired or T.want,
-      reason = T.reason or "turn_ended", move = T.move or nil, stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- arrived: a walk was asked for, and made. shot: what SEEK found for the order, when it was that
+    local shot = fired and T.shot
+    last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
+      weapon = fired or T.want, reason = T.reason or "turn_ended", move = T.move or nil,
+      stops = T.stops and {table.unpack(T.stops)} or nil}
+    if shot then
+      last.target, last.closer = shot.slot, T.closer or nil
+      if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then
+        last.asked, last.why = {weapon = T.asked.weapon, target = T.asked.target}, shot.why
+      end
+    end
     -- what the walk brought in: only what the player saw happen
     local haul = T.haul
     if haul then
@@ -5973,6 +6116,384 @@ do
       for _, name in ipairs{"state", "options", "order", "answer"} do wum.web.method(name, REMOTE[name]) end
     end)
     if not ok then U.log("warn", "remote: no phone methods: " .. tostring(err)) end
+  end
+end
+
+-- ==== src/73_seek.lua ====
+-- SEEK: finds a phone's attack order its shot (73_remote.lua). The weapon and the target the player chose come first: from where
+-- the worm stands, else from a place it can walk to. Only when neither will do does another weapon take the shot at that target, and
+-- only when none can, another enemy is shot at. Never one that is known to hurt the worm's own side.
+--
+--   SEEK.scout(world, o, store, tell)   while the player plans: which pairs of weapon and enemy have a shot after a walk. Into
+--                                       store (SEEK.store), as it goes; tell() every few seconds and at the end
+--   SEEK.find(world, o) -> shot         when the turn is played: {item, slot, stance (a walk first; nil: from here), step, why}, or nil
+--
+-- Both run in THINK's coroutine, a slice at a time, inside a limit of time and work of their own. Computer teams never come here.
+do
+  SEEK.PLAN_MS = 14000          -- the search while the player plans ends after this much sim time,
+  SEEK.PLAN_WORK = 150000       -- or this much work (about 1.5 times what it takes on the recorded maps)
+  SEEK.TELL_MS = 3000           -- what was found meanwhile is told this often
+  SEEK.PLACES = 7               -- places tried for one weapon at one enemy
+  local SPOTS = 40              -- places looked at for a clear line to an enemy
+  local GAP = 2.2               -- cells between two of them
+  local PACE = 1.5              -- a worm walks slower than the graph's estimate
+  local BESIDE = {18, 14, 22}   -- how far from a worm one stands beside it
+
+  function SEEK.key(item, slot) return item .. "@" .. slot end
+  -- What is known of a turn's shots. here: key -> "clear" | "near" | false. walk: key -> {stance, level} | false. own: key -> true
+  -- when the only shots there are would hurt the worm's own side.
+  function SEEK.store(pos) return {pos = {x = pos.x, y = pos.y, z = pos.z}, here = {}, walk = {}, own = {}} end
+
+  local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- The lowest level whose worm may walk this far, with these hops.
+  local function levelOf(dist, kinds)
+    for level = 1, LEVELS.COUNT do
+      local m, ok = LEVELS.get(level).movement, dist <= REMOTE.walkLimit(level)
+      for _, k in ipairs(kinds) do
+        if (k == "jump" and not m.jump) or (k == "backflip" and not m.backflip) then ok = false end
+      end
+      if ok then return level end
+    end
+  end
+
+  -- The way to a node out of several reaches, the first that has it.
+  local function way(world, reaches, node)
+    for _, R in ipairs(reaches) do
+      if R.ms[node] then
+        local s = MOVE.stanceOf(world, R, node)
+        s.level = levelOf(s.dist, s.kinds)
+        return s.level and s or nil
+      end
+    end
+  end
+
+  -- Places spread over everything within reach, the soonest reached first.
+  local function spread(world, reaches)
+    local g, out, seen = world.nav, {}, {}
+    local far, n = (GAP * world.nav.cell) ^ 2, 0
+    for _, R in ipairs(reaches) do
+      for i = 2, #R.order do
+        local node = R.order[i]
+        if #out >= SPOTS then break end
+        if not seen[node] then
+          seen[node] = true
+          local p, ok = g.nodes[node], true
+          for _, s in ipairs(out) do
+            if (s.pos.x - p[1]) ^ 2 + (s.pos.y - p[2]) ^ 2 + (s.pos.z - p[3]) ^ 2 < far then ok = false break end
+          end
+          if ok then out[#out + 1] = way(world, reaches, node) end
+          n = n + 1
+          if n % 8 == 0 then world.pause(2) end
+        end
+      end
+    end
+    return out
+  end
+
+  -- What a search knows of its places: the spread, and for each enemy which of them see it.
+  local function atlas(world, reaches)
+    return {reaches = reaches, spread = spread(world, reaches), ranked = {}, beside = {}}
+  end
+
+  local function byTime(a, b)
+    if a.ms ~= b.ms then return a.ms < b.ms end
+    return a.id < b.id
+  end
+
+  -- For a weapon with range: places that see the enemy first, and among those and the rest the soonest; mostly near ones, so
+  -- that a low level has some too.
+  local function ranked(world, A, enemy)
+    local list = A.ranked[enemy.slot]
+    if list then return list end
+    list = {}
+    local seen, blind = {{}, {}}, {}
+    for _, s in ipairs(A.spread) do
+      local hit = world.ray(s.pos.x, s.pos.y + 20, s.pos.z, enemy.pos.x, enemy.pos.y + 12, enemy.pos.z)
+      if hit then blind[#blind + 1] = s else table.insert(seen[s.level == 1 and 1 or 2], s) end
+    end
+    for _, l in ipairs{seen[1], seen[2], blind} do table.sort(l, byTime) end
+    local function take(l, n)
+      for _ = 1, n do if l[1] then list[#list + 1] = table.remove(l, 1) end end
+    end
+    take(seen[1], 3)
+    take(seen[2], 2)
+    take(blind, 2)
+    take(seen[1], 99)
+    take(seen[2], 99)
+    take(blind, 99)
+    A.ranked[enemy.slot] = list
+    return list
+  end
+
+  -- For a blow: beside the enemy, on ground level with it, where the blow lands. The way goes to the nearest node and on by `spot`.
+  local function beside(world, A, item, enemy)
+    local key = item.name .. enemy.slot
+    if A.beside[key] then return A.beside[key] end
+    local g, W, out = world.nav, item.W, {}
+    local near = SOLVER.meleeReach(W) + 2 * g.cell
+    local n = 0
+    local used = {}
+    for _, R in ipairs(A.reaches) do
+      for _, node in ipairs(R.order) do
+        n = n + 1
+        if n % 60 == 0 then world.pause(1) end
+        local p = g.nodes[node]
+        local at = {x = p[1], y = p[2], z = p[3]}
+        local d = flat(at, enemy.pos)
+        if not used[node] and d < near and d > 1 and math.abs(p[2] - enemy.pos.y) < 25 then
+          used[node] = true
+          for _, want in ipairs(BESIDE) do
+            local k = want / d
+            local x, z = enemy.pos.x + (p[1] - enemy.pos.x) * k, enemy.pos.z + (p[3] - enemy.pos.z) * k
+            local t = world.ray(x, p[2] + 20, z, x, p[2] - 20, z)
+            local spot = t and t > 0 and PHYS.v(x, p[2] + 20 - 40 * t, z)
+            if spot and SOLVER.meleeHits(W, spot, math.atan(enemy.pos.x - x, enemy.pos.z - z), enemy.pos) then
+              local s = way(world, A.reaches, node)
+              if s then
+                s.id, s.pos, s.spot, s.node, s.goal = s.id .. "+" .. want, spot, spot, nil, node
+                out[#out + 1] = s
+              end
+              break
+            end
+          end
+        end
+      end
+    end
+    table.sort(out, byTime)
+    A.beside[key] = out
+    return out
+  end
+
+  -- For what is put down: near the enemy.
+  local function close(world, A, enemy)
+    local out = {}
+    for _, s in ipairs(ranked(world, A, enemy)) do out[#out + 1] = s end
+    local g, used, n = world.nav, {}, 0
+    local near = {}
+    for _, R in ipairs(A.reaches) do
+      for _, node in ipairs(R.order) do
+        n = n + 1
+        if n % 60 == 0 then world.pause(1) end
+        local p = g.nodes[node]
+        if not used[node] and (p[1] - enemy.pos.x) ^ 2 + (p[3] - enemy.pos.z) ^ 2 < 45 ^ 2 and math.abs(p[2] - enemy.pos.y) < 30 then
+          used[node] = true
+          near[#near + 1] = way(world, A.reaches, node)
+        end
+      end
+    end
+    table.sort(near, byTime)
+    for i = math.min(4, #near), 1, -1 do table.insert(out, 1, near[i]) end
+    return out
+  end
+
+  local function places(world, A, item, enemy)
+    if item.W.class == "melee" then return beside(world, A, item, enemy) end
+    if item.family == "placed" then return close(world, A, enemy) end
+    return ranked(world, A, enemy)
+  end
+
+  -- ------------------------------------------------------------ while the player plans
+  function SEEK.scout(world, o, store, tell)
+    local ctx, entries, try, items = PLAN.prober(world, o)
+    local till = world.now and world.now() + SEEK.PLAN_MS
+    world.limit = math.huge
+    local from = world.work
+    local reaches = {}
+    for _, level in ipairs{1, LEVELS.GOD} do      -- what every level can reach, then what only the best can
+      reaches[#reaches + 1] = MOVE.ways(world, {level = level, budget = REMOTE.walkLimit(level), maxMs = 40000})
+    end
+    local open = {}
+    for _, e in ipairs(ctx.nearest) do
+      for i, entry in ipairs(entries) do
+        local key = SEEK.key(entry.name, e.slot)
+        if store.here[key] == false then open[#open + 1] = {key = key, item = items[i], enemy = e, name = entry.name} end
+      end
+    end
+    local out, told, news = false, world.now and world.now() or 0, false
+    if #reaches > 0 then
+      local A = atlas(world, reaches)
+      for k = 1, SEEK.PLACES do
+        local rest = {}
+        for _, p in ipairs(open) do
+          out = out or world.work - from >= SEEK.PLAN_WORK or (till and world.now() >= till) or false
+          if out then break end
+          world.limit = math.huge
+          local stance = places(world, A, p.item, p.enemy)[k]
+          if stance then
+            local how, own = try(stance, p.item, p.enemy.slot)
+            if how then
+              store.walk[p.key], news = {stance = stance, level = stance.level, how = how}, true
+            else
+              store.own[p.key] = store.own[p.key] or own
+              rest[#rest + 1] = p
+            end
+          else
+            store.walk[p.key] = false
+          end
+          if tell and news and world.now and world.now() - told >= SEEK.TELL_MS then
+            told, news = world.now(), false
+            tell()
+          end
+        end
+        if out then break end
+        open = rest
+      end
+    end
+    if not out then
+      for _, p in ipairs(open) do store.walk[p.key] = store.walk[p.key] or false end
+    end
+    store.done, store.work = true, world.work - from
+    if tell then tell() end
+    return store
+  end
+
+  -- ------------------------------------------------------------ when the turn is played
+  -- o: weapon, target (a slot), level, budget (units the worm may still walk), maxMs (for walking), till (sim ms the search ends at),
+  --    store (the scout's, or nil), bad (key -> true: not from here), worse (key/place -> true: not from there), no (weapon -> true),
+  --    ban, blocked (EXEC.walk's), note (its `cut` is set when the time ended the search before its end)
+  function SEEK.find(world, o)
+    local ctx, _, try, items = PLAN.prober(world, o)
+    world.limit = math.huge
+    local store = o.store
+    if store and PHYS.dist(store.pos, world.me.pos) > 1 then store = nil end
+    local bad, worse, no = o.bad or {}, o.worse or {}, o.no or {}
+    local t0 = world.now and world.now() or 0
+    local all = (o.till or math.huge) - t0
+    local till = math.huge
+    local function share(x) till = t0 + all * x end       -- each step of the search may use the time up to this share of it
+    local function late()
+      local is = world.now ~= nil and world.now() >= till
+      if is and o.note then o.note.cut = true end
+      return is
+    end
+
+    local known, mine = {}, nil
+    for _, item in pairs(items) do
+      if not no[item.name] then
+        known[#known + 1] = item
+        if item.name == o.weapon then mine = item end
+      end
+    end
+    table.sort(known, function(a, b) return a.index < b.index end)
+    local enemies, target = {}, nil
+    for _, e in ipairs(ctx.nearest) do
+      if e.slot == o.target then target = e else enemies[#enemies + 1] = e end
+    end
+
+    local ownOnly = false
+    local function here(item, e)
+      local key = SEEK.key(item.name, e.slot)
+      if bad[key] then return nil end
+      local how = store and store.here[key]
+      if how == nil then
+        if late() then return nil end
+        local own
+        how, own = try(ctx.home, item, e.slot)
+        if item == mine and e == target then ownOnly = own or false end
+      elseif item == mine and e == target then
+        ownOnly = store.own[key] or false
+      end
+      return how or nil
+    end
+
+    local A
+    local function walk(item, e, most)
+      if o.budget < 10 or o.maxMs < 500 then return nil end
+      local key = SEEK.key(item.name, e.slot)
+      local w = store and store.walk[key]
+      if w and w.level <= o.level and w.stance.dist <= o.budget and w.stance.ms * PACE <= o.maxMs and not worse[key .. "/" .. w.stance.id] then
+        return w.how, w.stance
+      end
+      if late() or (w == false and store.done and not next(worse)) then return nil end     -- no level gets it a shot
+      if A == nil then
+        local R = MOVE.ways(world, {level = o.level, budget = o.budget, maxMs = o.maxMs / PACE, ban = o.ban, blocked = o.blocked})
+        A = R and atlas(world, {R}) or false
+      end
+      if not A then return nil end
+      world.limit = math.huge
+      local tried = 0
+      for _, stance in ipairs(places(world, A, item, e)) do
+        if tried >= most or late() then return nil end
+        if not worse[key .. "/" .. stance.id] then
+          tried = tried + 1
+          local how = try(stance, item, e.slot)
+          if how then return how, stance end
+          world.limit = math.huge
+        end
+      end
+    end
+
+    -- What stands in for the player's weapon: what there is no end of before what runs out, and of those what does most there.
+    local function others(e)
+      local list = {}
+      world.limit = math.huge
+      ctx.force = {order = true, target = e.slot}
+      for _, item in ipairs(known) do
+        if item ~= mine then
+          local est = item.model.estimate(ctx, item, {id = "w" .. e.slot, slot = e.slot, pos = e.pos})
+          if est and est > 0 then
+            list[#list + 1] = {item = item, est = est, endless = (world.ammo[item.name] or 0) < 0}
+          end
+        end
+        world.pause(1)
+      end
+      table.sort(list, function(a, b)
+        if a.endless ~= b.endless then return a.endless end
+        if a.est ~= b.est then return a.est > b.est end
+        return a.item.index < b.item.index
+      end)
+      return list
+    end
+    -- The first of a list that keeps its own side well clear, else the first that has a shot at all.
+    local function first(list, e, look, most)
+      local near
+      for _, x in ipairs(list) do
+        local how, stance = look(x.item, e, most)
+        if how == "clear" then return {item = x.item.name, slot = e.slot, stance = stance, how = how} end
+        if how and not near then near = {item = x.item.name, slot = e.slot, stance = stance, how = how} end
+      end
+      return near
+    end
+    local function done(shot, step)
+      shot.step, shot.why = step, ownOnly and "own" or "reach"
+      return shot
+    end
+
+    local shot
+    if target and mine then
+      share(0.15)
+      shot = first({{item = mine}}, target, here)
+      if shot then return done(shot, "order") end
+      share(0.5)
+      shot = first({{item = mine}}, target, walk, 24)
+      if shot then return done(shot, "order") end
+    end
+    if target then
+      local list = others(target)
+      share(0.7)
+      shot = first(list, target, here)
+      if shot then return done(shot, "weapon") end
+      share(0.8)
+      shot = first(list, target, walk, 3)
+      if shot then return done(shot, "weapon") end
+    end
+    -- another enemy, the nearest that can be hit: from here, else after a walk; with the player's weapon if that will do
+    share(0.95)
+    local lists = {}
+    for _, look in ipairs{here, walk} do
+      for i, e in ipairs(enemies) do
+        shot = mine and first({{item = mine}}, e, look, 3)
+        if not shot then
+          lists[i] = lists[i] or others(e)
+          shot = first(lists[i], e, look, 2)
+        end
+        if shot then return done(shot, "target") end
+        if late() then break end
+      end
+      share(1)
+    end
+    return nil
   end
 end
 
@@ -6330,7 +6851,7 @@ do
   -- The plan's item (at its target, unless `any`) from where the worm stands now; nil when there is no such shot.
   local function again(T, plan, any)
     local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
-      safe = (any and T.phone) or T.safe or nil}
+      safe = (any and T.phone) or T.safe or nil, kind = T.phone}
     local p = planned(T, think(T, {work = RESOLVE, force = force, places = T.phone and PLAN.here or nil}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
@@ -6636,6 +7157,13 @@ do
   end
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
 
+  -- What a walk took of the level's units: all of it when it was made, else what the worm really went (a hop: a cell and a half).
+  local function pace(T)
+    local m = T.moves or {}
+    return (m.walk or 0) + 45 * ((m.jumps or 0) + (m.backflips or 0))
+  end
+  local function took(T, stance, ok, before) return ok and stance.dist or math.min(stance.dist, pace(T) - before) end
+
   local function nearest(T, enemies)
     local me, best, bestD = EXEC.me(T).pos, nil, nil
     for slot, w in pairs(enemies) do
@@ -6660,29 +7188,82 @@ do
     return done
   end
 
-  -- The shot of an attack order, searched from where the worm stands now: that weapon at that target, and nothing in its
-  -- place. Without an order, the bazooka at the nearest enemy (else at whom it can), and only where it hurts none of its own.
-  -- Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
-  local function shoot(T, order)
+  -- An attack order: SEEK finds the shot (that weapon at that target if it can be done, after a walk if need be; else what comes
+  -- nearest to it), the worm goes there, and the shot is searched again from where it then stands. What fails is not tried
+  -- again, and the search goes on from there, while there is time.
+  local TRIES = 7
+  local function attack(T, order)
     local enemies = REMOTE.enemies(T.team)
-    local weapon, target = order and order.weapon, order and order.target
-    T.want = weapon or REMOTE.DEFAULT
-    if order and order.gone then return order.gone end
-    if target and not enemies[target] then return "target_gone" end
-    local tries
-    if weapon and target then
-      tries = {{target = target}}
-    else
-      T.safe = true
-      tries = {{target = target or nearest(T, enemies)}}
-      if not target then tries[2] = {} end
+    local asked = order.asked or {weapon = order.weapon, target = order.target}
+    T.asked, T.want = asked, asked.weapon or REMOTE.DEFAULT
+    local target, gone = order.target, order.gone
+    if target and not enemies[target] then target, gone = nil, "target_gone" end
+    if not target and not asked.target then target = nearest(T, enemies) end
+    local bad, worse, no, fails, long = {}, {}, {}, {}, false
+    for _ = 1, TRIES do
+      local time = left()
+      if time < LATE or phase() ~= "play" then break end
+      local note = {}
+      local job = think(T, {run = SEEK.find, weapon = (order.weapon or not asked.weapon) and T.want or nil, target = target, level = T.level,
+        budget = REMOTE.walkLimit(T.level) - (T.walked or 0), maxMs = time - WALK_MARGIN,
+        till = ms() + (long and math.max(500, time - LATE - 2000) or math.max(500, math.min(6000, (time - LATE) / 3))),
+        store = REMOTE.scouted(T), bad = bad, worse = worse, no = no, ban = T.banned, blocked = T.blocked, note = note})
+      while not job.done do frame() end
+      local s = job.plan
+      if not s then
+        U.log("info", "remote: no shot found" .. (note.cut and " in the time there was" or ""))
+        if long or not note.cut then break end
+        long = true                            -- once more, with all the time there is
+      else
+        local key = SEEK.key(s.item, s.slot)
+        U.log("info", string.format("remote: %s at w%d (%s, %s) %s", s.item, s.slot, s.step, tostring(s.how),
+          s.stance and string.format("from %s, %.0f units away", s.stance.id, s.stance.dist) or "from here"))
+        local there = true
+        if s.stance then
+          local from, before, ok, why = EXEC.me(T).pos, pace(T), nil, nil
+          T.careful = true
+          ok, why = EXEC.go(T, s.stance, ms() + left() - WALK_MARGIN + 1000)
+          if ok and s.stance.spot then EXEC.reach(T, s.stance.spot, ms() + left() - WALK_MARGIN + 1500) end
+          T.careful = false
+          EXEC.wait(5000, function() return still(T) end)
+          T.walked = (T.walked or 0) + took(T, s.stance, ok, before)
+          local moved = flat(from, EXEC.me(T).pos) > 5
+          T.closer = T.closer or moved
+          worse[key .. "/" .. s.stance.id] = true       -- not to that place again
+          if moved then bad = {} end                    -- nothing has been tried from here yet
+          if not ok then
+            T.did[#T.did + 1] = "walk: " .. tostring(why)
+            there = false
+          end
+        end
+        -- (a walk that ended early has the search look again, from where it ended)
+        if there and left() >= LATE / 2 and phase() == "play" then
+          local p = planned(T, think(T, {places = PLAN.here,
+            force = {weapon = s.item, target = s.slot, stance = "here", order = true, kind = true}}))
+          T.shot = s
+          if gone then s.why = "gone" end
+          if attempt(T, p) or T.pressed then break end
+          T.shot, bad[key] = nil, true
+          if p.kind == "attack" then
+            fails[s.item] = (fails[s.item] or 0) + 1
+            if fails[s.item] >= 2 then no[s.item] = true end     -- the game will not take it
+          end
+        end
+      end
     end
-    for _, t in ipairs(tries) do
+    return not T.fired and (gone or "no_shot") or nil
+  end
+
+  -- Without an attack order, the bazooka at the nearest enemy (else at whom it can) from where the worm stands, and only where a
+  -- poor aim too hurts none of its own. Nothing is ever fired that was not searched. Returns why nothing was fired, else nil.
+  local function shoot(T, order)
+    if order and (order.weapon or order.target or order.asked) then return attack(T, order) end
+    T.want, T.safe = REMOTE.DEFAULT, true
+    for _, t in ipairs{{target = nearest(T, REMOTE.enemies(T.team))}, {}} do
       if left() < LATE or phase() ~= "play" then break end
-      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = true}}))
       if p.kind ~= "attack" then
-        U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
-          t.target and ("w" .. t.target) or "anyone"))
+        U.log("info", string.format("remote: no safe shot with %s at %s from here", T.want, t.target and ("w" .. t.target) or "anyone"))
       end
       if attempt(T, p) then break end
     end
@@ -6731,23 +7312,26 @@ do
     haulStart(T)
     local all = true
     for i, stop in ipairs(stops) do
-      -- a way round by a crate that fails is planned again without any: the paths that followed it start elsewhere
-      for _, direct in ipairs{false, true} do
+      -- a way that fails is planned again from where the worm then is, without the detours and round what stopped it
+      for try = 1, 4 do
+        local direct = try > 1
         local maxMs = left() - margin
         if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
-        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct})
+        local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct,
+          ban = T.banned, blocked = T.blocked})
         while not job.done do frame() end
         if not job.plan then U.log("warn", "remote: the way to stop " .. i .. " was not found (the search failed)") end
         local plan, cut = job.plan or {}, false
         for k, st in ipairs(plan) do
           if phase() ~= "play" or left() <= margin then break end
+          local before = pace(T)
           local ok, failed = EXEC.go(T, st, ms() + left() - margin)
           EXEC.wait(5000, function() return still(T) end)
-          budget = budget - st.dist
+          budget = budget - took(T, st, ok, before)
           if not ok then
             why = failed
             T.did[#T.did + 1] = "walk: " .. tostring(failed)
-            cut = k < #plan
+            cut = true
             break
           end
         end
@@ -6761,6 +7345,7 @@ do
       EXEC.wait(1500, function() return T.haul.health > 0 or next(T.haul.gained) ~= nil end)
     end
     T.haul.on, T.careful, T.arrived = false, false, all
+    T.walked = REMOTE.walkLimit(T.level) - budget
     return not all and why or nil
   end
 
@@ -6798,7 +7383,11 @@ do
     MOVE.jumps = EXEC.jumps
     T.arrived, T.move = true, order and order.move or false
     local walkWhy
-    if order and (order.stops or order.dest) then walkWhy = walkStops(T, order) end
+    T.banned, T.blocked = {}, {}         -- moves and places a walk of this turn failed at
+    -- an order to move to where the worm stands is one to stay there
+    local stay = order and order.move and (not order.stops and order.dest or order.stops and #order.stops == 1 and order.stops[1])
+    if stay then stay = flat(EXEC.me(T).pos, stay) <= ARRIVED and math.abs(EXEC.me(T).pos.y - stay.y) <= ARRIVED_UP end
+    if order and (order.stops or order.dest) and not stay then walkWhy = walkStops(T, order) end
     EXEC.wait(5000, function() return still(T) end)
     if T.move then                       -- a move only fires nothing, whatever happened on the way
       T.reason = not T.arrived and (phase() ~= "play" and "turn_ended" or walkWhy and "walk_failed" or "unreachable")
@@ -6809,7 +7398,10 @@ do
     end
     gap(T)
     local why = shoot(T, order)
+    local s, a = T.shot, T.asked
+    local switched = s and a and (a.weapon and a.weapon ~= s.item or a.target and a.target ~= s.slot)
     T.reason = not T.fired and (phase() == "play" and why or "turn_ended")
+      or switched and "fallback_shot"
       or not T.arrived and (walkWhy and "walk_failed" or "unreachable")
       or not answered and "no_answer"
       or not order and "no_order"
@@ -8868,6 +9460,53 @@ do
     return nil
   end
 
+  -- A phone's worm looks harder (T.careful): the whole step, what lies to either side of it (the camera's heading is only known to
+  -- some degrees) and, over an edge, the flight: a worm that walks off one keeps its speed, and comes down well beyond it.
+  local WALK_V = SPEED / 20        -- units per ms
+  local function depth(x, y, z)    -- how far down the ground is; math.huge: none; nil: the game gave no answer for a while
+    local ray = wum.game.landRay
+    if not ray then return 0 end
+    for _ = 1, 25 do
+      local t, why = ray(x, y + 25, z, x, y - 600, z)
+      if t then return t * 625 - 25 end
+      if why == nil then return math.huge end
+      EXEC.frame()
+    end
+  end
+  local function perilAt(w, heading, len, water)
+    local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
+    local h = depth(x, w.pos.y, z)
+    if not h then return "fall" end
+    if w.pos.y - h < water + 4 then return "sea" end
+    if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
+    if h > 20 and wum.game.sweep then
+      local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
+        {x = 0, y = G, z = 0}, 4000)
+      if not hit or hit.y < water + 4 then return "sea" end
+      local dmg = EXEC.fallDamage(G * hit.t)
+      if dmg > 0 then return "fall", dmg end
+    end
+  end
+  -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP.
+  local function carefulStep(T, w, heading, ticks)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
+      for k = 0, 7 do
+        if perilAt(w, k * math.pi / 4, 9, water) then return 2 end
+      end
+      return ticks
+    end
+    local function ahead(n, off) return perilAt(w, heading + off, n * SPEED + 4, water) end
+    if ticks > 5 then
+      local ok = not ahead(ticks, 0) and not ahead(ticks // 2, 0) and not ahead(ticks, 0.35) and not ahead(ticks, -0.35)
+      if ok then return ticks end
+      ticks = 5
+    end
+    local bad, dmg = ahead(ticks, 0)
+    if bad then return nil, bad, dmg end
+    return ticks
+  end
+
   -- Whether going from `from` to `to` closes in on a landmine.
   local function mined(from, to)
     for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
@@ -8925,7 +9564,15 @@ do
       k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
-    local bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    local bad, dmg
+    if T.careful then
+      local n
+      n, bad, dmg = carefulStep(T, w, heading, ticks)
+      ticks = n or ticks
+      w = EXEC.me(T)
+    else
+      bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+    end
     if bad then
       if bad == "sea" or T.careful or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
@@ -9088,28 +9735,37 @@ do
       return true
     end
     if not allowed() then return false, "allowance" end
-    local fromNode = stance.from
+    local fromNode, goal = stance.from, stance.goal or stance.node
     local i, stuck, best = 1, 0, nil
-    local banned, reroutes = {}, 0
+    local careful = T.careful
+    local banned, reroutes = careful and T.banned or {}, 0        -- a phone's are kept for the rest of its turn
     local function result(ok, why)
       watch = nil
       return ok, why
     end
     -- the way from where the worm is, when the one planned has failed
-    local function ban()
+    local function ban(why)
       local a = pts[i - 1] and pts[i - 1].node or fromNode
       if a and pts[i] and pts[i].node then banned[a * 65536 + pts[i].node] = true end
+      -- what stopped it is wider than one link of the graph: a phone's worm goes round the place
+      if careful and T.blocked and pts[i] and (why == "stuck" or why == "mine") then 
+        local p = EXEC.me(T).pos
+        T.blocked[#T.blocked + 1] = {x = pts[i].x, y = pts[i].y, z = pts[i].z, from = {x = p.x, y = p.y, z = p.z}}
+      end
     end
     local function reroute(why)
-      if reroutes >= 3 or not (g and stance.node) then return false end
+      if reroutes >= (careful and 5 or 3) or not (g and goal) then return false end
       reroutes = reroutes + 1
-      local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
+      local start
+      if careful then start = MOVE.start(g, EXEC.me(T).pos, pauser(), T.blocked) else start = NAV.nearest(g, EXEC.me(T).pos, pauser()) end
       if not start then return false end
+      local avoid, load = stance.avoid, stance.avoidLoad
+      if careful and T.blocked and #T.blocked > 0 then avoid, load = MOVE.around(g, T.blocked, avoid, start), (load or 0) + 0.1 * #T.blocked end
       local water = (wum.game.match() or {}).waterLevel or -1e9
       local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500, maxDist = stance.limit,
-        avoid = stance.avoid, avoidLoad = stance.avoidLoad, maxDrop = stance.maxDrop}, pauser())
-      if not R.ms[stance.node] then return false end
-      pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
+        avoid = avoid, avoidLoad = load, maxDrop = stance.maxDrop}, pauser())
+      if not R.ms[goal] then return false end
+      pts = points(g, NAV.path(R, goal), NAV.kinds(R, goal))
       fromNode, i, stuck, best = start, 1, 0, nil
       T.moves.reroutes = T.moves.reroutes + 1
       T.did[#T.did + 1] = "another way (" .. why .. ")"
@@ -9168,8 +9824,8 @@ do
     while i <= #pts do
       local why = step()
       if why then
-        if not REROUTE[why] then return result(false, why) end
-        ban()
+        if not REROUTE[why] and not (careful and why == "sea") then return result(false, why) end
+        ban(why)
         if not reroute(why) then return result(false, why) end
       end
     end
@@ -9180,6 +9836,19 @@ do
     return result(true)
   end
   EXEC.go = EXEC.walk
+
+  -- The last few units to an exact spot, straight and carefully: as near as it gets.
+  function EXEC.reach(T, to, untilMs)
+    local stuck = 0
+    for _ = 1, 14 do
+      local d = flat(EXEC.me(T).pos, to)
+      if d < 2.5 or stuck > 2 or phase() ~= "play" or ms() >= untilMs then return d < 6 end
+      local moved = stepTo(T, to.x, to.z, math.max(1, math.min(8, math.floor(d / SPEED))))
+      if not moved then return false end
+      stuck = moved < 0.5 and stuck + 1 or 0
+    end
+    return false
+  end
   EXEC.fetch = fetch
 
   -- ------------------------------------------------------------ a test turn that only goes to a place

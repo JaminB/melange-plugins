@@ -60,7 +60,8 @@ local function game(opt)
     call("hold", function(keys, ticks)
       if g.wall then return end
       if keys[1] == "Jump" then       -- a forward jump: 80 units along the facing
-        g.me.pos = {x = g.me.pos.x + 80 * math.sin(g.me.yaw), y = g.me.pos.y, z = g.me.pos.z + 80 * math.cos(g.me.yaw)}
+        local by = g.jumpBy or 80
+        g.me.pos = {x = g.me.pos.x + by * math.sin(g.me.yaw), y = g.me.pos.y, z = g.me.pos.z + by * math.cos(g.me.yaw)}
         g.jumps = (g.jumps or 0) + 1
         return
       end
@@ -69,6 +70,7 @@ local function game(opt)
         if k == "MoveForward" then z = z + 1 elseif k == "MoveBackward" then z = z - 1 elseif k == "MoveRight" then x = x + 1 else x = x - 1 end
       end
       local a = g.camera + g.sideSign * math.atan(x, z)
+      if g.block and g.block(g.me.pos.x + 1.225 * ticks * math.sin(a), g.me.pos.z + 1.225 * ticks * math.cos(a)) then return end
       g.me.pos = {x = g.me.pos.x + 1.225 * ticks * math.sin(a), y = 50, z = g.me.pos.z + 1.225 * ticks * math.cos(a)}
       g.me.yaw = a
       for i, c in pairs(g.crates or {}) do          -- walked into: it is taken, and gives what it gives
@@ -106,6 +108,16 @@ local function game(opt)
       ns.REMOTE.setOptions(o.key, g.options or {{name = "kWeaponBazooka", key = "Bazooka", ammo = -1, targets = {0}},
         {name = "kWeaponGrenade", key = "Grenade", ammo = 2, targets = {0}}})
       return {}
+    end
+    if o.run == ns.SEEK.find then           -- what an attack order finds: test_seek has the search; here the order from where it stands
+      g.seeks = g.seeks or {}
+      g.seeks[#g.seeks + 1] = o
+      local s
+      if g.seek then s = g.seek(o, #g.seeks)
+      elseif o.weapon and o.target and not o.no[o.weapon] and not o.bad[ns.SEEK.key(o.weapon, o.target)] then
+        s = {item = o.weapon, slot = o.target, step = "order", how = "clear", why = "reach"}
+      end
+      return {done = true, plan = s}
     end
     if o.run == ns.REMOTE.route then        -- the real way to the point, over the test's graph
       g.route = o
@@ -702,7 +714,7 @@ do
   spec = g.specs[#g.specs]
   check(spec.level == 1 and spec.force.weapon == "kWeaponBazooka" and spec.force.target == 1, "bazooka, the nearest")
   r = result(g)
-  check(g.names() == "select aim fire" and r.fired and r.reason == "no_answer" and r.arrived and r.level == 1, "never: " .. g.names())
+  check(g.names() == "select aim fire" and r.fired and r.reason == "no_answer" and not r.arrived and r.level == 1, "never: " .. g.names())
 
   -- a turn whose clock never runs: there is still time to answer, to walk and to shoot, inside the 20 s it lasts
   g = phone{noClock = true}
@@ -785,7 +797,7 @@ do
     if answer then g.call("answer", {turn = key, level = answer}) end
     return key
   end
-  -- no shot for the ordered pair: nothing else is fired, blind or otherwise, and the turn is skipped
+  -- no shot for the ordered pair, nor any other: nothing is fired blind, and the turn is skipped
   local function decline(weapons)
     return function(o)
       if weapons[o.force.weapon] then return {kind = "skip", ranked = {}} end
@@ -825,8 +837,11 @@ do
   r = result(g)
   check(not find(g, "fire") and find(g, "skip") and r.stops[1] and r.reason == "no_shot", "walked, then held fire: " .. g.names())
 
-  -- the game refuses the chosen weapon: nothing rather than another
+  -- the game refuses the chosen weapon: another takes the shot, and the player is told
   g = phone()
+  g.seek = function(o)
+    return {item = o.no.kWeaponGrenade and "kWeaponBazooka" or "kWeaponGrenade", slot = 0, step = "order", how = "clear", why = "reach"}
+  end
   local take = g.ns.EXEC.take
   g.ns.EXEC.take = function(T, item)
     if item == "kWeaponGrenade" then return nil, "no-ammo" end
@@ -835,7 +850,8 @@ do
   order(g, "kWeaponGrenade")
   g.ok("refused")
   r = result(g)
-  check(not find(g, "fire") and find(g, "skip") and r.reason == "no_shot", "held: " .. g.names())
+  check(find(g, "fire") and not find(g, "skip") and r.reason == "fallback_shot" and r.weapon == "kWeaponBazooka"
+    and r.asked.weapon == "kWeaponGrenade" and r.target == 0, "another weapon: " .. tostring(r.reason) .. " " .. g.names())
 
   -- the target died before the shot
   g = phone()
@@ -846,11 +862,178 @@ do
   for _, w in ipairs(g.mock.worms) do
     if w.slot == 0 then w.alive = false end
   end
+  g.mock.worms[3] = {slot = 1, team = 0, alive = true, health = 100, pos = {x = 90, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}}
+  g.seek = function(o) return o.target == nil and {item = o.weapon, slot = 1, step = "target", how = "clear", why = "reach"} end
   g.call("answer", {turn = key, level = 6})
   g.frame(1500)
   g.ok("target gone")
   r = result(g)
-  check(not find(g, "fire") and r.reason == "target_gone", "no other target is picked: " .. tostring(r.reason))
+  check(find(g, "fire") and r.reason == "fallback_shot" and r.why == "gone" and r.target == 1 and r.asked.target == 0
+    and r.weapon == "kWeaponGrenade", "the same weapon at another: " .. tostring(r.reason))
+
+  -- the same, with nobody else it can hit
+  g = phone()
+  g.seek = function() end
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, weapon = "kWeaponGrenade", target = 0})
+  g.mock.worms[2].alive = false
+  g.call("answer", {turn = key, level = 6})
+  g.frame(1500)
+  g.ok("nobody left")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and r.reason == "target_gone", "nothing to shoot at: " .. tostring(r.reason))
+
+  -- the shot needs a walk: there, then the shot from where the worm then stands; and "arrived" is not claimed for it
+  local function placeAt(n, more)
+    local path, kinds = {}, {}
+    for i = 2, n do path[#path + 1], kinds[#kinds + 1] = i, "walk" end
+    local s = {id = "n" .. n, kind = "walk", node = n, pos = {x = (n - 1) * 30, y = 50, z = 0}, path = path, kinds = kinds, from = 1,
+      dist = (n - 1) * 30, ms = (n - 1) * 500, level = 1}
+    for k, v in pairs(more or {}) do s[k] = v end
+    return s
+  end
+  g = phone()
+  g.seek = function(o, n)
+    return {item = o.weapon, slot = 0, stance = n == 1 and placeAt(5) or nil, step = "order", how = "clear", why = "reach"}
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("a walk for the shot")
+  r = result(g)
+  check(math.abs(g.me.pos.x - 120) < 3 and find(g, "fire") and r.fired and r.reason == "ok" and r.closer and not r.arrived and r.stops == nil
+    and r.asked == nil and r.target == 0, "walked, then shot: x " .. g.me.pos.x .. " " .. tostring(r.reason))
+  check(g.seeks[1].budget == 1000 and g.seeks[1].level == 6 and g.seeks[1].till - g.tick * 20 < 120000, "inside the level's walk")
+
+  -- a blow: the last steps go to the very spot beside the enemy
+  g = phone()
+  g.seek = function(o)
+    local s = placeAt(10, {spot = {x = 282, y = 50, z = 0}})
+    s.node, s.goal = nil, s.node
+    return {item = o.weapon, slot = 0, stance = s, step = "order", how = "clear", why = "reach"}
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("a blow")
+  check(math.abs(g.me.pos.x - 282) < 3 and result(g).fired, "beside it: x " .. g.me.pos.x)
+
+  -- no shot there after all: the search goes on from that place, which is not offered again
+  g = phone()
+  g.plans = {function(o)
+    if g.me.pos.x < 80 then return {kind = "skip", ranked = {}} end
+    return attack{item = o.force.weapon}
+  end}
+  g.seek = function(o, n)
+    if n == 1 then return {item = o.weapon, slot = 0, stance = placeAt(2), step = "order", how = "clear", why = "reach"} end
+    check(o.worse["kWeaponGrenade@0/n2"] and o.budget < 1000, "what failed is told to the next search")
+    if n == 2 then return {item = "kWeaponBazooka", slot = 0, stance = placeAt(5, {from = 2, path = {3, 4, 5}, kinds = {"walk", "walk", "walk"}}),
+      step = "weapon", how = "clear", why = "reach"} end
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("the second try")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponBazooka" and r.asked.weapon == "kWeaponGrenade" and r.reason == "fallback_shot" and #g.seeks == 2,
+    "the second place: " .. tostring(r.reason) .. " " .. #g.seeks)
+
+  -- a wall on the way to the shot: the search goes on from where the worm is, and a shot from there is taken
+  g = phone()
+  g.wall = true
+  g.seek = function(o, n)
+    if n == 1 then return {item = o.weapon, slot = 0, stance = placeAt(5), step = "order", how = "clear", why = "reach"} end
+    return {item = "kWeaponBazooka", slot = 0, step = "weapon", how = "near", why = "reach"}
+  end
+  order(g, "kWeaponGrenade")
+  g.ok("a wall before the shot")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponBazooka" and not r.closer and r.reason == "fallback_shot", "from here then: " .. tostring(r.reason))
+
+  -- searches and walks that come to nothing end in time for the skip
+  g = phone{turnMs = 45000}
+  g.plans = {function() return {kind = "skip", ranked = {}} end}
+  g.seek = function(o, n) return {item = "kWeapon" .. n, slot = 0, stance = placeAt(2 + n % 3), step = "target", how = "near", why = "reach"} end
+  order(g, "kWeaponGrenade")
+  g.ok("all in vain")
+  check(not find(g, "fire") and find(g, "skip") and #g.seeks <= 7, "skips after " .. #g.seeks .. " tries")
+
+  -- a rock the graph knows nothing of, three of its links wide: the worm goes round it, and gets there
+  local function grid(g, nx, nz)
+    local nodes, links = {}, {}
+    for j = 0, nz - 1 do
+      for i = 0, nx - 1 do
+        nodes[#nodes + 1] = {i * 30, 50, (j - nz // 2) * 30, 0}
+        local n = #nodes
+        if i > 0 then links[#links + 1] = {n - 1, n, "walk", 500} links[#links + 1] = {n, n - 1, "walk", 500} end
+        if j > 0 then links[#links + 1] = {n - nx, n, "walk", 500} links[#links + 1] = {n, n - nx, "walk", 500} end
+      end
+    end
+    g.ns.NAV.graph = g.ns.NAV.index({cell = 30, nodes = nodes, links = links}, function() end)
+  end
+  g = phone()
+  grid(g, 11, 9)
+  g.block = function(x, z) return x > 80 and x < 130 and math.abs(z) < 45 end
+  send(g, {stops = {{240, 50, 0}}, fire = false}, 6)
+  g.frame(4500)
+  g.ok("a rock on the way")
+  r = result(g)
+  check(r.stops[1] and r.arrived and r.reason == "ok", "round the rock: x " .. g.me.pos.x .. " z " .. g.me.pos.z .. " " .. tostring(r.reason))
+
+  -- a jump that comes down well past its mark, off the graph: back to it, and on to the stop
+  g = phone()
+  g.jumpBy = 130
+  g.ns.NAV.graph = g.ns.NAV.index({cell = 30, nodes = {{0, 50, 0, 0}, {30, 50, 0, 0}, {110, 50, 0, 0}, {110, 50, 30, 0}, {110, 50, 60, 0}, {110, 50, 90, 0}},
+    links = {{1, 2, "walk", 500}, {2, 3, "jump", 900}, {3, 4, "walk", 500}, {4, 5, "walk", 500}, {5, 6, "walk", 500}}}, function() end)
+  send(g, {stops = {{110, 50, 90}}, fire = false}, 6)
+  g.frame(4500)
+  g.ok("a long jump")
+  check(g.jumps == 1 and result(g).stops[1], "past its mark, and still there: x " .. g.me.pos.x .. " z " .. g.me.pos.z)
+
+  -- a ledge: the ground beside it is a small drop, but a worm that walks off flies on, over the deep end
+  local function cliff(g, beyond)
+    g.wum.game.landRay = function(x, y, z, _, y2)
+      local h = x < 100 and 50 or x < 125 and -10 or beyond
+      return h and (y - h) / (y - y2) or nil
+    end
+    g.wum.game.sweep = function(p, v, a, maxMs)
+      for t = 0, maxMs, 10 do
+        local x, y = p.x + v.x * t, p.y + v.y * t + a.y * t * t / 2
+        local h = x < 100 and 50 or x < 125 and -10 or beyond
+        if h and y < h then return {x = x, y = h, z = p.z, t = t} end
+      end
+    end
+  end
+  for _, c in ipairs{{-500, "fall"}, {false, "sea"}, {-10}} do
+    g = phone()
+    cliff(g, c[1])
+    send(g, {stops = {{240, 50, 0}}, fire = false}, 6)
+    g.frame(4500)
+    g.ok("a ledge")
+    if c[2] then check(g.me.pos.x < 100 and not result(g).arrived, "stops at the ledge over a " .. c[2] .. ": x " .. g.me.pos.x)
+    else check(g.me.pos.x > 230 and result(g).arrived, "a small drop is no bar: x " .. g.me.pos.x) end
+  end
+  -- when the game has no answer for a look ahead (another search used them up), it looks again rather than trust it
+  g = phone()
+  cliff(g, -500)
+  local see, asked = g.wum.game.landRay, 0
+  g.wum.game.landRay = function(...)
+    asked = asked + 1
+    if asked % 3 ~= 0 then return nil, "budget" end
+    return see(...)
+  end
+  send(g, {stops = {{240, 50, 0}}, fire = false}, 6)
+  g.frame(4500)
+  g.ok("no answer")
+  check(g.me.pos.x < 100 and g.me.pos.x > 60, "looks again: x " .. g.me.pos.x)
+
+  -- "just walk" to where the worm stands is an order to stay: nobody is told it got anywhere
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  g.call("order", {turn = key, stops = {{4, 50, 0}}, fire = false})
+  g.call("answer", {turn = key, level = 6})
+  g.frame(900)
+  g.ok("stay")
+  r = result(g)
+  check(not find(g, "hold") and find(g, "skip") and r.move and not r.arrived and r.stops == nil and r.reason == "ok", "stays: " .. g.names())
 
   -- without an order the shot has to be one that hurts none of its own; with none such, nothing is fired
   g = phone()

@@ -112,6 +112,20 @@ do
     and reply.weapons[1].ammo == 1 and reply.weapons[1].targets[1] == 0, "options: " .. tostring(reply.weapons[1].name))
   check(g.published("options").turn == T.key and g.published("options").ready, "options published")
   check(is(g.call("order", {turn = T.key, weapon = "kWeaponBazooka", target = 0}), false, "bad_weapon"), "not among the options")
+  -- what a walk gets a shot for, as the search goes on
+  local store = g.ns.SEEK.store{x = 0, y = 0, z = 0}
+  local list = {{name = "kWeaponGrenade", key = "Grenade", ammo = 1, targets = {0}, here = {}}}
+  g.R.setOptions(T.key, list, true, store)
+  reply = g.call("options", {turn = T.key})
+  check(reply.finds and reply.searched == nil and #reply.weapons[1].walk == 0 and #reply.weapons[1].none == 0, "not known yet")
+  store.walk["kWeaponGrenade@0"], store.done, store.work = {stance = {}, level = 4}, true, 1
+  g.R.setOptions(T.key, list, true, store)
+  reply = g.call("options", {turn = T.key})
+  check(reply.searched and reply.weapons[1].walk[1] == 0 and reply.weapons[1].walkLevel[1] == 4, "a walk, and its level")
+  store.walk["kWeaponGrenade@0"] = false
+  g.R.setOptions(T.key, list, true, store)
+  check(g.call("options", {turn = T.key}).weapons[1].none[1] == 0, "or none")
+  g.R.setOptions(T.key, {{name = "kWeaponHolyHandGrenade", key = "HolyHandGrenade", ammo = 1, targets = {0}}})
   g.R.setOptions("0:1", {})
   check(g.call("options", {turn = T.key}).weapons[1], "another turn's search changes nothing")
 
@@ -125,12 +139,15 @@ do
   check(g.call("state").phase == "acting" and g.call("state").level == 4, "acting")
   check(is(g.call("order", o), false, "too_late"), "an order after the answer")
 
-  T.governed, T.arrived, T.fired, T.reason = 4, true, "kWeaponBazooka", "ok"
+  T.governed, T.arrived, T.stops, T.fired, T.reason = 4, true, {true}, "kWeaponBazooka", "fallback_shot"
+  T.asked, T.shot, T.closer = {weapon = "kWeaponGrenade", target = 0}, {item = "kWeaponBazooka", slot = 0, why = "reach"}, true
   g.R.finish(T)
   g.R.finish(T)
   s = g.call("state")
   check(s.phase == "done" and s.result.turn == T.key and s.result.fired == true and s.result.weapon == "kWeaponBazooka"
-    and s.result.arrived == true and s.result.reason == "ok" and s.result.level == 4, "the result")
+    and s.result.arrived == true and s.result.reason == "fallback_shot" and s.result.level == 4, "the result")
+  check(s.result.asked.weapon == "kWeaponGrenade" and s.result.asked.target == 0 and s.result.target == 0 and s.result.why == "reach"
+    and s.result.closer == true, "what was asked, what was shot at, and that it walked for it")
   check(g.published("result").turn == T.key, "result published")
   g.turn(6, 0)
   s = g.call("state")
