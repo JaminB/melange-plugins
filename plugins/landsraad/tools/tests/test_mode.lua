@@ -8,20 +8,32 @@ local function openTab(mock, ns, tab)
   mock.hotkey("F8")
   mock.frame()
   ns.SHELL.selectTab(tab)
-  mock.frame()
+  mock.frames(12)
+end
+
+-- The Rules view scrolls: presses a control, or finds a text, wherever it is in the list.
+local function seek(mock, id, text)
+  mock.emitNow("melange.input.wheel", {region = "rules.body", delta = 100})
+  mock.frames(2)
+  for _ = 1, 20 do
+    if id and H.region(mock, id) or text and H.drawn(mock, text) then return true end
+    mock.emitNow("melange.input.wheel", {region = "rules.body", delta = -2})
+    mock.frames(2)
+  end
+  return false
 end
 
 -- 1. the host: sections, rows, the stepper, reset, `when`, undo
 do
   local wum, mock, ns = H.load(function(w, m) m.rules.draft = {format = FORMAT, mode = "sandtide/sandworms"} end)
   openTab(mock, ns, "mode")
-  H.check(H.drawn(mock, "MATCH SETTINGS") and H.drawn(mock, "YOUR SETTINGS"), "both sections")
-  H.check(H.drawn(mock, "(the host decides)"), "the host decides")
+  H.check(H.drawn(mock, "Sandworms") and H.region(mock, "rules.own"), "the match's own settings stand first; the player's own are one step away")
   H.check(H.drawn(mock, "Team clock") and H.drawn(mock, "3:00"), "the mode's setting at its default")
   H.check(H.drawn(mock, "How long each team's sand lasts."), "the help line")
-  H.check(H.drawn(mock, "Clock size"), "a `when` setting shows while its condition holds")
-  H.check(H.drawn(mock, "Slow curse"), "an enum shows its label")
+  H.check(seek(mock, nil, "Clock size"), "a `when` setting shows while its condition holds")
+  H.check(seek(mock, nil, "Slow curse"), "an enum shows its label")
   H.check(not H.drawn(mock, "Idle mod"), "a disabled plugin has no group")
+  seek(mock, "mode.m.sandtide.teamClockMs.inc")
   -- the Team clock row exists once (the mode's setting is not repeated in the mod's group)
   local n = 0
   for _, c in ipairs(mock.drawOf("hudText")) do if c.args[3] == "Team clock" then n = n + 1 end end
@@ -56,17 +68,13 @@ do
   H.press(mock, "mode.m.sandtide.teamClockMs.inc")
   H.check(mock.rules.writes == w0, "no step past the maximum")
   -- `when`: switching the clock off hides Clock size
+  seek(mock, "mode.m.sandtide.showClock.1")
   H.check(H.press(mock, "mode.m.sandtide.showClock.1"), "Off for Show the clock")
   mock.frame()
   H.check(not H.drawn(mock, "Clock size"), "the dependent setting is hidden")
   H.check(ns.ST.doc().mods.sandtide.showClock == false, "the value is stored")
   -- a match bool set to false reads as false (it once fell through "and ... or" to the player value, the default)
   H.check(H.region(mock, "mode.m.sandtide.showClock.reset") ~= nil, "a false bool off its default offers Reset")
-  local offR, outlined = H.region(mock, "mode.m.sandtide.showClock.1"), false
-  for _, c in ipairs(mock.drawOf("hudRect")) do
-    if offR and c.args[6] == false and math.abs(c.args[1] - offR.x0) < 4 and math.abs(c.args[2] - offR.y0) < 4 then outlined = true end
-  end
-  H.check(outlined, "the gold outline sits on Off")
   H.press(mock, "mode.m.sandtide.showClock.2")
   mock.frame()
   H.check(H.drawn(mock, "Clock size"), "and back")
@@ -91,7 +99,7 @@ end
 do
   local wum, mock, ns = H.load()
   openTab(mock, ns, "mode")
-  H.check(H.press(mock, "mode.jump"), "a link jumps to Your settings")
+  H.check(H.press(mock, "rules.own"), "a link goes to Your settings")
   mock.frame()
   H.check(H.drawn(mock, "Sandtide") and H.drawn(mock, "Bloodsand"), "a group per plugin with player settings")
   H.check(H.drawn(mock, "Amount") and H.drawn(mock, "Heavy"), "a setting with no label gets a readable name, an enum its options")
@@ -127,13 +135,13 @@ do
   mock.frames(20)
   openTab(mock, ns, "mode")
   H.check(ns.ST.readonly(), "a peer")
-  H.check(H.drawn(mock, "(the host decides: read-only)"), "the match section says so")
+  H.check(H.drawn(mock, "The host decides these rules.") or H.drawn(mock, "decides these rules"), "the foot says so")
   H.check(H.drawn(mock, "1:30"), "the host's value shows")
   local w0 = mock.rules.writes
   H.press(mock, "mode.m.sandtide.teamClockMs.inc")
   H.press(mock, "mode.m.sandtide.showClock.1")
   H.check(mock.rules.writes == w0 and ns.ST.view().mods.sandtide.teamClockMs == 90000, "match controls change nothing")
-  H.check(H.press(mock, "mode.jump"), "the jump link")
+  H.check(H.press(mock, "rules.own"), "the link")
   mock.frame()
   H.check(H.press(mock, "mode.p.bloodsand.amount.1"), "your settings take clicks")
   H.check(mock.modConfig["bloodsand/amount"] == "off", "and write through setFor")

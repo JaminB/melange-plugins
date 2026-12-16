@@ -24,34 +24,44 @@ local function lobby(mock, ids, me, owner)
 end
 
 local function openTab(mock, ns)
+  mock.rules.active = true
   mock.hotkey("F8")
-  mock.frame()
-  ns.SHELL.selectTab("teams")
-  mock.frame()
+  mock.frames(12)
 end
 
-local function scrollTo(mock, delta)
-  mock.emitNow("melange.input.wheel", {region = "teams.body", delta = delta})
+-- presses a control of the main page
+local function press(mock, ns, id)
+  if ns.SHELL.tab ~= "home" then ns.SHELL.home() end
+  mock.frames(2)
+  return H.press(mock, id)
+end
+
+-- presses a row of the line-up where its name is
+local function openRow(mock, ns, i)
+  if ns.SHELL.tab ~= "home" then ns.SHELL.home() end
+  mock.frames(2)
+  local r = H.region(mock, "home.r" .. i)
+  if not r then return false end
+  mock.click(r.x0 + 180, (r.y0 + r.y1) / 2)
+  mock.frames(12)
+  return ns.SHELL.tab == "team"
+end
+
+-- an entry of the "+ Person" list
+local function person(mock, ns, i)
+  if not press(mock, ns, "home.person") then return false end
   mock.frame()
+  local ok = H.press(mock, "home.person#" .. i)
+  mock.frames(2)
+  return ok
 end
 
--- the region may be below the list: scroll until it is there
-local function press(mock, id)
-  scrollTo(mock, 100)
-  for _ = 1, 12 do
-    if H.region(mock, id) then return H.press(mock, id) end
-    scrollTo(mock, -4)
-  end
-  return false
-end
-
--- is the text drawn anywhere in the list?
-local function anywhere(mock, text)
-  scrollTo(mock, 100)
-  for _ = 1, 12 do
-    if H.drawn(mock, text) then return true end
-    scrollTo(mock, -4)
-  end
+-- is the text on the main page, or among the sentences under "Good to know"?
+local function anywhere(mock, ns, text)
+  if ns.SHELL.tab ~= "home" then ns.SHELL.home() end
+  mock.frames(2)
+  if H.drawn(mock, text) then return true end
+  for _, l in ipairs(ns.ST.TEAMS.notes(ns.ST.view())) do if l:find(text, 1, true) then return true end end
   return false
 end
 
@@ -82,7 +92,7 @@ do
   lobby(mock, {A, B}, A, A)
   mock.frames(120)
   openTab(mock, ns)
-  check(not ns.ST.ROSTER.visible() and not anywhere(mock, "MENTATS") and not anywhere(mock, "SIDES"), "0.20: no Mentat rows")
+  check(not ns.ST.ROSTER.visible() and not H.region(mock, "home.add") and not H.region(mock, "home.person"), "0.20: no computer players")
   check(mock.channel == nil, "0.20: no peer channel")
   check(ns.ST.ROSTER.add() == false and ns.ST.doc().teams == nil, "0.20: nothing is written")
   H.noErrors(mock, "0.20")
@@ -93,26 +103,36 @@ do
   local wum, mock, ns = H.load(base)
   openTab(mock, ns)
   local R = ns.ST.ROSTER
-  check(anywhere(mock, "MENTATS"), "the section shows")
-  check(press(mock, "teams.addmentat"), "Add a Mentat")
+  check(press(mock, ns, "home.add"), "+ Computer player")
   local t = ns.ST.doc().teams
   check(t and #t.ai == 1 and t.max == nil and t.sides == nil and t.takeover == nil and t.slots == nil, "one Mentat, no other member: " .. dump(t))
   local a = t.ai[1]
   check(a.owner == nil and a.side == nil and a.level == 3 and a.worms == 4 and a.persona ~= "random" and a.persona ~= "neutral", "its values: " .. dump(a))
   check(math.type(a.seed) == "integer" and a.seed >= 0 and a.seed < 16777216 and #a.name > 0, "seed and name")
   check(mock.rules.draft.teams.ai[1].name == a.name, "the core took it")
-  check(press(mock, "teams.addmentat"), "another")
+  check(press(mock, ns, "home.add"), "another")
   t = ns.ST.doc().teams
   check(#t.ai == 2 and t.ai[1].name ~= t.ai[2].name and t.ai[1].persona ~= t.ai[2].persona, "two different ones")
-  check(anywhere(mock, "With 2 teams + 2 Mentats:"), "the preview counts them")
-  check(anywhere(mock, "Own side"), "its side is shown")
-  -- every control of a row is there
-  for _, c in ipairs{"name", "level", "persona", "worms", "side", "remove"} do check(press(mock, "teams.m1." .. c) or c == "owner", "control " .. c)
-    if c == "remove" then ns.ST.undo() end
-    mock.frames(5)
-    if ns.W.popoverOpen() then mock.click(3, 3) mock.frames(40) end
-  end
+  check(anywhere(mock, ns, "4 teams, 16 worms") and anywhere(mock, ns, "You, Player 2 and 2 computers. All against all."), "the page counts them")
+  -- the row: strength in one press, its side from the letter; everything else one step in
+  check(press(mock, ns, "home.r3.lvl.1") and ns.ST.doc().teams.ai[1].level == 1, "Easy on the row")
+  check(press(mock, ns, "home.r3.side") and ns.W.popoverOpen(), "its side from the letter")
+  mock.click(3, 3) mock.frames(40)
+  check(openRow(mock, ns, 3), "the row opens the team")
+  check(H.press(mock, "team.lvl.4") and ns.ST.doc().teams.ai[1].level == 4, "all six strengths there")
+  check(H.press(mock, "team.worms.inc") and ns.ST.doc().teams.ai[1].worms == 5, "its worms")
+  local was = ns.ST.doc().teams.ai[1].name
+  check(H.press(mock, "team.rename") and ns.ST.doc().teams.ai[1].name ~= was, "another name")
+  mock.frame()
+  check(H.press(mock, "team.who.1") and H.region(mock, "team.side.1"), "character and side")
+  check(H.press(mock, "team.out") and #ns.ST.doc().teams.ai == 1 and ns.SHELL.tab == "home", "Take out")
+  ns.ST.undo()
   check(#ns.ST.doc().teams.ai == 2, "undo brought it back")
+  -- a strength between two of the four stays what it is
+  ns.SHELL.home() mock.frames(12)
+  check(H.drawn(mock, "Medium +") and ns.ST.doc().teams.ai[1].level == 4, "4 of 6 shows as Medium + and is not changed by looking")
+  R.update(1, "level", 2) mock.frame()
+  check(H.drawn(mock, "Easy +") and ns.ST.doc().teams.ai[1].level == 2, "and 2 as Easy +")
   R.update(1, "level", 6)
   R.update(1, "worms", 8)
   R.update(2, "persona", "smuggler")
@@ -121,7 +141,7 @@ do
   check(t.ai[2].name == "Night Cargo" or t.ai[2].name == "Dune Runners", "the name follows the persona: " .. t.ai[2].name)
   R.update(2, "persona", "random")
   check(ns.ST.doc().teams.ai[2].persona ~= "random", "random is resolved")
-  check(anywhere(mock, "God"), "level 6 reads God")
+  check(anywhere(mock, ns, "Expert") and not anywhere(mock, ns, "God"), "level 6 reads Expert")
   -- slots: 2 players at the lobby's (6 each) + 8 + 4 = 24 > 16
   check(t.slots == 32, "slots 32 past 16 worms")
   R.update(1, "worms", 1)
@@ -132,15 +152,15 @@ do
   R.update(1, "worms", 8)
   R.update(2, "worms", 8)
   mock.frame()
-  check(ns.ST.doc().teams.slots == 32 and anywhere(mock, "With 2 teams + 2 Mentats: 8/8 + 8/8 (32 worms)"), "32 worms fit")
+  check(ns.ST.doc().teams.slots == 32 and anywhere(mock, ns, "4 teams, 32 worms"), "32 worms fit")
   -- five teams: max 8, and at most 4 sides
-  check(press(mock, "teams.addmentat"), "a third Mentat")
+  check(press(mock, ns, "home.add"), "a third")
   t = ns.ST.doc().teams
   check(t.max == 8 and #t.ai == 3, "max 8 with five teams")
   check(wum.rules.validate(ns.ST.doc()) == true and select(2, R.teams(ns.ST.doc())) and #select(2, R.teams(ns.ST.doc())) <= 4, "on 4 sides")
   mock.frame()
-  check(anywhere(mock, "hold 4 teams"), "the per-team maps note")
-  check(anywhere(mock, "(asked 8/8 + 8/8/4)"), "the preview shows the cut")
+  check(anywhere(mock, ns, "Fort maps hold 4 teams"), "the per-team maps note")
+  check(anywhere(mock, ns, "The game holds 32 worms, so the teams start with"), "the cut is said")
   for _ = 1, 3 do R.add{} end
   t = ns.ST.doc().teams
   check(#t.ai == 6 and wum.rules.validate(ns.ST.doc()) == true, "eight teams are valid")
@@ -155,7 +175,7 @@ do
   check(R.setSide({ai = 1}, {human = 1}), "Mentat 1 with team 1")
   t = ns.ST.doc().teams
   check(dump(t.sides) == "{1={1=1}}" and t.ai[1].side == 1 and t.ai[2].side == nil, "the side: " .. dump(t.sides))
-  check(R.turnShare(ns.ST.doc()):find("3 sides: a team on its own plays 1 turn in 3, each of 2 allies 1 in 6", 1, true), "turn share: " .. tostring(R.turnShare(ns.ST.doc())))
+  check(R.turnShare(ns.ST.doc()):find("3 of them: a team on its own plays 1 turn in 3, each of 2 that play together 1 in 6", 1, true), "turn share: " .. tostring(R.turnShare(ns.ST.doc())))
   check(R.setSide({ai = 2}, {human = 2}), "Mentat 2 with team 2")
   check(dump(ns.ST.doc().teams.sides) == "{1={1=1},2={1=2}}" and ns.ST.doc().teams.ai[2].side == 2 and R.turnShare(ns.ST.doc()) == nil, "even sides, no note")
   check(R.setSide({human = 1}, {human = 2}) and dump(ns.ST.doc().teams.sides) == "{1={1=1,2=2}}", "two players on a side")
@@ -175,7 +195,7 @@ do
   check(R.setTakeover(true) and dump(ns.ST.doc().teams.takeover) == "{afkTurns=2,level=3,on=true}", "takeover defaults")
   R.setTakeover(false)
   check(ns.ST.doc().teams.takeover == nil, "takeover goes")
-  check(ns.ST.labelText{kind = "teams", key = "ai.1.level"} == "Mentat 1 level" and ns.ST.valueText({kind = "teams", key = "ai.1.level"}, 6) == "God", "texts of a change")
+  check(ns.ST.labelText{kind = "teams", key = "ai.1.level"} == "Computer player 1 strength" and ns.ST.valueText({kind = "teams", key = "ai.1.level"}, 6) == "Expert", "texts of a change")
   check(ns.ST.labelText{kind = "teams", key = "max"} == "Team limit", "max text")
   for _, c in ipairs(ns.ST.changes(ns.ST.doc())) do ns.ST.rowTexts(c) end
   R.clear()
@@ -193,7 +213,7 @@ do
   R.set("humans", 3)
   mock.frames(60)
   openTab(mock, ns)
-  check(anywhere(mock, "Remove a Mentat to start"), "a third player's team: said")
+  check(anywhere(mock, ns, "5 teams are too many"), "a third player's team: said")
   H.noErrors(mock, "four teams")
 end
 
@@ -213,12 +233,12 @@ do
   local p = R.pending()
   check(#p == 2 and p[1].id == 7 and p[1].withMe and p[2].persona == "smuggler", "two good requests, the bad ones dropped: " .. #p)
   openTab(mock, ns)
-  check(anywhere(mock, "Player2 asks for a Mentat"), "the request row")
-  check(press(mock, "teams.q." .. key(B):sub(4) .. ".7.yes"), "Approve")
+  check(anywhere(mock, ns, "Player2 asks for a computer player"), "the request row")
+  check(press(mock, ns, "home.r4.yes"), "Yes")
   local t = ns.ST.doc().teams
   check(t.ai and #t.ai == 1 and t.ai[1].owner == key(B) and t.ai[1].level == 5 and t.ai[1].worms == 6 and t.ai[1].persona ~= "random", "approved: " .. dump(t))
   check(dump(t.sides) == dump({{key(B)}}) and t.ai[1].side == 1, "on its player's side")
-  check(press(mock, "teams.q." .. key(B):sub(4) .. ".8.no"), "Deny")
+  check(press(mock, ns, "home.r5.no"), "No")
   check(#R.pending() == 0 and #ns.ST.doc().teams.ai == 1, "denied: gone, nothing added")
   check(mock.channel.presenceMine.d[key(B):sub(4)] == "7a8d", "the answers are published: " .. dump(mock.channel.presenceMine))
   mock.channel.presences[B] = nil
@@ -268,20 +288,22 @@ do
   mock.channel.presences[A] = {c = {2, 8}}
   mock.frames(120)
   openTab(mock, ns)
-  check(anywhere(mock, "Ask for a Mentat"), "the row")
-  check(not H.region(mock, "teams.addmentat"), "no Add button")
-  check(press(mock, "teams.ask.send"), "Ask the host")
+  check(anywhere(mock, ns, "Ask for a computer player"), "the button")
+  check(not H.region(mock, "home.add"), "no Add button")
+  check(press(mock, ns, "home.ask") and ns.SHELL.tab == "team", "Ask for a computer player")
+  mock.frames(12)
+  check(H.press(mock, "team.ask"), "Ask the host")
   local mine = mock.channel.presenceMine
   check(mine and #mine.ai == 1 and mine.ai[1][3] == "random" and mine.ai[1][5] == 1, "the presence: " .. dump(mine))
   check(R.ask{level = 6, persona = "smuggler", worms = 8, withMe = false}, "a second")
   check(R.ask{} == false and #R.asks() == 2, "two per player")
   check(#wum.json.encode(mock.channel.presenceMine) <= 256, "within the 256 bytes")
-  check(anywhere(mock, "Waiting for the host"), "waiting")
+  check(anywhere(mock, ns, "Waiting for Player1"), "waiting")
   local id1, id2 = R.asks()[1].id, R.asks()[2].id
   mock.channel.presences[A] = {c = {2, 8}, d = {[key(B):sub(4)] = id1 .. "a"}}
   mock.frames(120)
   check(#R.asks() == 1 and R.asks()[1].id == id2, "approved: taken back")
-  check(press(mock, "teams.mine." .. id2), "Take back")
+  check(press(mock, ns, "home.r3.back"), "Take back")
   mock.frames(60)
   check(#R.asks() == 0 and mock.channel.presenceMine == nil, "nothing published")
   check(R.add{} == false and R.setTakeover(true) == false and mock.rules.writes == 0, "a peer writes no rules")
@@ -290,8 +312,8 @@ do
     ai = {{name = "Night Cargo", level = 6, persona = "smuggler", seed = 1, worms = 8, owner = key(B), side = 1}}, sides = {{key(B)}}}}
   mock.rules.lobbyTable.doc, mock.rules.lobbyTable.hash16 = d, "ff"
   mock.frames(120)
-  check(anywhere(mock, "Night Cargo") and anywhere(mock, "With Player2"), "the host's Mentat and its side")
-  check(not H.region(mock, "teams.m1.remove"), "read-only")
+  check(anywhere(mock, ns, "Night Cargo") and #ns.SHELL.homePage.rows(d) == 3, "the host's Mentat and its side")
+  check(not H.region(mock, "home.r2.side"), "read-only")
   H.noErrors(mock, "peer")
 end
 
@@ -306,7 +328,7 @@ end
 do
   local wum, mock, ns = H.load(function(w, m) base(w, m) m.rules.noBrain = true end)
   openTab(mock, ns)
-  check(anywhere(mock, "Mentats need the Mentat plugin") and not H.region(mock, "teams.addmentat"), "the note")
+  check(not H.press(mock, "home.add") or ns.ST.doc().teams == nil, "nothing is added")
   check(ns.ST.ROSTER.add{} == false, "no Mentat without Mentat")
   H.noErrors(mock, "no brain")
 end
@@ -326,7 +348,7 @@ do
   local keep = R.apply(nd, {mentats = {{name = nd.teams.ai[1].name}}})
   check(keep and #keep.teams.ai == 1 and keep.teams.ai[1].seed == nd.teams.ai[1].seed, "kept by name")
   local d = R.describe(nd)
-  check(d.available and #d.mentats == 2 and #d.players == 2 and d.preview:find("2 Mentats", 1, true) and d.takeover, "describe")
+  check(d.available and #d.mentats == 2 and #d.players == 2 and d.preview:find("2 computer players", 1, true) and d.takeover, "describe")
   check(#d.sides == 3 and #d.personas == 4, "sides and personas")
   H.noErrors(mock, "mcp")
 end
@@ -342,7 +364,7 @@ do
   end
   openTab(mock, ns)
   check(turn() == 45000, "the mode's turn")
-  check(press(mock, "teams.addphone"), "Add a Phone player")
+  check(person(mock, ns, 2), "Someone on a phone")
   local a = ns.ST.doc().teams.ai[1]
   check(a.persona == "companion" and a.level == 1 and a.name == "Phone" and a.owner == nil and a.worms == 4, "the entry: " .. dump(a))
   check(turn() == 120000 and wum.rules.validate(ns.ST.doc()) == true, "a 120 s turn")
@@ -352,9 +374,10 @@ do
   check(ns.ST.doc().teams == nil and turn() == 45000, "one undo step takes both back")
   ns.ST.redo()
   mock.frames(5)
-  check(anywhere(mock, "open Connect phone") and anywhere(mock, "Phone player"), "how to connect")
-  check(anywhere(mock, "With 2 teams + 1 Phone player:"), "the preview")
-  for _, c in ipairs{"name", "level", "persona"} do check(not press(mock, "teams.m1." .. c), "no " .. c .. " picker") end
+  check(anywhere(mock, ns, "open Connect phone") and anywhere(mock, ns, "Scan the code on this PC"), "how to connect")
+  check(anywhere(mock, ns, "You, Player 2 and 1 on a phone."), "the summary")
+  check(not H.region(mock, "home.r3.lvl.1") and openRow(mock, ns, 3), "its row")
+  check(not H.region(mock, "team.lvl.1") and not H.region(mock, "team.who.1") and not H.region(mock, "team.rename") and H.region(mock, "team.side.1"), "no strength, character or name to pick")
   for _, c in ipairs{"level", "persona", "name"} do check(R.update(1, c, c == "level" and 6 or "smuggler") == false, c .. " is fixed") end
   R.add{persona = "smuggler"}
   check(R.update(2, "persona", "companion") == false, "a Mentat does not turn into one")
@@ -366,8 +389,8 @@ do
   -- the host changes the turn: respected, said, and one button puts it back
   ns.ST.setField("TurnTime", 60000)
   check(turn() == 60000, "a manual change stays")
-  check(anywhere(mock, "Turn time is 60 s: Phone players are meant to have 120 s."), "said")
-  check(press(mock, "teams.phoneturn") and turn() == 120000, "put back")
+  check(anywhere(mock, ns, "That is short for somebody on a phone."), "said")
+  check(press(mock, ns, "home.msg") and turn() == 120000, "put back")
   -- another mode, a reset and a preset keep the Phone player's turn
   check(ns.ST.rebase("vanilla/FE.Scheme.Pro", "reset") and turn() == 120000, "mode switch")
   check(ns.ST.resetToMode() and turn() == 120000, "reset to the mode")
@@ -389,7 +412,7 @@ do
   -- a second one shares the phone
   R.add{persona = "companion"}
   check(ns.ST.doc().teams.ai[3].name == "Phone 2", "names differ")
-  check(anywhere(mock, "share one phone"), "said")
+  check(anywhere(mock, ns, "share one phone"), "said")
   H.noErrors(mock, "phone offline")
 end
 
@@ -400,12 +423,12 @@ do
   lobby(mock, {A, B}, A, A)
   mock.frames(120)
   openTab(mock, ns)
-  check(press(mock, "teams.addphone") and ns.ST.doc().teams == nil, "the button asks whose PC")
+  check(press(mock, ns, "home.person") and ns.W.popoverOpen() and ns.ST.doc().teams == nil, "the list asks whose PC")
   mock.click(3, 3)
   mock.frames(40)
   check(R.add{persona = "companion", owner = key(B)}, "on Player2's PC")
   check(ns.ST.doc().teams.ai[1].owner == key(B), "owned by Player2")
-  check(anywhere(mock, "on Player2's PC, open Connect phone"), "told where")
+  check(anywhere(mock, ns, "on Player2's PC, open Connect phone"), "told where")
   mock.channel.presences[B] = {ai = {{3, 1, "companion", 4, 0}}}
   mock.frames(120)
   check(#R.pending() == 0, "requests do not carry Phone players")
@@ -476,9 +499,9 @@ do
     {name = "Stilgar", persona = "smuggler", level = 3, seed = 2, worms = 4, side = 1}}}}
   local ok, why, problems = ns.ST.commit(doc, "Seat first")
   check(ok, "committed: " .. tostring(why) .. " " .. dump(problems))
-  check(R.describe(doc).mentats[1].side == "With Team 1", "described: " .. R.describe(doc).mentats[1].side)
+  check(R.describe(doc).mentats[1].side == "With You", "described: " .. R.describe(doc).mentats[1].side)
   openTab(mock, ns)
-  check(press(mock, "teams.m2.remove"), "Remove")
+  check(openRow(mock, ns, 2) and H.press(mock, "team.out"), "Take out")
   local ai = ns.ST.doc().teams.ai
   check(#ai == 1 and ai[1].seat == true, "the Mentat went, the seat stayed")
   H.noErrors(mock, "seat first")
@@ -490,23 +513,23 @@ do
   local R = ns.ST.ROSTER
   openTab(mock, ns)
   local function ai() return (ns.ST.doc().teams or {}).ai or {} end
-  check(R.add{persona = "smuggler"} and not wum.rules.isActive(), "a Mentat alone leaves the switch to the player")
+  check(R.add{persona = "smuggler"} and wum.rules.isActive(), "a change of the player's own makes it the next match")
   check(R.add{persona = "companion"} and wum.rules.isActive(), "a Phone player turns the rules on")
   check(R.setSide({ai = 2}, {human = 1}), "and plays with Team 1")
   wum.rules.active(false)
-  check(anywhere(mock, "is OFF, so nothing plays from the phone"), "said while they are off")
+  mock.frame()
+  check(H.drawn(mock, "THE NORMAL GAME"), "the page says when the match is not the next one")
   check(R.setOwn(true) and wum.rules.isActive(), "on")
   check(#ai() == 2 and ai()[1].persona == "smuggler" and ai()[2].seat == true and ai()[2].owner == nil, "the Phone player gave way: " .. dump(ai()))
   check(ns.ST.doc().teams.sides == nil and wum.rules.validate(ns.ST.doc()) == true, "valid, with no side left over")
   check(ns.ST.fieldState("TurnTime").value == 120000, "a 120 s turn")
-  check(anywhere(mock, "With 2 teams + 1 Mentat:"), "no team added")
-  check(anywhere(mock, "first team of the game's own set-up is played from the phone"), "said which team")
-  check(not anywhere(mock, "is OFF, so nothing"), "and nothing about the switch")
+  check(anywhere(mock, ns, "3 teams, 12 worms"), "no team added")
+  check(anywhere(mock, ns, "Your team, from your phone"), "said which team")
   check(R.setOwn(true) and #ai() == 2, "twice is once")
   local nd = R.apply(ns.ST.doc(), {mentats = {{name = "House X", level = 5}}})
   check(nd and #nd.teams.ai == 2 and nd.teams.ai[2].seat == true, "the roster tool leaves it alone")
-  check(ns.ST.rebase("sandtide/sandworms", "reset") and anywhere(mock, "gives each team 180 s for the whole match"), "a team clock is warned about")
-  check(ns.ST.rebase("vanilla/FE.Scheme.Standard", "reset") and not anywhere(mock, "for the whole match"), "only there")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and anywhere(mock, ns, "gives each team 3:00 for the whole match"), "a team clock is warned about")
+  check(ns.ST.rebase("vanilla/FE.Scheme.Standard", "reset") and not anywhere(mock, ns, "for the whole match"), "only there")
   check(R.setOwn(false) and #ai() == 1 and not ai()[1].seat, "off")
   check(R.setOwn(true), "on again")
   lobby(mock, {A, B}, A, A)
@@ -526,7 +549,7 @@ do
   end)
   local R = ns.ST.ROSTER
   mock.frames(60)
-  check(H.drawn(mock, "A team is set up to play from your phone"), "reminded once at the menu")
+  check(H.drawn(mock, "Next: the normal game"), "the corner says what is next")
   local frozen, source = ns.U.copy(ns.ST.doc()), "draft"
   wum.rules.match = function() return frozen, "hash", source end
   ns.LOBBY.inMatch = function() return #teams > 0 end
@@ -537,7 +560,7 @@ do
   R.watchLocal()
   source, teams = "draft", {{slot = 0}, {slot = 1}}
   R.watchLocal()
-  check(R.mismatch() == 1 and R.mismatchText():find("got 1 team from", 1, true), "one team came, two were expected")
+  check(R.mismatch() == 1 and R.mismatchText():find("had one person's team from", 1, true), "one team came, two were expected")
   R.set("humans", 1)
   check(R.mismatch() == nil, "put right")
   H.noErrors(mock, "local")

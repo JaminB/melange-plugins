@@ -272,7 +272,7 @@ do
   openAI(mock, ns)
   check(H.drawn(mock, "The host is drafting rules with Claude") ~= nil, "the banner shows on the tab")
   check(not H.region(mock, "ai.prompt") and not H.region(mock, "ai.ask"), "no box and no Ask for a joiner")
-  check(H.drawn(mock, "read-only") ~= nil, "it says the tab is read-only")
+  check(H.drawn(mock, "host") ~= nil, "it says whose rules they are")
   ns.SHELL.setOpen(false)
   mock.frame()
   check(H.drawn(mock, "drafting rules with Claude") ~= nil, "the lobby pill carries the banner")

@@ -9,6 +9,7 @@ local FORMAT = "melange-rules-1"
 local function open(setup)
   local wum, mock, ns = H.load(setup)
   mock.hotkey("F8")
+  ns.SHELL.selectTab("rules")
   mock.frame()
   mock.frame()
   return wum, mock, ns
@@ -58,7 +59,7 @@ do
   for _, g in ipairs(gs) do if g.id == "objects" then obj = g end end
   local labels = {}
   for _, r in ipairs(obj.rows) do labels[#labels + 1] = r.label .. ":" .. r.kind end
-  check(table.concat(labels, ",") == "Mines:bit,Oil drums:bit,Mine fuse:stepper,Mine factory:toggle",
+  check(table.concat(labels, ",") == "Mines:bit,Oil drums:bit,Mine fuse:stepper,Mine factories:toggle",
     "Objects is two toggles: " .. table.concat(labels, ","))
   local q = ST.ruleGroups("health")
   local names = {}
@@ -70,7 +71,7 @@ do
 
   ST.pickMode("sandtide/sandworms")
   local f = ST.ruleGroups("")[1]
-  check(f.id == "featured" and f.title == "Featured in Sandworms", "featured first: " .. tostring(f.title))
+  check(f.id == "featured" and f.title == "Most used", "featured first: " .. tostring(f.title))
   check(f.rows[1].name == "SuddenDeath" and f.rows[2].name == "WormHealth", "the featured fields in the mode's order")
   local again = 0
   for _, g in ipairs(ST.ruleGroups("")) do for _, r in ipairs(g.rows) do if r.name == "WormHealth" then again = again + 1 end end end
@@ -113,7 +114,7 @@ do
   check(d.scheme.RoundTime >= 240000 and d.scheme.RoundTime < 300000, "round time moved down by 15 s steps: " .. tostring(d.scheme.RoundTime))
   click("rules.WormHealth.up", 5)
   check(ST.doc().scheme.WormHealth == 150, "worm health 150: " .. tostring(ST.doc().scheme.WormHealth))
-  check(H.press(mock, "rules.SuddenDeath.o1"), "sudden death: 1 health")
+  check(H.press(mock, "rules.SuddenDeath.o.1"), "sudden death: 1 health")
   H.noErrors(mock, "stepper")
 end
 
@@ -153,17 +154,17 @@ do
   local _, mock, ns = open()
   local ST = ns.ST
   mock.frame()
-  check(H.region(mock, "rules.Objects.1.t") and H.region(mock, "rules.Objects.2.t"), "two toggles")
-  check(H.press(mock, "rules.Objects.1.t"), "mines off")
+  check(H.region(mock, "rules.Objects.1.t.1") and H.region(mock, "rules.Objects.2.t.1"), "two toggles")
+  check(H.press(mock, "rules.Objects.1.t.1"), "mines off")
   check(ST.doc().scheme.Objects == 2, "mines off leaves the drums: " .. tostring(ST.doc().scheme.Objects))
   mock.frame()
-  check(H.press(mock, "rules.Objects.2.t"), "drums off")
+  check(H.press(mock, "rules.Objects.2.t.1"), "drums off")
   check(ST.doc().scheme.Objects == 0, "none")
   mock.frame()
   check(H.press(mock, "rules.Objects.1.reset"), "reset the mines bit")
   check(ST.doc().scheme.Objects == 1, "mines back, drums still off: " .. tostring(ST.doc().scheme.Objects))
   mock.frame()
-  check(H.press(mock, "rules.MineFactoryOn.t") and ST.doc().scheme.MineFactoryOn == true, "a bool toggle writes true")
+  check(H.press(mock, "rules.MineFactoryOn.t.2") and ST.doc().scheme.MineFactoryOn == true, "a bool toggle writes true")
 end
 
 -- 6. a segmented enum (string enum too)
@@ -171,8 +172,8 @@ do
   local _, mock, ns = open()
   mock.frames(2)
   local sc = ns.SHELL
-  check(H.region(mock, "rules.SuddenDeath.o2"), "the enum has a button per option")
-  check(H.press(mock, "rules.SuddenDeath.o2") and ns.ST.doc().scheme.SuddenDeath == 1, "Raise water")
+  check(H.region(mock, "rules.SuddenDeath.o.2"), "the enum has a button per option")
+  check(H.press(mock, "rules.SuddenDeath.o.2") and ns.ST.doc().scheme.SuddenDeath == 1, "Raise water")
   check(H.drawn(mock, "Raise water"), "its label shows")
 end
 
@@ -183,13 +184,13 @@ do
   ST.pickMode("sandtide/sandworms")
   mock.frames(2)
   check(ST.lockOf("SuddenDeath") == 1, "Sandworms pins sudden death")
-  check(not H.region(mock, "rules.SuddenDeath.o1"), "a locked field has no controls")
+  check(not H.region(mock, "rules.SuddenDeath.o.1"), "a locked field has no controls")
   check(H.drawn(mock, "Raise water"), "it shows the pinned value")
   local ok, why = ST.setField("SuddenDeath", 0)
   check(ok == false and why == "locked", "and cannot be written: " .. tostring(why))
   check(ST.doc().scheme == nil, "the draft is untouched")
   -- Wins is read early: greyed, no stepper
-  check(H.drawn(mock, "not supported yet"), "an early-read field says so")
+  check(H.drawn(mock, "can't be changed yet"), "an early-read field says so")
   check(not H.region(mock, "rules.Wins.up"), "and has no stepper")
   local before = ST.doc()
   ST.setField("Wins", 3)
@@ -226,6 +227,7 @@ do
   local _, mock, ns = H.load()
   mock.window = {1280, 400}
   mock.hotkey("F8")
+  ns.SHELL.selectTab("rules")
   mock.frames(2)
   check(H.region(mock, "rules.group.time") and H.region(mock, "rules.TurnTime.dn"), "the Time group is open")
   H.press(mock, "rules.group.time")

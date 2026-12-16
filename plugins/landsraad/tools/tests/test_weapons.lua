@@ -132,7 +132,7 @@ do
   check(w(mock, "Sheep", "ammo") == -1, "Sheep infinite")
   local n = select(2, ns.ST.changes(ns.ST.doc()))
   check(n == 4, "four changes in the draft: " .. n)
-  check(H.drawn(mock, "Off") and H.drawn(mock, "Turn 3"), "the cells show Off and Turn 3")
+  check(H.drawn(mock, "Off") and H.drawn(mock, "From turn 3"), "the cells show Off and From turn 3")
   H.noErrors(mock, "steppers")
 end
 
@@ -198,7 +198,7 @@ do
   key(mock, "RETURN")
   check(WPN.editorOpen(), "Enter opens the editor")
   mock.frame()
-  check(H.drawn(mock, "Ammo (0 = off, inf)") and H.drawn(mock, "Available from turn"), "it asks for exact numbers")
+  check(H.drawn(mock, "Shots (0 = off") and H.drawn(mock, "Available from turn"), "it asks for exact numbers")
   check(ns.W.focused() ~= nil, "the first box has the keyboard")
   mock.emitNow("melange.input.key", {key = "A", down = true, ctrl = true, shift = false, alt = false})
   mock.emitNow("melange.input.char", {text = "12"})
@@ -251,10 +251,20 @@ do
   WPN.set(row(ns, "Sheep"), "ammo", 0)
   doc = ns.ST.doc()
   check(names("changed") == "Sheep" and names("off"):find("Sheep", 1, true), "Changed and Off follow the draft")
-  check(H.press(mock, "wpn.f.weapons") and WPN.filter() == "weapons", "the Weapons chip")
-  check(H.press(mock, "wpn.t.melee") and WPN.tag() == "melee", "the Melee tag chip")
-  check(H.press(mock, "wpn.t.melee") and WPN.tag() == nil, "a second click clears the tag")
-  check(H.press(mock, "wpn.f.all") and WPN.filter() == "all", "the All chip")
+  check(H.press(mock, "wpn.f.2") and WPN.filter() == "weapons", "the Weapons chip")
+  local melee
+  for i, t in ipairs(WPN.TAGS) do if t == "melee" then melee = i + 1 end end
+  check(H.press(mock, "wpn.type") and ns.W.popoverOpen(), "the type list")
+  mock.frame()
+  check(H.press(mock, "wpn.type#" .. melee), "Melee")
+  mock.frame()
+  check(WPN.tag() == "melee", "only the bat")
+  H.press(mock, "wpn.type")
+  mock.frame()
+  H.press(mock, "wpn.type#1")
+  mock.frame()
+  check(WPN.tag() == nil, "any type again")
+  check(H.press(mock, "wpn.f.1") and WPN.filter() == "all", "the All chip")
   ns.SHELL.setQuery("zzzz")
   mock.frame()
   check(ns.WPN.targets(ns.ST.doc(), "zzzz")[1] == nil, "no target matches")
@@ -291,10 +301,17 @@ do
   check(ns2.WPN.bulk("reset", nil, "bat") == 1 and ns2.ST.doc().weapons == nil, "a scoped reset removes only those rows")
   -- through the buttons
   local _, mock3, ns3 = openWeapons()
-  check(H.press(mock3, "wpn.b.off"), "the All off button")
+  local function bulk(i)
+    local there = H.press(mock3, "wpn.bulk")
+    mock3.frame()
+    there = there and H.press(mock3, "wpn.bulk#" .. i)
+    mock3.frame()
+    return there
+  end
+  check(bulk(2), "switch all shown off")
   check(ns3.WPN.value(ns3.ST.doc(), row(ns3, "Bazooka"), "ammo") == 0, "it switched the weapons off")
-  check(H.press(mock3, "wpn.b.reset") and ns3.ST.doc().weapons == nil, "the Reset weapons button")
-  check(H.press(mock3, "wpn.b.copy") and ns3.W.popoverOpen(), "Copy from mode opens a list of modes")
+  check(bulk(5) and ns3.ST.doc().weapons == nil, "put all weapons back")
+  check(bulk(4) and ns3.W.popoverOpen(), "Copy from another match opens a list of them")
   H.noErrors(mock3, "bulk")
 end
 
@@ -312,7 +329,7 @@ do
     mock.emitNow("melange.input.wheel", {region = "wpn.view", delta = -1})
     mock.frame()
   end
-  check(H.drawn(mock, "CRATE SURPRISES"), "the Crate surprises strip")
+  check(H.drawn(mock, "CRATE CHANCES"), "the crate strip")
   check(H.region(mock, "wpn.HealthMystery.c") ~= nil, "a mystery weight has a stepper")
   check(tap(mock, "wpn.HealthMystery.c", 1) and w(mock, "HealthMystery", "crate") == 41, "its weight is in the draft")
   check(H.region(mock, "wpn.DoubleDamage.c") ~= nil, "so does a crate-only utility")
@@ -331,7 +348,7 @@ do
   check(ns.WPN.value(ns.ST.view(), row(ns, "Bazooka"), "ammo") == 1, "the host's value shows")
   local before = mock.rules.writes
   tap(mock, "wpn.Bazooka.a", 1)
-  H.press(mock, "wpn.b.off")
+  H.press(mock, "wpn.bulk")
   key(mock, "MINUS")
   key(mock, "RETURN")
   check(mock.rules.writes == before and not ns.WPN.editorOpen(), "a peer's clicks and keys write nothing")
@@ -395,7 +412,7 @@ do
     end
   end
   check(inSheep == 1, "the sign sits inside Sheep's ammo stepper")
-  local word = H.drawn(mock, "Ammo  ")
+  local word = H.drawn(mock, "Shots")
   check(word ~= nil and not word:find("Inf", 1, true), "the stepper's text leaves room for the sign")
   -- Grenade's and the bat's bases are infinite too
   check(signs == 3, "one image per infinite cell (Grenade, Sheep, Baseball Bat): " .. signs)
@@ -482,27 +499,24 @@ do
   H.noErrors(mock, "tab keys")
 end
 
--- 17. a cell's tooltip never covers the hovered cell: under it when it fits in the grid, else above it
+-- 17. the help of a cell is in the foot of the page: it covers no cell
 do
   local _, mock, ns = openWeapons()
-  local cells = {}
-  for _, r in ipairs(mock.regions()) do
-    if r.id:find("^wpn%.cell%.") then cells[#cells + 1] = r end
-  end
-  local checked, above = 0, 0
-  for _, cr in ipairs(cells) do
-    mock.cursorPos = {cr.x0 + 10, cr.y0 + 10}
+  local checked = 0
+  local body = H.region(mock, "wpn.view")
+  for _, k in ipairs{"Bazooka", "Grenade", "Airstrike"} do
+    local r = H.region(mock, "wpn.cell." .. k)
+    mock.cursorPos = {r.x0 + 10, r.y0 + 10}
     mock.frame()
-    local nines = mock.drawOf("hudNine")
-    local tip = nines[#nines]                      -- the tooltip is drawn last
-    if tip and H.drawn(mock, ":") then
-      checked = checked + 1
-      local ty0, ty1 = tip.args[2], tip.args[4]
-      check(ty1 <= cr.y0 + 1 or ty0 >= cr.y1 - 1, "the tooltip of " .. cr.id .. " does not cover it: " .. ty0 .. ".." .. ty1 .. " cell " .. cr.y0 .. ".." .. cr.y1)
-      if ty1 <= cr.y0 + 1 then above = above + 1 end
+    local tip = ns.SHELL.tip()
+    for _, c in ipairs(mock.drawOf("hudText")) do
+      if tip and c.args[2] >= body.y1 and tip:find(c.args[3], 1, true) then
+        checked = checked + 1
+        break
+      end
     end
   end
-  check(checked >= 3, "tooltips were checked on several cells: " .. checked)
+  check(checked == 3, "the help of three cells is under the grid: " .. checked)
   mock.cursorPos = {5, 5}
   H.noErrors(mock, "tooltip")
 end

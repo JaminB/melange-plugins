@@ -20,6 +20,7 @@ local function loadLandsraad(ui)
   local _, ok, err = MW.load("mod/client/init.lua", wum)
   check(ok, "init.lua runs: " .. tostring(err))
   local ns = wum._landsraadTest.ns
+  ns.LOBBY.drawPill = function() end      -- the corner label of the menu would be the first thing drawn
   mock.cursorSource = "frontend"
   mock.cursorPos = {5, 5}
   if ui then ns.SHELL.draw = function() ui(ns) end end
