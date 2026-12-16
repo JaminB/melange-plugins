@@ -12,6 +12,9 @@
   used on the same enemy, and only then is the nearest enemy that can be hit shot at instead. It skips only when nothing can be hit,
   and never takes a shot known to hurt its own team. The phone is told what was changed and why, and which weapons need a walk.
 - Phone teams: a shot counts only when it hits the enemy it is for, not just somebody beside it.
+- Phone teams: places to shoot from are looked for all over the worm's reach, not only close by, and a weapon is only said to reach
+  nobody when every place was tried. Poison counts as hitting an enemy, and as harm to the own team; the Sentry Gun can be ordered;
+  the Starburst, which kills the worm that rides it, no longer. A press the game does not take no longer ends the order.
 - Phone teams: a worm that gets stuck, lands wide of its mark or slides off its route finds another way from there, round what
   stopped it. It looks at the whole step and at where walking off a ledge would take it, so it no longer walks into a fall that hurts.
 - Phone teams: the badge over a phone's team reads "Phone".

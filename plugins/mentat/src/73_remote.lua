@@ -115,13 +115,13 @@ do
   end
 
   -- ------------------------------------------------------------ what an order may name
-  -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not,
+  -- A weapon of v1: one that is aimed at an enemy worm. A turn utility is not (the Starburst kills the worm that rides it), a girder is not,
   -- nor the Binoculars, nor what only moves the worm (Jetpack, Parachute, Ninja Rope).
   local NOT_AIMED = {girder = true, flight = true, rope = true}
   function REMOTE.aimable(k)
     local model, family = FAMILY.of(k)
     if not model or NOT_AIMED[family] or (k.share or k.key) == "Binoculars" then return false end
-    return family ~= "turn utility" or (k.share or k.key) == "Starburst"
+    return family ~= "turn utility"
   end
 
   -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
@@ -311,9 +311,9 @@ do
     world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
     local store = SEEK.store(world.me.pos)
     if cur and cur.key == o.key then cur.scout, cur.searched = store, nil end
-    local list = PLAN.options(world, o, function(name, slot, how, own)
+    local list = PLAN.options(world, o, function(name, slot, how, own, cut)
       local key = SEEK.key(name, slot)
-      store.here[key], store.own[key] = how, own or nil
+      store.here[key], store.own[key], store.cut[key] = how, own or nil, cut or nil
     end)
     REMOTE.setOptions(o.key, list, true)
     SEEK.scout(world, o, store, function() REMOTE.setOptions(o.key, list, true, store) end)
@@ -330,6 +330,7 @@ do
     local out, clear = {}, 0
     for _, e in ipairs(list) do
       -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
+      -- from anywhere. One in no list is not known: the search has not come to it, or did not find out
       local walk, levels, none
       if store then
         walk, levels, none = {}, {}, {}

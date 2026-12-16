@@ -511,8 +511,12 @@ do
     if not plan or plan.kind ~= "attack" then return false end
     T.pressed, T.shooting = false, plan.item   -- should the turn end inside follow, REMOTE.finish tells the press by these
     tell(T, plan)
+    local function ammo() return wum.game.ammo and (wum.game.ammo(T.team) or {})[plan.item] end
+    local had = ammo()
     local done, why = follow(T, plan)
     T.shooting = nil
+    -- a press the game did not take (it stands a sentry gun only on some ground): the turn goes on, and so does the order
+    if not done and why == "no-effect" and phase() == "play" and ammo() == had then T.pressed = false end
     if done and T.pressed then
       T.fired = plan.item
     elseif not done then

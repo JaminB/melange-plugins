@@ -4581,6 +4581,11 @@ do
   end
 
   -- ------------------------------------------------------------ 3. the choice
+  -- True when a row of effects does a worm harm. (Only a phone's shots are asked this: computer teams weigh poison in their score.)
+  local function bites(w, r)
+    return r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05 or (r.poison or 0) > 0 and not w.poisoned
+  end
+
   -- True when a candidate could hurt the worm's own side: by what it was flown to do, or because one of them stands so near
   -- where it goes off that the level's aiming error could take the blast there. A shot nobody flew in full is not trusted.
   local function harms(ctx, c)
@@ -4588,7 +4593,7 @@ do
     local side = ctx.world.side
     for _, r in ipairs(c.rows) do
       local w = ctx.bySlot[r.slot]
-      if w and w.side == side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      if w and w.side == side and bites(w, r) then return true end
     end
     local at = c.option.pos
     if not at then return true end
@@ -4604,8 +4609,11 @@ do
   local function strikes(ctx, c)
     local slot = ctx.force.target
     if not slot then return true end
+    -- (a sentry gun does nothing as it lands: it is only ever stood where it sees the target, in its range)
+    if c.option and c.option.how == "sentry" then return c.target.slot == slot end
     for _, r in ipairs(c.rows or {}) do
-      if r.slot == slot and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      local w = ctx.bySlot[r.slot]
+      if r.slot == slot and w and bites(w, r) then return true end
     end
     return false
   end
@@ -4616,7 +4624,7 @@ do
     if not c.full then return true end
     for _, r in ipairs(c.rows) do
       local w = ctx.bySlot[r.slot]
-      if w and w.side == ctx.world.side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      if w and w.side == ctx.world.side and bites(w, r) then return true end
     end
     return false
   end
@@ -4793,7 +4801,7 @@ do
     world.limit = o.work or ctx.lv.search.workUnits
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
-    -- (the phone names its places itself: no rope or flight is looked for, which would spend the shot's work)
+    -- (the phone names its places itself: ropes and flights are not looked for, which takes many frames and would not be used)
     ctx.stances = o.places and o.places(world, ctx) or MOVE.provider(world, ctx.lv)
     for i = #ctx.stances, 1, -1 do
       if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
@@ -4918,7 +4926,8 @@ do
 
   -- For the phone: the context of a search from where the worm stands, what it may order (PLAN.listing's, `items` beside it), and
   -- try(stance, item, slot): nil when that item has no shot at that target from there that hurts none of its own side, else
-  -- "clear", or "near" when a poor aim could still hurt them. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
+  -- "clear", or "near" when a poor aim could still hurt them. After nil: whether the only shots there are would hurt its own side,
+  -- and whether the try ended at its limit, so that there may be one all the same. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
   function PLAN.prober(world, o)
     local ctx = fromHere(world, o)
     ctx.home = ctx.stances[1]
@@ -4930,11 +4939,12 @@ do
       ctx.force = {target = slot, order = true, first = true, accept = accept}
       world.limit = world.work + PLAN.PAIR
       local found = search(ctx, 1)
+      local cut = world.work >= world.limit
       world.pause(2)
       if not ctx.hit then
-        local own = false                -- the second value: the only shots there are would hurt its own side
+        local own = false
         for _, c in ipairs(found) do own = own or c.full and strikes(ctx, c) or false end
-        return nil, own
+        return nil, own, cut
       end
       local close = item.W.class == "gun" or item.W.class == "melee"      -- no blast to come near with
       for _, c in ipairs(found) do
@@ -4947,16 +4957,16 @@ do
 
   -- The list, with each pair searched as an order is until one confirmed shot is found that hurts none of its own side, or
   -- PLAN.PAIR work is spent. `here` holds the targets that have one from where the worm stands; the others need a walk, if they
-  -- can be hit at all (73_seek.lua). each(item, slot, how, own): told of every pair as it is done.
+  -- can be hit at all (73_seek.lua). each(item, slot, how, own, cut): told of every pair as it is done.
   function PLAN.options(world, o, each)
     local ctx, out, try, byEntry = PLAN.prober(world, o)
     local stance = ctx.stances[1]
     for i, entry in ipairs(out) do
       local here = {}
       for _, t in ipairs(ctx.targets) do
-        local how, own = try(stance, byEntry[i], t.slot)
+        local how, own, cut = try(stance, byEntry[i], t.slot)
         if how then here[#here + 1] = t.slot end
-        if each then each(entry.name, t.slot, how or false, own) end
+        if each then each(entry.name, t.slot, how or false, own, cut) end
       end
       table.sort(here)
       entry.here = here
@@ -5779,13 +5789,13 @@ do
   end
 
   -- ------------------------------------------------------------ what an order may name
-  -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not,
+  -- A weapon of v1: one that is aimed at an enemy worm. A turn utility is not (the Starburst kills the worm that rides it), a girder is not,
   -- nor the Binoculars, nor what only moves the worm (Jetpack, Parachute, Ninja Rope).
   local NOT_AIMED = {girder = true, flight = true, rope = true}
   function REMOTE.aimable(k)
     local model, family = FAMILY.of(k)
     if not model or NOT_AIMED[family] or (k.share or k.key) == "Binoculars" then return false end
-    return family ~= "turn utility" or (k.share or k.key) == "Starburst"
+    return family ~= "turn utility"
   end
 
   -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
@@ -5975,9 +5985,9 @@ do
     world.turnMs, world.clock = 60000, world.clock    -- the turn's clock is not running yet
     local store = SEEK.store(world.me.pos)
     if cur and cur.key == o.key then cur.scout, cur.searched = store, nil end
-    local list = PLAN.options(world, o, function(name, slot, how, own)
+    local list = PLAN.options(world, o, function(name, slot, how, own, cut)
       local key = SEEK.key(name, slot)
-      store.here[key], store.own[key] = how, own or nil
+      store.here[key], store.own[key], store.cut[key] = how, own or nil, cut or nil
     end)
     REMOTE.setOptions(o.key, list, true)
     SEEK.scout(world, o, store, function() REMOTE.setOptions(o.key, list, true, store) end)
@@ -5994,6 +6004,7 @@ do
     local out, clear = {}, 0
     for _, e in ipairs(list) do
       -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
+      -- from anywhere. One in no list is not known: the search has not come to it, or did not find out
       local walk, levels, none
       if store then
         walk, levels, none = {}, {}, {}
@@ -6145,16 +6156,17 @@ do
   SEEK.PLAN_MS = 14000          -- the search while the player plans ends after this much sim time,
   SEEK.PLAN_WORK = 150000       -- or this much work (about 1.5 times what it takes on the recorded maps)
   SEEK.TELL_MS = 3000           -- what was found meanwhile is told this often
-  SEEK.PLACES = 7               -- places tried for one weapon at one enemy
-  local SPOTS = 40              -- places looked at for a clear line to an enemy
-  local GAP = 2.2               -- cells between two of them
+  SEEK.PLACES = 12              -- places tried for one weapon at one enemy, where trying every place would take too long
+  local GAP = 2.2               -- cells: one place in every cube of this size is looked at for a clear line to the enemies
+  local ROLL = 100              -- how far from a worm something put down may still reach it, besides its blast
   local PACE = 1.5              -- a worm walks slower than the graph's estimate
   local BESIDE = {18, 14, 22}   -- how far from a worm one stands beside it
 
   function SEEK.key(item, slot) return item .. "@" .. slot end
-  -- What is known of a turn's shots. here: key -> "clear" | "near" | false. walk: key -> {stance, level} | false. own: key -> true
-  -- when the only shots there are would hurt the worm's own side.
-  function SEEK.store(pos) return {pos = {x = pos.x, y = pos.y, z = pos.z}, here = {}, walk = {}, own = {}} end
+  -- What is known of a turn's shots. here: key -> "clear" | "near" | false. walk: key -> {stance, level}, or false when there is
+  -- none from any place (every one was tried); nil: not known. own: key -> true when the only shots there are would hurt the worm's
+  -- own side. cut: key -> true when a try ended at its limit, so that nothing found proves nothing.
+  function SEEK.store(pos) return {pos = {x = pos.x, y = pos.y, z = pos.z}, here = {}, walk = {}, own = {}, cut = {}} end
 
   local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
 
@@ -6180,24 +6192,30 @@ do
     end
   end
 
-  -- Places spread over everything within reach, the soonest reached first.
+  local function byTime(a, b)
+    if a.ms ~= b.ms then return a.ms < b.ms end
+    return (a.node or a.goal) < (b.node or b.goal)
+  end
+
+  -- A node as a place to look at; its way is made when it is tried (candidate).
+  local function place(world, R, node)
+    local p = world.nav.nodes[node]
+    return {node = node, x = p[1], y = p[2], z = p[3], ms = R.ms[node], low = R.level == 1}
+  end
+
+  -- Places spread over everything within reach: in every cube of GAP cells the soonest reached.
   local function spread(world, reaches)
-    local g, out, seen = world.nav, {}, {}
-    local far, n = (GAP * world.nav.cell) ^ 2, 0
+    local out, size, used, n = {}, GAP * world.nav.cell, {}, 0
     for _, R in ipairs(reaches) do
       for i = 2, #R.order do
-        local node = R.order[i]
-        if #out >= SPOTS then break end
-        if not seen[node] then
-          seen[node] = true
-          local p, ok = g.nodes[node], true
-          for _, s in ipairs(out) do
-            if (s.pos.x - p[1]) ^ 2 + (s.pos.y - p[2]) ^ 2 + (s.pos.z - p[3]) ^ 2 < far then ok = false break end
-          end
-          if ok then out[#out + 1] = way(world, reaches, node) end
-          n = n + 1
-          if n % 8 == 0 then world.pause(2) end
+        local p = world.nav.nodes[R.order[i]]
+        local key = (p[1] // size) .. "," .. (p[2] // size) .. "," .. (p[3] // size)
+        if not used[key] then
+          used[key] = true
+          out[#out + 1] = place(world, R, R.order[i])
         end
+        n = n + 1
+        if n % 16 == 0 then world.pause(1) end
       end
     end
     return out
@@ -6205,43 +6223,96 @@ do
 
   -- What a search knows of its places: the spread, and for each enemy which of them see it.
   local function atlas(world, reaches)
-    return {reaches = reaches, spread = spread(world, reaches), ranked = {}, beside = {}}
+    return {reaches = reaches, spread = spread(world, reaches), lists = {}, seen = {}, ways = {}}
   end
 
-  local function byTime(a, b)
-    if a.ms ~= b.ms then return a.ms < b.ms end
-    return a.id < b.id
-  end
-
-  -- For a weapon with range: places that see the enemy first, and among those and the rest the soonest; mostly near ones, so
-  -- that a low level has some too.
-  local function ranked(world, A, enemy)
-    local list = A.ranked[enemy.slot]
-    if list then return list end
-    list = {}
-    local seen, blind = {{}, {}}, {}
-    for _, s in ipairs(A.spread) do
-      local hit = world.ray(s.pos.x, s.pos.y + 20, s.pos.z, enemy.pos.x, enemy.pos.y + 12, enemy.pos.z)
-      if hit then blind[#blind + 1] = s else table.insert(seen[s.level == 1 and 1 or 2], s) end
+  -- A sorted list in another order: its middle, its end, the quarters, and so on, so that a few of them are from all over it.
+  local function strewn(list)
+    local out, used, step = {}, {}, #list
+    while step >= 1 do
+      for i = step, #list, step do
+        if not used[i] then used[i], out[#out + 1] = true, list[i] end
+      end
+      step = step == 1 and 0 or (step + 1) // 2
     end
-    for _, l in ipairs{seen[1], seen[2], blind} do table.sort(l, byTime) end
+    return out
+  end
+
+  -- Whether a place sees an enemy: for a gun along the line it shoots, so that no line is no shot. The second value: the shot goes
+  -- into the land, but so near the enemy that its blast is felt there.
+  local function sees(world, item, p, enemy)
+    local to, K = enemy.pos, PHYS.K
+    if item.W.class ~= "gun" then return not world.ray(p.x, p.y + 20, p.z, to.x, to.y + 12, to.z) end
+    local y = p.y + K.eye + item.W.yOff
+    local dx, dy, dz = to.x - p.x, to.y + K.wormUp - y, to.z - p.z
+    local k = math.max(0, 1 - K.wormHit / math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz)))      -- as far as the worm's edge
+    local t = world.ray(p.x, y, p.z, p.x + dx * k, y + dy * k, p.z + dz * k)
+    local W, len = item.W, math.sqrt(dx * dx + dy * dy + dz * dz)
+    return not t, t and len * (1 - k * t) < math.max((W.damageRadius or 0) + K.wormBlast, W.impulseRadius or 0) + 5
+  end
+
+  -- For a weapon with range: first the soonest places that see the enemy, then some from all over those that do, with a few that do
+  -- not in between; as many that every level gets to as of those only the best do. A gun's are only those with a line.
+  local function ranked(world, A, item, enemy)
+    local gun = item.W.class == "gun"
+    local key = (gun and "gun" .. item.W.yOff or "any") .. "/" .. enemy.slot
+    if A.lists[key] then return A.lists[key] end
+    local low, high, blind, list = {}, {}, {}, {}
+    for _, p in ipairs(A.spread) do
+      local to = not sees(world, item, p, enemy) and blind or p.low and low or high
+      to[#to + 1] = p
+    end
+    for _, l in ipairs{low, high, blind} do
+      world.pause(20)
+      table.sort(l, byTime)
+    end
+    world.pause(20)
     local function take(l, n)
       for _ = 1, n do if l[1] then list[#list + 1] = table.remove(l, 1) end end
     end
-    take(seen[1], 3)
-    take(seen[2], 2)
-    take(blind, 2)
-    take(seen[1], 99)
-    take(seen[2], 99)
-    take(blind, 99)
-    A.ranked[enemy.slot] = list
+    take(low, 2)
+    take(high, 1)
+    if not gun then take(blind, 1) end
+    low, high, blind = strewn(low), strewn(high), gun and {} or strewn(blind)
+    local i, j, k = 1, 1, 1
+    while low[i] or high[j] or blind[k] do
+      for _ = 1, 2 do
+        list[#list + 1], i = low[i], i + 1
+        list[#list + 1], j = high[j], j + 1
+      end
+      list[#list + 1], k = blind[k], k + 1
+    end
+    list.every = false            -- (there are more places than these)
+    A.lists[key] = list
     return list
+  end
+
+  -- A gun that had no shot from any of those: every other node with a line to the enemy, or to the land at its feet.
+  local function finer(world, A, item, enemy, list)
+    local had, more = {}, {}
+    for _, p in ipairs(list) do had[p.node] = true end
+    for _, R in ipairs(A.reaches) do
+      for i = 2, #R.order do
+        local node = R.order[i]
+        if not had[node] then
+          had[node] = true
+          local p = place(world, R, node)
+          local clear, beside = sees(world, item, p, enemy)
+          if clear or beside then more[#more + 1] = p end
+        end
+      end
+    end
+    world.pause(20)
+    table.sort(more, byTime)
+    world.pause(20)
+    for _, p in ipairs(strewn(more)) do list[#list + 1] = p end
+    list.every = true
   end
 
   -- For a blow: beside the enemy, on ground level with it, where the blow lands. The way goes to the nearest node and on by `spot`.
   local function beside(world, A, item, enemy)
-    local key = item.name .. enemy.slot
-    if A.beside[key] then return A.beside[key] end
+    local key = item.name .. "/" .. enemy.slot
+    if A.lists[key] then return A.lists[key] end
     local g, W, out = world.nav, item.W, {}
     local near = SOLVER.meleeReach(W) + 2 * g.cell
     local n = 0
@@ -6263,46 +6334,70 @@ do
             if spot and SOLVER.meleeHits(W, spot, math.atan(enemy.pos.x - x, enemy.pos.z - z), enemy.pos) then
               local s = way(world, A.reaches, node)
               if s then
-                s.id, s.pos, s.spot, s.node, s.goal = s.id .. "+" .. want, spot, spot, nil, node
+                s.id, s.pos, s.spot, s.node, s.goal, s.want = s.id .. "+" .. want, spot, spot, nil, node, want
                 out[#out + 1] = s
               end
-              break
             end
           end
         end
       end
     end
-    table.sort(out, byTime)
-    A.beside[key] = out
+    table.sort(out, function(a, b)
+      if a.ms ~= b.ms or a.goal ~= b.goal then return byTime(a, b) end
+      return a.want < b.want
+    end)
+    out.every = true
+    A.lists[key] = out
     return out
   end
 
-  -- For what is put down: near the enemy.
-  local function close(world, A, enemy)
-    local out = {}
-    for _, s in ipairs(ranked(world, A, enemy)) do out[#out + 1] = s end
-    local g, used, n = world.nav, {}, 0
-    local near = {}
+  -- For what is put down: near the enemy, the soonest first and then from all round. Farther off than `far` it does nothing.
+  local function close(world, A, item, enemy)
+    local key = item.name .. "/" .. enemy.slot
+    if A.lists[key] then return A.lists[key] end
+    local W = item.W
+    local far = math.max((W.damageRadius or 0) + PHYS.K.wormBlast, W.impulseRadius or 0) + ROLL
+    local near, rest, used, n = {}, {}, {}, 0
     for _, R in ipairs(A.reaches) do
-      for _, node in ipairs(R.order) do
+      for i = 2, #R.order do
+        local node = R.order[i]
         n = n + 1
         if n % 60 == 0 then world.pause(1) end
-        local p = g.nodes[node]
-        if not used[node] and (p[1] - enemy.pos.x) ^ 2 + (p[3] - enemy.pos.z) ^ 2 < 45 ^ 2 and math.abs(p[2] - enemy.pos.y) < 30 then
+        if not used[node] then
           used[node] = true
-          near[#near + 1] = way(world, A.reaches, node)
+          local p = world.nav.nodes[node]
+          local d = math.sqrt((p[1] - enemy.pos.x) ^ 2 + (p[3] - enemy.pos.z) ^ 2)
+          if d < far then
+            local to = d < 45 and math.abs(p[2] - enemy.pos.y) < 30 and near or rest
+            to[#to + 1] = place(world, R, node)
+          end
         end
       end
     end
+    world.pause(20)
     table.sort(near, byTime)
-    for i = math.min(4, #near), 1, -1 do table.insert(out, 1, near[i]) end
-    return out
+    table.sort(rest, byTime)
+    world.pause(20)
+    local list = {every = true}
+    for _ = 1, 4 do list[#list + 1] = table.remove(near, 1) end
+    for _, l in ipairs{strewn(near), strewn(rest)} do
+      for _, p in ipairs(l) do list[#list + 1] = p end
+    end
+    A.lists[key] = list
+    return list
   end
 
-  local function places(world, A, item, enemy)
-    if item.W.class == "melee" then return beside(world, A, item, enemy) end
-    if item.family == "placed" then return close(world, A, enemy) end
-    return ranked(world, A, enemy)
+  -- The k-th place to try an item at an enemy from: a stance; false when no level gets there; nil when there are no more, and then
+  -- whether those were all there are.
+  local function candidate(world, A, item, enemy, k)
+    local melee = item.W.class == "melee"
+    local list = melee and beside(world, A, item, enemy) or item.family == "placed" and close(world, A, item, enemy) or ranked(world, A, item, enemy)
+    if not list[k] and not list.every and item.W.class == "gun" then finer(world, A, item, enemy, list) end
+    local p = list[k]
+    if not p then return nil, list.every end
+    if melee then return p end
+    if A.ways[p.node] == nil then A.ways[p.node] = way(world, A.reaches, p.node) or false end
+    return A.ways[p.node]
   end
 
   -- ------------------------------------------------------------ while the player plans
@@ -6323,37 +6418,37 @@ do
       end
     end
     local out, told, news = false, world.now and world.now() or 0, false
-    if #reaches > 0 then
-      local A = atlas(world, reaches)
-      for k = 1, SEEK.PLACES do
-        local rest = {}
-        for _, p in ipairs(open) do
-          out = out or world.work - from >= SEEK.PLAN_WORK or (till and world.now() >= till) or false
-          if out then break end
-          world.limit = math.huge
-          local stance = places(world, A, p.item, p.enemy)[k]
-          if stance then
-            local how, own = try(stance, p.item, p.enemy.slot)
-            if how then
-              store.walk[p.key], news = {stance = stance, level = stance.level, how = how}, true
-            else
-              store.own[p.key] = store.own[p.key] or own
-              rest[#rest + 1] = p
-            end
+    local A = #reaches > 0 and atlas(world, reaches) or nil
+    local k = 0
+    while #open > 0 and not out do
+      k = k + 1
+      local rest = {}
+      for _, p in ipairs(open) do
+        out = out or world.work - from >= SEEK.PLAN_WORK or (till and world.now() >= till) or false
+        if out then break end
+        world.limit = math.huge
+        local stance, every
+        if A then stance, every = candidate(world, A, p.item, p.enemy, k) else every = true end
+        if stance then
+          local how, own, cut = try(stance, p.item, p.enemy.slot)
+          if how then
+            store.walk[p.key], news = {stance = stance, level = stance.level, how = how}, true
           else
-            store.walk[p.key] = false
-          end
-          if tell and news and world.now and world.now() - told >= SEEK.TELL_MS then
-            told, news = world.now(), false
-            tell()
+            store.own[p.key] = store.own[p.key] or own
+            store.cut[p.key] = store.cut[p.key] or cut
           end
         end
-        if out then break end
-        open = rest
+        if stance == nil then
+          if every and not store.cut[p.key] then store.walk[p.key] = false end      -- from nowhere; else it is not known
+        elseif not store.walk[p.key] and (k < SEEK.PLACES or p.item.W.class == "gun" or p.item.W.class == "melee") then
+          rest[#rest + 1] = p
+        end
+        if tell and news and world.now and world.now() - told >= SEEK.TELL_MS then
+          told, news = world.now(), false
+          tell()
+        end
       end
-    end
-    if not out then
-      for _, p in ipairs(open) do store.walk[p.key] = store.walk[p.key] or false end
+      open = rest
     end
     store.done, store.work = true, world.work - from
     if tell then tell() end
@@ -6425,9 +6520,11 @@ do
       if not A then return nil end
       world.limit = math.huge
       local tried = 0
-      for _, stance in ipairs(places(world, A, item, e)) do
+      for k = 1, math.huge do
         if tried >= most or late() then return nil end
-        if not worse[key .. "/" .. stance.id] then
+        local stance = candidate(world, A, item, e, k)
+        if stance == nil then return nil end
+        if stance and not worse[key .. "/" .. stance.id] then
           tried = tried + 1
           local how = try(stance, item, e.slot)
           if how then return how, stance end
@@ -7216,8 +7313,12 @@ do
     if not plan or plan.kind ~= "attack" then return false end
     T.pressed, T.shooting = false, plan.item   -- should the turn end inside follow, REMOTE.finish tells the press by these
     tell(T, plan)
+    local function ammo() return wum.game.ammo and (wum.game.ammo(T.team) or {})[plan.item] end
+    local had = ammo()
     local done, why = follow(T, plan)
     T.shooting = nil
+    -- a press the game did not take (it stands a sentry gun only on some ground): the turn goes on, and so does the order
+    if not done and why == "no-effect" and phase() == "play" and ammo() == had then T.pressed = false end
     if done and T.pressed then
       T.fired = plan.item
     elseif not done then

@@ -340,6 +340,11 @@ do
   end
 
   -- ------------------------------------------------------------ 3. the choice
+  -- True when a row of effects does a worm harm. (Only a phone's shots are asked this: computer teams weigh poison in their score.)
+  local function bites(w, r)
+    return r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05 or (r.poison or 0) > 0 and not w.poisoned
+  end
+
   -- True when a candidate could hurt the worm's own side: by what it was flown to do, or because one of them stands so near
   -- where it goes off that the level's aiming error could take the blast there. A shot nobody flew in full is not trusted.
   local function harms(ctx, c)
@@ -347,7 +352,7 @@ do
     local side = ctx.world.side
     for _, r in ipairs(c.rows) do
       local w = ctx.bySlot[r.slot]
-      if w and w.side == side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      if w and w.side == side and bites(w, r) then return true end
     end
     local at = c.option.pos
     if not at then return true end
@@ -363,8 +368,11 @@ do
   local function strikes(ctx, c)
     local slot = ctx.force.target
     if not slot then return true end
+    -- (a sentry gun does nothing as it lands: it is only ever stood where it sees the target, in its range)
+    if c.option and c.option.how == "sentry" then return c.target.slot == slot end
     for _, r in ipairs(c.rows or {}) do
-      if r.slot == slot and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      local w = ctx.bySlot[r.slot]
+      if r.slot == slot and w and bites(w, r) then return true end
     end
     return false
   end
@@ -375,7 +383,7 @@ do
     if not c.full then return true end
     for _, r in ipairs(c.rows) do
       local w = ctx.bySlot[r.slot]
-      if w and w.side == ctx.world.side and (r.damage + (r.fall or 0) > 0.5 or (r.drown or 0) > 0.05) then return true end
+      if w and w.side == ctx.world.side and bites(w, r) then return true end
     end
     return false
   end
@@ -552,7 +560,7 @@ do
     world.limit = o.work or ctx.lv.search.workUnits
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
-    -- (the phone names its places itself: no rope or flight is looked for, which would spend the shot's work)
+    -- (the phone names its places itself: ropes and flights are not looked for, which takes many frames and would not be used)
     ctx.stances = o.places and o.places(world, ctx) or MOVE.provider(world, ctx.lv)
     for i = #ctx.stances, 1, -1 do
       if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
@@ -677,7 +685,8 @@ do
 
   -- For the phone: the context of a search from where the worm stands, what it may order (PLAN.listing's, `items` beside it), and
   -- try(stance, item, slot): nil when that item has no shot at that target from there that hurts none of its own side, else
-  -- "clear", or "near" when a poor aim could still hurt them. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
+  -- "clear", or "near" when a poor aim could still hurt them. After nil: whether the only shots there are would hurt its own side,
+  -- and whether the try ended at its limit, so that there may be one all the same. A try ends with the first shot it has confirmed, or at PLAN.PAIR.
   function PLAN.prober(world, o)
     local ctx = fromHere(world, o)
     ctx.home = ctx.stances[1]
@@ -689,11 +698,12 @@ do
       ctx.force = {target = slot, order = true, first = true, accept = accept}
       world.limit = world.work + PLAN.PAIR
       local found = search(ctx, 1)
+      local cut = world.work >= world.limit
       world.pause(2)
       if not ctx.hit then
-        local own = false                -- the second value: the only shots there are would hurt its own side
+        local own = false
         for _, c in ipairs(found) do own = own or c.full and strikes(ctx, c) or false end
-        return nil, own
+        return nil, own, cut
       end
       local close = item.W.class == "gun" or item.W.class == "melee"      -- no blast to come near with
       for _, c in ipairs(found) do
@@ -706,16 +716,16 @@ do
 
   -- The list, with each pair searched as an order is until one confirmed shot is found that hurts none of its own side, or
   -- PLAN.PAIR work is spent. `here` holds the targets that have one from where the worm stands; the others need a walk, if they
-  -- can be hit at all (73_seek.lua). each(item, slot, how, own): told of every pair as it is done.
+  -- can be hit at all (73_seek.lua). each(item, slot, how, own, cut): told of every pair as it is done.
   function PLAN.options(world, o, each)
     local ctx, out, try, byEntry = PLAN.prober(world, o)
     local stance = ctx.stances[1]
     for i, entry in ipairs(out) do
       local here = {}
       for _, t in ipairs(ctx.targets) do
-        local how, own = try(stance, byEntry[i], t.slot)
+        local how, own, cut = try(stance, byEntry[i], t.slot)
         if how then here[#here + 1] = t.slot end
-        if each then each(entry.name, t.slot, how or false, own) end
+        if each then each(entry.name, t.slot, how or false, own, cut) end
       end
       table.sort(here)
       entry.here = here

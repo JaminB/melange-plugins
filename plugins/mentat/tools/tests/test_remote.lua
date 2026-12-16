@@ -89,6 +89,7 @@ do
   for _, w in ipairs{"kWeaponNothing", "kUtilitySkipGo", "kWeaponFlood", "kUtilityGirder", "kUtilityJetpack", "kUtilityParachute", "kUtilityNinjaRope", "kWeaponDynamite", 4, string.rep("k", 80)} do
     check(is(g.call("order", {turn = T.key, weapon = w}), false, "bad_weapon"), "weapon " .. tostring(w))
   end
+  check(not g.R.aimable(g.ns.KNOW.STOCK.kWeaponStarburst) and g.R.aimable(g.ns.KNOW.STOCK.kWeaponSentryGun), "no Starburst: it kills the worm that rides it")
   for _, t in ipairs{1, 8, 9, 30, -1, 2.5, "0"} do
     check(is(g.call("order", {turn = T.key, weapon = "kWeaponBazooka", target = t}), false, "bad_target"), "target " .. tostring(t))
   end
@@ -125,6 +126,10 @@ do
   store.walk["kWeaponGrenade@0"] = false
   g.R.setOptions(T.key, list, true, store)
   check(g.call("options", {turn = T.key}).weapons[1].none[1] == 0, "or none")
+  store.walk["kWeaponGrenade@0"] = nil        -- the search ended before it knew
+  g.R.setOptions(T.key, list, true, store)
+  reply = g.call("options", {turn = T.key})
+  check(reply.searched and #reply.weapons[1].walk == 0 and #reply.weapons[1].none == 0, "not found is not the same as impossible")
   g.R.setOptions(T.key, {{name = "kWeaponHolyHandGrenade", key = "HolyHandGrenade", ammo = 1, targets = {0}}})
   g.R.setOptions("0:1", {})
   check(g.call("options", {turn = T.key}).weapons[1], "another turn's search changes nothing")

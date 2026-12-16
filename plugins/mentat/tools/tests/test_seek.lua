@@ -158,6 +158,113 @@ do
   check(slowest <= 30000, "done while the player still thinks: " .. slowest)
 end
 
+-- "No shot from anywhere" is only said when every place was tried: held against a gun's shot from every fourth node of the reach.
+do
+  local function only(i, item) return PW.world(i, nil, function(s) s.ammo = {[item] = -1} end) end
+  local function scouted(i, item)
+    local w = only(i, item)
+    local store = SEEK.store(w.me.pos)
+    local o = {level = 6, persona = "companion", seed = 1}
+    local _, ms = run(w, function()
+      PLAN.options(w, o, function(name, slot, how, own, cut)
+        local key = SEEK.key(name, slot)
+        store.here[key], store.own[key] = how, own or nil
+        if store.cut then store.cut[key] = cut or nil end
+      end)
+      return SEEK.scout(w, o, store)
+    end)
+    return store, ms, w
+  end
+  local can, found, wrong, none, unknown = 0, 0, 0, 0, 0
+  for _, i in ipairs{5, 13, 33, 49} do
+    local store = scouted(i, "kWeaponShotgun")
+    local w = only(i, "kWeaponShotgun")
+    run(w, function()
+      local ctx, _, try, its = PLAN.prober(w, {level = 6, persona = "companion", seed = 1})
+      local R = ns.MOVE.ways(w, {level = 6, budget = 1000, maxMs = 40000})
+      for _, e in ipairs(ctx.nearest) do
+        local key = SEEK.key("kWeaponShotgun", e.slot)
+        if store.here[key] == false then
+          local shot = false
+          for k = 2, #R.order, 4 do
+            w.limit = math.huge
+            shot = shot or try(ns.MOVE.stanceOf(w, R, R.order[k]), its[1], e.slot) ~= nil
+            if shot then break end
+          end
+          if shot then can = can + 1 end
+          if shot and store.walk[key] then found = found + 1 end
+          if shot and store.walk[key] == false then wrong = wrong + 1 end
+          if store.walk[key] == false then none = none + 1 end
+        end
+      end
+    end)
+  end
+  print(string.format("shotgun: %d targets with a shot after a walk, %d found, %d called impossible; %d called impossible in all", can, found, wrong, none))
+  check(wrong == 0, "no shot that there is is called impossible: " .. wrong)
+  check(found == can and can > 10 and none > 0, "and each is found: " .. found .. " of " .. can)
+  local store, _, w = scouted(45, "kWeaponSheep")
+  for _, e in ipairs(w.enemies) do
+    local key = SEEK.key("kWeaponSheep", e.slot)
+    check(store.walk[key] ~= false, "a throw is tried from some places only: not known, not impossible")
+    if store.here[key] == false and not store.walk[key] then unknown = unknown + 1 end
+  end
+  check(store.done and unknown > 0, "the search is over, and says so")
+end
+
+-- what poisons or stands guard counts as hitting; and poison counts as harm to the worm's own side
+do
+  local function listed(i, item, friend)
+    local w = PW.world(i, nil, function(s) s.ammo = {[item] = -1} end)
+    local e = w.enemies[1]
+    if friend then
+      for _, x in ipairs(w.worms) do
+        if x.side == w.side and x.slot ~= w.me.slot then x.pos = {x = e.pos.x + 12, y = e.pos.y, z = e.pos.z} break end
+      end
+    end
+    local list = run(w, function() return PLAN.options(w, {level = 6, persona = "companion", seed = 1}) end)
+    return #list[1].here, w, e
+  end
+  local function ordered(i, item, slot, edit)
+    local w = PW.world(i, nil, function(s) s.ammo = {[item] = -1} end)
+    if edit then edit(w) end
+    return run(w, function()
+      return PLAN.decide(w, {level = 6, persona = "companion", seed = 1, work = 4000, places = PLAN.here,
+        force = {weapon = item, target = slot, stance = "here", order = true, kind = true}})
+    end), w
+  end
+  local sentry, gas, shots = 0, 0, 0
+  for _, i in ipairs{5, 17, 29, 37, 45} do
+    local n, w = listed(i, "kWeaponSentryGun")
+    sentry, gas = sentry + n, gas + listed(i, "kWeaponGasCanister")
+    for _, e in ipairs(w.enemies) do
+      local p = ordered(i, "kWeaponSentryGun", e.slot)
+      if p.kind == "attack" then
+        shots = shots + 1
+        check(p.target.slot == e.slot, "a sentry gun for the enemy it was ordered at")
+      end
+    end
+  end
+  print(string.format("a sentry gun can be ordered at %d enemies, a gas canister at %d; %d sentry orders played", sentry, gas, shots))
+  check(sentry > 0 and gas > 0 and shots > 0, "both are weapons a player can order")
+  local arrows = 0
+  for _, i in ipairs{5, 17, 29, 37, 45, 39, 51} do
+    for k = 1, 3 do
+      local e = PW.world(i).enemies[k]
+      local mate
+      local p = e and ordered(i, "kWeaponPoisonArrow", e.slot, function(w)
+        for _, x in ipairs(w.worms) do
+          if not mate and x.side == w.side and x.slot ~= w.me.slot then mate = x x.pos = {x = e.pos.x + 12, y = e.pos.y, z = e.pos.z} end
+        end
+      end)
+      if mate and p.kind == "attack" then
+        arrows = arrows + 1
+        for _, r in ipairs(p.rows) do check(r.slot ~= mate.slot or not r.poison, "world " .. i .. ": poisons its friend") end
+      end
+    end
+  end
+  check(arrows > 0, "some arrows can still be shot")
+end
+
 -- its own worms: an enemy with a friend right beside it is not blown up with it
 do
   local tried, kept = 0, 0

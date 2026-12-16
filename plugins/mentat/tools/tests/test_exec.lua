@@ -927,6 +927,33 @@ do
     and r.asked == nil and r.target == 0, "walked, then shot: x " .. g.me.pos.x .. " " .. tostring(r.reason))
   check(g.seeks[1].budget == 1000 and g.seeks[1].level == 6 and g.seeks[1].till - g.tick * 20 < 120000, "inside the level's walk")
 
+  -- a press the game does not take (no shell, the ammo is still there, the turn goes on): the order goes on with something else
+  local function dud(after)
+    local g = phone()
+    g.ammo = {kWeaponGrenade = 1, kWeaponBazooka = -1}
+    g.seek = function(o)
+      if not o.bad["kWeaponGrenade@0"] then return {item = "kWeaponGrenade", slot = 0, step = "order", how = "clear", why = "reach"} end
+      g.dud = false
+      return {item = "kWeaponBazooka", slot = 0, step = "weapon", how = "clear", why = "reach"}
+    end
+    g.dud = true
+    g.turn(3)
+    g.frame(60)
+    local key = g.call("state", {}).turn
+    g.call("order", {turn = key, weapon = "kWeaponGrenade", target = 0})
+    g.call("answer", {turn = key, level = 6})
+    for _ = 1, 1500 do
+      g.frame(1)
+      if after and find(g, "fire") then after(g) end
+    end
+    g.ok("a press that does nothing")
+    return g, result(g)
+  end
+  g, r = dud()
+  check(r.fired and r.weapon == "kWeaponBazooka" and r.reason == "fallback_shot" and #g.seeks == 2, "a dud press: the next shot: " .. tostring(r.reason) .. " " .. #g.seeks)
+  g, r = dud(function(g) g.ammo.kWeaponGrenade = 0 end)
+  check(#g.seeks == 1, "but not when it was used up: " .. #g.seeks)
+
   -- a blow: the last steps go to the very spot beside the enemy
   g = phone()
   g.seek = function(o)
