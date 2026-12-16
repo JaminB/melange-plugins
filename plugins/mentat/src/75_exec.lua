@@ -384,9 +384,10 @@ do
       local first = plan
       plan = again(T, first)                   -- a worm never stands quite where it was meant to
       local W = PHYS.weapon(first.item)
-      if not plan and W and (W.class == "sentry" or W.class == "melee") then
+      if not plan and W and (W.class == "sentry" or W.class == "melee" or T.spec.force.weapon) then
         -- a sentry gun needs level ground in five places ahead and a melee blow an enemy in reach: a landing a few units off its mark can lose both. Any target
-        -- will do, and a second try at the mark; the game still decides where the gun stands.
+        -- will do, and a second try at the mark; the game still decides where the gun stands. (A test that forces an item gets the same
+        -- for every item: a walk that ended a few units off its node must not use the turn up.)
         plan = again(T, first, true)
         if not plan then
           local left = (wum.game.match() or {}).turnMsLeft or 0
