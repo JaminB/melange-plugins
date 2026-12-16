@@ -13,6 +13,7 @@ do
   SEEK.TELL_MS = 3000           -- what was found meanwhile is told this often
   SEEK.PLACES = 12              -- places tried for one weapon at one enemy, where trying every place would take too long
   local GAP = 2.2               -- cells: one place in every cube of this size is looked at for a clear line to the enemies
+  local KEPT = 30               -- places kept for one weapon at one enemy; a gun's and a blow's are all kept
   local ROLL = 100              -- how far from a worm something put down may still reach it, besides its blast
   local PACE = 1.5              -- a worm walks slower than the graph's estimate
   local BESIDE = {18, 14, 22}   -- how far from a worm one stands beside it
@@ -47,41 +48,43 @@ do
     end
   end
 
-  local function byTime(a, b)
-    if a.ms ~= b.ms then return a.ms < b.ms end
-    return (a.node or a.goal) < (b.node or b.goal)
-  end
-
-  -- A node as a place to look at; its way is made when it is tried (candidate).
-  local function place(world, R, node)
-    local p = world.nav.nodes[node]
-    return {node = node, x = p[1], y = p[2], z = p[3], ms = R.ms[node], low = R.level == 1}
-  end
-
-  -- Places spread over everything within reach: in every cube of GAP cells the soonest reached.
-  local function spread(world, reaches)
+  -- What a search knows of its places. A place is a node's number, nothing more: a big map has thousands within reach, and a
+  -- plugin's memory is small. The way to one is made when it is tried (candidate), and forgotten again.
+  local function atlas(world, reaches)
+    local A = {reaches = reaches, nodes = world.nav.nodes, lists = {}}
+    function A.low(node) return reaches[1].level == 1 and reaches[1].ms[node] ~= nil end
+    -- the spread: in every cube of GAP cells the soonest reached
     local out, size, used, n = {}, GAP * world.nav.cell, {}, 0
     for _, R in ipairs(reaches) do
       for i = 2, #R.order do
-        local p = world.nav.nodes[R.order[i]]
-        local key = (p[1] // size) .. "," .. (p[2] // size) .. "," .. (p[3] // size)
-        if not used[key] then
-          used[key] = true
-          out[#out + 1] = place(world, R, R.order[i])
-        end
+        local p = A.nodes[R.order[i]]
+        local key = ((p[1] // size) * 4096 + p[2] // size) * 4096 + p[3] // size
+        if not used[key] then used[key], out[#out + 1] = true, R.order[i] end
         n = n + 1
         if n % 16 == 0 then world.pause(1) end
       end
     end
-    return out
+    A.spread = out
+    return A
   end
 
-  -- What a search knows of its places: the spread, and for each enemy which of them see it.
-  local function atlas(world, reaches)
-    return {reaches = reaches, spread = spread(world, reaches), lists = {}, seen = {}, ways = {}}
+  -- fn(node, its point) for every place within reach, once each: those of the lowest level first, the soonest reached first (the
+  -- order a reach has). So no list here is ever sorted, which on a big map would be too much for one slice.
+  local function each(world, A, fn)
+    local n = 0
+    for r, R in ipairs(A.reaches) do
+      for i = 2, #R.order do
+        local node = R.order[i]
+        n = n + 1
+        if n % 60 == 0 then world.pause(1) end
+        local had = false
+        for q = 1, r - 1 do had = had or A.reaches[q].ms[node] ~= nil end
+        if not had then fn(node, A.nodes[node]) end
+      end
+    end
   end
 
-  -- A sorted list in another order: its middle, its end, the quarters, and so on, so that a few of them are from all over it.
+  -- A list in another order: its middle, its end, the quarters, and so on, so that a few of them are from all over it.
   local function strewn(list)
     local out, used, step = {}, {}, #list
     while step >= 1 do
@@ -93,16 +96,23 @@ do
     return out
   end
 
+  -- Ends a list after what can ever be tried of it, and notes whether it still has every place there is.
+  local function ended(list, every)
+    list.every = every and #list <= KEPT
+    for i = #list, KEPT + 1, -1 do list[i] = nil end
+    return list
+  end
+
   -- Whether a place sees an enemy: for a gun along the line it shoots, so that no line is no shot. The second value: the shot goes
   -- into the land, but so near the enemy that its blast is felt there.
   local function sees(world, item, p, enemy)
-    local to, K = enemy.pos, PHYS.K
-    if item.W.class ~= "gun" then return not world.ray(p.x, p.y + 20, p.z, to.x, to.y + 12, to.z) end
-    local y = p.y + K.eye + item.W.yOff
-    local dx, dy, dz = to.x - p.x, to.y + K.wormUp - y, to.z - p.z
-    local k = math.max(0, 1 - K.wormHit / math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz)))      -- as far as the worm's edge
-    local t = world.ray(p.x, y, p.z, p.x + dx * k, y + dy * k, p.z + dz * k)
-    local W, len = item.W, math.sqrt(dx * dx + dy * dy + dz * dz)
+    local to, K, W = enemy.pos, PHYS.K, item.W
+    if W.class ~= "gun" then return not world.ray(p[1], p[2] + 20, p[3], to.x, to.y + 12, to.z) end
+    local y = p[2] + K.eye + W.yOff
+    local dx, dy, dz = to.x - p[1], to.y + K.wormUp - y, to.z - p[3]
+    local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+    local k = math.max(0, 1 - K.wormHit / math.max(1, len))      -- as far as the worm's edge
+    local t = world.ray(p[1], y, p[3], p[1] + dx * k, y + dy * k, p[3] + dz * k)
     return not t, t and len * (1 - k * t) < math.max((W.damageRadius or 0) + K.wormBlast, W.impulseRadius or 0) + 5
   end
 
@@ -113,13 +123,9 @@ do
     local key = (gun and "gun" .. item.W.yOff or "any") .. "/" .. enemy.slot
     if A.lists[key] then return A.lists[key] end
     local low, high, blind, list = {}, {}, {}, {}
-    for _, p in ipairs(A.spread) do
-      local to = not sees(world, item, p, enemy) and blind or p.low and low or high
-      to[#to + 1] = p
-    end
-    for _, l in ipairs{low, high, blind} do
-      world.pause(20)
-      table.sort(l, byTime)
+    for _, node in ipairs(A.spread) do
+      local to = not sees(world, item, A.nodes[node], enemy) and blind or A.low(node) and low or high
+      to[#to + 1] = node
     end
     world.pause(20)
     local function take(l, n)
@@ -137,7 +143,7 @@ do
       end
       list[#list + 1], k = blind[k], k + 1
     end
-    list.every = false            -- (there are more places than these)
+    if not gun then ended(list, false) end       -- (there are more places than these)
     A.lists[key] = list
     return list
   end
@@ -145,22 +151,14 @@ do
   -- A gun that had no shot from any of those: every other node with a line to the enemy, or to the land at its feet.
   local function finer(world, A, item, enemy, list)
     local had, more = {}, {}
-    for _, p in ipairs(list) do had[p.node] = true end
-    for _, R in ipairs(A.reaches) do
-      for i = 2, #R.order do
-        local node = R.order[i]
-        if not had[node] then
-          had[node] = true
-          local p = place(world, R, node)
-          local clear, beside = sees(world, item, p, enemy)
-          if clear or beside then more[#more + 1] = p end
-        end
-      end
-    end
+    for _, node in ipairs(list) do had[node] = true end
+    each(world, A, function(node, p)
+      if had[node] then return end
+      local clear, near = sees(world, item, p, enemy)
+      if clear or near then more[#more + 1] = node end
+    end)
     world.pause(20)
-    table.sort(more, byTime)
-    world.pause(20)
-    for _, p in ipairs(strewn(more)) do list[#list + 1] = p end
+    for _, node in ipairs(strewn(more)) do list[#list + 1] = node end
     list.every = true
   end
 
@@ -168,40 +166,18 @@ do
   local function beside(world, A, item, enemy)
     local key = item.name .. "/" .. enemy.slot
     if A.lists[key] then return A.lists[key] end
-    local g, W, out = world.nav, item.W, {}
-    local near = SOLVER.meleeReach(W) + 2 * g.cell
-    local n = 0
-    local used = {}
-    for _, R in ipairs(A.reaches) do
-      for _, node in ipairs(R.order) do
-        n = n + 1
-        if n % 60 == 0 then world.pause(1) end
-        local p = g.nodes[node]
-        local at = {x = p[1], y = p[2], z = p[3]}
-        local d = flat(at, enemy.pos)
-        if not used[node] and d < near and d > 1 and math.abs(p[2] - enemy.pos.y) < 25 then
-          used[node] = true
-          for _, want in ipairs(BESIDE) do
-            local k = want / d
-            local x, z = enemy.pos.x + (p[1] - enemy.pos.x) * k, enemy.pos.z + (p[3] - enemy.pos.z) * k
-            local t = world.ray(x, p[2] + 20, z, x, p[2] - 20, z)
-            local spot = t and t > 0 and PHYS.v(x, p[2] + 20 - 40 * t, z)
-            if spot and SOLVER.meleeHits(W, spot, math.atan(enemy.pos.x - x, enemy.pos.z - z), enemy.pos) then
-              local s = way(world, A.reaches, node)
-              if s then
-                s.id, s.pos, s.spot, s.node, s.goal, s.want = s.id .. "+" .. want, spot, spot, nil, node, want
-                out[#out + 1] = s
-              end
-            end
-          end
-        end
+    local W, out, to = item.W, {every = true}, enemy.pos
+    local near = SOLVER.meleeReach(W) + 2 * world.nav.cell
+    each(world, A, function(node, p)
+      local d = math.sqrt((p[1] - to.x) ^ 2 + (p[3] - to.z) ^ 2)
+      if d >= near or d <= 1 or math.abs(p[2] - to.y) >= 25 then return end
+      for _, want in ipairs(BESIDE) do
+        local x, z = to.x + (p[1] - to.x) * want / d, to.z + (p[3] - to.z) * want / d
+        local t = world.ray(x, p[2] + 20, z, x, p[2] - 20, z)
+        local spot = t and t > 0 and PHYS.v(x, p[2] + 20 - 40 * t, z)
+        if spot and SOLVER.meleeHits(W, spot, math.atan(to.x - x, to.z - z), to) then out[#out + 1] = {node = node, want = want, spot = spot} end
       end
-    end
-    table.sort(out, function(a, b)
-      if a.ms ~= b.ms or a.goal ~= b.goal then return byTime(a, b) end
-      return a.want < b.want
     end)
-    out.every = true
     A.lists[key] = out
     return out
   end
@@ -210,35 +186,23 @@ do
   local function close(world, A, item, enemy)
     local key = item.name .. "/" .. enemy.slot
     if A.lists[key] then return A.lists[key] end
-    local W = item.W
+    local W, to = item.W, enemy.pos
     local far = math.max((W.damageRadius or 0) + PHYS.K.wormBlast, W.impulseRadius or 0) + ROLL
-    local near, rest, used, n = {}, {}, {}, 0
-    for _, R in ipairs(A.reaches) do
-      for i = 2, #R.order do
-        local node = R.order[i]
-        n = n + 1
-        if n % 60 == 0 then world.pause(1) end
-        if not used[node] then
-          used[node] = true
-          local p = world.nav.nodes[node]
-          local d = math.sqrt((p[1] - enemy.pos.x) ^ 2 + (p[3] - enemy.pos.z) ^ 2)
-          if d < far then
-            local to = d < 45 and math.abs(p[2] - enemy.pos.y) < 30 and near or rest
-            to[#to + 1] = place(world, R, node)
-          end
-        end
+    local near, rest = {}, {}
+    each(world, A, function(node, p)
+      local d = math.sqrt((p[1] - to.x) ^ 2 + (p[3] - to.z) ^ 2)
+      if d < far then
+        local l = d < 45 and math.abs(p[2] - to.y) < 30 and near or rest
+        l[#l + 1] = node
       end
-    end
+    end)
     world.pause(20)
-    table.sort(near, byTime)
-    table.sort(rest, byTime)
-    world.pause(20)
-    local list = {every = true}
+    local list = {}
     for _ = 1, 4 do list[#list + 1] = table.remove(near, 1) end
     for _, l in ipairs{strewn(near), strewn(rest)} do
-      for _, p in ipairs(l) do list[#list + 1] = p end
+      for _, node in ipairs(l) do list[#list + 1] = node end
     end
-    A.lists[key] = list
+    A.lists[key] = ended(list, true)
     return list
   end
 
@@ -250,9 +214,9 @@ do
     if not list[k] and not list.every and item.W.class == "gun" then finer(world, A, item, enemy, list) end
     local p = list[k]
     if not p then return nil, list.every end
-    if melee then return p end
-    if A.ways[p.node] == nil then A.ways[p.node] = way(world, A.reaches, p.node) or false end
-    return A.ways[p.node]
+    local s = way(world, A.reaches, melee and p.node or p)
+    if s and melee then s.id, s.pos, s.spot, s.node, s.goal = s.id .. "+" .. p.want, p.spot, p.spot, nil, p.node end
+    return s or false
   end
 
   -- ------------------------------------------------------------ while the player plans

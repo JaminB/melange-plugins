@@ -211,6 +211,23 @@ do
   check(store.done and unknown > 0, "the search is over, and says so")
 end
 
+-- A plugin has 16 MB in all, and a big map's graph takes a good part of it: the search adds little, with the whole arsenal too.
+do
+  local function kb() collectgarbage() collectgarbage() return collectgarbage("count") end
+  local w = PW.world(5, nil, function(s) for k in pairs(s.ammo) do s.ammo[k] = -1 end end)
+  local store, o = SEEK.store(w.me.pos), {level = 6, persona = "companion", seed = 1}
+  local base, top, n = kb(), 0, 0
+  PW.run(function()
+    PLAN.options(w, o, function(name, slot, how) store.here[SEEK.key(name, slot)] = how end)
+    SEEK.scout(w, o, store)
+  end, function()
+    n = n + 1
+    if n % 40 == 0 then top = math.max(top, kb() - base) end
+  end)
+  print(string.format("memory: the search holds %.0f KB at most, on a map of %d nodes", top, #w.nav.nodes))
+  check(top < 5000, "a search is light on memory: " .. top)
+end
+
 -- what poisons or stands guard counts as hitting; and poison counts as harm to the worm's own side
 do
   local function listed(i, item, friend)
