@@ -252,4 +252,75 @@ do
   H.noErrors(t.mock, "gates")
 end
 
+-- 9. Landsraad's own corrections (a friend joins, a Phone player's turn time) are not the host changing the rules
+do
+  local t = load()
+  local ST = t.ns.ST
+  t.propose("external")
+  local it = t.call("state").item
+  check(is(t.call("decide", {["do"] = "use", item = it.id, rev = it.rev}), "ok"), "use it")
+  local used = t.call("state").item
+  check(used and used.status == "inuse" and used.undo, "in use")
+  local d = t.ns.U.copy(ST.doc())
+  d.scheme.TurnTime = 120000
+  local rev = ST.rev()
+  check(ST.amend(d, "Turn time for the Phone player") and ST.rev() ~= rev, "corrected")
+  local now = t.call("state").item
+  check(now and now.status == "inuse" and now.undo == true and now.rev == used.rev, "still in use, the same card, with Undo")
+  check(is(t.call("decide", {["do"] = "undo", item = used.id, rev = used.rev}), "ok") and not (t.S.draft.scheme and t.S.draft.scheme.WormHealth), "a tap from before the correction works")
+  d = t.ns.U.copy(ST.doc())
+  d.scheme = {TurnTime = 120000}
+  check(ST.amend(d, "x"), "corrected again")
+  check(t.call("state").item == nil, "a correction does not bring an undone one back")
+  H.noErrors(t.mock, "amend")
+end
+
+-- 10. a request that ends with nothing leaves the one in use, with its Undo, and says why
+do
+  local t = load()
+  t.propose("external")
+  local it = t.call("state").item
+  t.call("decide", {["do"] = "use", item = it.id, rev = it.rev})
+  it = t.call("state").item
+  check(is(t.call("ask", {text = "more health", seen = it.id, follow = it.rev}), "ok"), "Change it")
+  check(t.call("state").item == nil and is(t.call("decide", {["do"] = "undo", item = it.id, rev = it.rev}), "busy"), "not while it works")
+  t.call("stop")
+  local now = t.call("state").item
+  check(now and now.status == "inuse" and now.undo == true, "stopped: in use as before, with Undo")
+  check(is(t.call("ask", {text = "x", seen = it.id}), "ok"), "Something else")
+  t.finish{type = "error", reason = "budget", message = ""}
+  local st = t.call("state")
+  check(st.error == "budget" and st.item and st.item.undo == true, "failed: why, next to the one in use")
+  check(is(t.call("decide", {["do"] = "undo", item = it.id, rev = it.rev}), "ok") and not (t.S.draft.scheme and t.S.draft.scheme.WormHealth), "and Undo works")
+  t.propose("external", "Later")
+  st = t.call("state")
+  check(st.item and st.item.title == "Later" and not st.error, "an old failure is not said of a later proposal")
+  H.noErrors(t.mock, "nothing came of it")
+end
+
+-- 11. a proposal whose rules do not pass any more (a mod that went): said as that
+do
+  local t = load()
+  t.propose("external")
+  local it = t.call("state").item
+  local set = t.wum.rules.setDraft
+  t.wum.rules.setDraft = function() return false, "invalid", {} end
+  check(is(t.call("decide", {["do"] = "use", item = it.id, rev = it.rev}), "invalid"), "not valid any more")
+  t.wum.rules.setDraft = set
+end
+
+-- 12. a change to a stale proposal: Claude is told what was in it
+do
+  local t = load()
+  t.propose("external", "Crate rush", 50)
+  t.S.draft, t.S.draftRev = {format = "melange-rules-1", mode = STD, scheme = {TurnTime = 30000}}, 5
+  local it = t.call("state").item
+  check(it.stale and is(t.call("ask", {text = string.rep("\u{1F41B}", 500), seen = it.id, follow = it.rev}), "ok"), "Change it")
+  local p = t.A.calls[#t.A.calls].prompt
+  check(p:find("Crate rush", 1, true) and p:find("Worms have less health.", 1, true), "its title and summary")
+  local rows = it.changes
+  check(#rows >= 1 and p:find(rows[1].label, 1, true) and p:find(rows[1].to, 1, true), "and the rows of its card: " .. p:sub(1, 900))
+  check(#p <= 4000, "within what wum.ai.ask takes: " .. #p)
+end
+
 H.finish("test_phone")

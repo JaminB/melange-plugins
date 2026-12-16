@@ -511,10 +511,11 @@ do
   function ST.amend(nd, label)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
+    local before = rev
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
     doc = U.copy(nd)
-    U.emit("state.changed", "amend", label)
+    U.emit("state.changed", "amend", label, before)
     return true
   end
 
@@ -6468,7 +6469,8 @@ do
     refining = false,     -- the box asks for a follow-up to the proposal
     sentBase = 0,         -- the highest proposal id when the job started
     undo = nil,           -- {id, depth, wasActive} after an Accept
-    used = nil,           -- {id, rev}: the proposal the host's rules come from, while the draft is still at that rev
+    used = nil,           -- {id, rev, at}: the proposal the host's rules come from, while the draft is still at that rev;
+                          -- at = the rev it was taken at, which names it on the phone
     sheet = false,        -- the setup sheet is open although a backend works
     notice = nil,         -- {text, kind, at}
     pending = nil,        -- AI.pending(), refreshed on the bus
@@ -6660,12 +6662,16 @@ do
     if type(it) == "table" and it.status == "applied" and not S.job then
       ST.sync()
       S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = ST.isActive()}
-      S.used = {id = it.id, rev = ST.rev()}
+      S.used = {id = it.id, rev = ST.rev(), at = ST.rev()}
       S.result, S.shownId = nil, it.id
     end
     UI.refresh()
   end)
   U.on("ai.proposal", function() S.card = nil end)
+  -- Landsraad's own corrections (a friend joins: the worm limit, the Mentats' owners) are not the host changing the rules.
+  U.on("state.changed", function(kind, _, before)
+    if kind == "amend" and S.used and S.used.rev == before then S.used.rev = ST.rev() end
+  end)
 
   local function setStatus(v)
     pcall(wum.rules.setStatus, v)
@@ -6773,7 +6779,7 @@ do
     if it and it.status == "applied" then
       ST.sync()
       S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = true}
-      S.used = {id = it.id, rev = ST.rev()}
+      S.used = {id = it.id, rev = ST.rev(), at = ST.rev()}
     end
     local text
     if res.ok then
@@ -6821,6 +6827,27 @@ do
   end
   wum.events.on("melange.ai", U.guard("ai.event", onEvent))
 
+  -- What a proposal changes in the host's rules of now, for Claude, which cannot read it any more: the rows of its card,
+  -- as many as fit in `room` bytes.
+  local function carried(doc, room)
+    local list, _, good = ST.changes(doc, ST.doc())
+    local out, left = {}, 0
+    for _, r in ipairs((ST.condense(good and list or {}))) do
+      local s = r.label .. ": " .. (r.from and (r.from .. " -> ") or "") .. r.to
+        .. (r.names and (" (" .. table.concat(r.names, ", ") .. ")") or "")
+      if left == 0 and #s + 2 <= room then
+        out[#out + 1] = s
+        room = room - #s - 2
+      else
+        left = left + 1
+      end
+    end
+    if #out == 0 then return nil end
+    return table.concat(out, "; ") .. (left > 0 and ("; and " .. left .. " more") or "")
+  end
+
+  local PROMPT_BYTES = 3900   -- wum.ai.ask takes 4000
+
   local function refinePrompt(text, item, reset, rev, drev)
     local parts = {"Refine the previous proposal."}
     if item and (item.status == "accepted" or item.status == "applied") then
@@ -6831,6 +6858,14 @@ do
     end
     if reset then
       parts[#parts + 1] = "The host's rules changed since, so the proposal was reset to the host's current rules: make the changes again on top of them if they are still wanted."
+      if item and item.doc then
+        if item.summary and item.summary ~= "" then parts[#parts + 1] = "Its summary was: " .. U.trim(item.summary, 200) end
+        local had = carried(item.doc, PROMPT_BYTES - #table.concat(parts, " ") - #text - 200)
+        if had then
+          parts[#parts + 1] = "Next to the host's rules of now it had: " .. had
+            .. ". (A row that only takes back what the host changed since is not wanted.)"
+        end
+      end
     else
       -- no literal tool names here: the client prefixes them (mcp__<server>__landsraad_get_rules), and a bare name
       -- in the prompt made Claude Code call a tool that does not exist (ai-10 in game)
@@ -6883,7 +6918,8 @@ do
     if pend then AI.reject(pend.id, refine and text or "replaced by a new request") end
     if not refine or reset then AI.discardProposal() end
     S.job = {id = id, prompt = text, steps = 0, refine = refine, at = now()}
-    S.sentBase, S.result, S.rows, S.undo, S.shownId = base, nil, {}, nil, nil
+    -- S.undo stays: a job that ends with nothing leaves the rules, and the way back from them, as they were
+    S.sentBase, S.result, S.rows, S.shownId = base, nil, {}, nil
     S.refining, S.notice, S.sheet = false, nil, false
     if not phone then box.text, box.caret, box.anchor, box.scroll = "", 0, nil, 0 end
     setStatus("drafting")
@@ -6920,7 +6956,7 @@ do
     ST.sync()
     if not wasActive then ST.setActive(true) end
     S.undo = {id = it.id, depth = ST.undoDepth(), wasActive = wasActive}
-    S.used = {id = it.id, rev = ST.rev()}
+    S.used = {id = it.id, rev = ST.rev(), at = ST.rev()}
     S.shownId = it.id
     UI.refresh()
     notice(wasActive and "Applied: the lobby has the new rules." or "Applied, and Use these rules is now on.")
@@ -9670,13 +9706,16 @@ do
     return nil
   end
 
+  -- A waiting one is compared with the host's rules, so it is named with their rev; the one in use with the rev it was
+  -- taken at: Landsraad's own corrections to it do not make it another.
   local function revOf(it, status)
-    return table.concat({status == "waiting" and "w" or "u", it.id, tostring(it.hash16 or ""), ST.rev()}, "-")
+    return table.concat({status == "waiting" and "w" or "u", it.id, tostring(it.hash16 or ""), status == "waiting" and ST.rev() or S.used.at}, "-")
   end
 
   local function item()
     local it, status = shown()
     if not it then return nil end
+    ST.doc()   -- read now if it never was: the rev below is its
     local out = {
       id = it.id, rev = revOf(it, status), status = status, from = it.by == "prompt" and "claude" or "assistant",
       title = clean(it.title, 80), summary = clean(it.summary, 600), live = ST.isActive(),
@@ -9703,6 +9742,8 @@ do
     else
       out.item = item()
       local r = S.result
+      -- how the last request ended is not said next to a proposal that came after it
+      if out.item and out.item.id > S.sentBase then r = nil end
       if r and not r.ok and r.reason ~= "cancelled" then out.error = clean(tostring(r.reason), 24) end
       if r and r.ok and not r.itemId and r.text ~= "" then out.said = clean(r.text, 300) end
     end
@@ -9710,7 +9751,7 @@ do
   end
 
   local CODE = {gesture = "failed", ["in-match"] = "in_match", ["not-host"] = "not_host", busy = "busy", ["no-backend"] = "setup",
-    ["no-key"] = "setup", ["not-allowed"] = "off", unavailable = "off", invalid = "empty", ["too-long"] = "too_long",
+    ["no-key"] = "setup", ["not-allowed"] = "off", unavailable = "off", invalid = "invalid", ["too-long"] = "too_long",
     conflict = "conflict", ["not-pending"] = "changed"}
 
   local function answer(ok, why)
@@ -9738,7 +9779,9 @@ do
     if status == "waiting" and p.seen ~= it.id then return no("changed") end
     local follow = p.follow ~= nil
     if follow and not (it and p.follow == revOf(it, status)) then return no("changed") end
-    return answer(UI.ask(text, follow, {item = follow and it or nil}))
+    local ok, why = UI.ask(text, follow, {item = follow and it or nil})
+    if why == "invalid" then return no("empty") end   -- of the words; of a decision it is the rules
+    return answer(ok, why)
   end
 
   function AI.phone.stop()

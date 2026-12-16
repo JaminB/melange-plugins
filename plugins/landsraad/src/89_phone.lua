@@ -97,13 +97,16 @@ do
     return nil
   end
 
+  -- A waiting one is compared with the host's rules, so it is named with their rev; the one in use with the rev it was
+  -- taken at: Landsraad's own corrections to it do not make it another.
   local function revOf(it, status)
-    return table.concat({status == "waiting" and "w" or "u", it.id, tostring(it.hash16 or ""), ST.rev()}, "-")
+    return table.concat({status == "waiting" and "w" or "u", it.id, tostring(it.hash16 or ""), status == "waiting" and ST.rev() or S.used.at}, "-")
   end
 
   local function item()
     local it, status = shown()
     if not it then return nil end
+    ST.doc()   -- read now if it never was: the rev below is its
     local out = {
       id = it.id, rev = revOf(it, status), status = status, from = it.by == "prompt" and "claude" or "assistant",
       title = clean(it.title, 80), summary = clean(it.summary, 600), live = ST.isActive(),
@@ -130,6 +133,8 @@ do
     else
       out.item = item()
       local r = S.result
+      -- how the last request ended is not said next to a proposal that came after it
+      if out.item and out.item.id > S.sentBase then r = nil end
       if r and not r.ok and r.reason ~= "cancelled" then out.error = clean(tostring(r.reason), 24) end
       if r and r.ok and not r.itemId and r.text ~= "" then out.said = clean(r.text, 300) end
     end
@@ -137,7 +142,7 @@ do
   end
 
   local CODE = {gesture = "failed", ["in-match"] = "in_match", ["not-host"] = "not_host", busy = "busy", ["no-backend"] = "setup",
-    ["no-key"] = "setup", ["not-allowed"] = "off", unavailable = "off", invalid = "empty", ["too-long"] = "too_long",
+    ["no-key"] = "setup", ["not-allowed"] = "off", unavailable = "off", invalid = "invalid", ["too-long"] = "too_long",
     conflict = "conflict", ["not-pending"] = "changed"}
 
   local function answer(ok, why)
@@ -165,7 +170,9 @@ do
     if status == "waiting" and p.seen ~= it.id then return no("changed") end
     local follow = p.follow ~= nil
     if follow and not (it and p.follow == revOf(it, status)) then return no("changed") end
-    return answer(UI.ask(text, follow, {item = follow and it or nil}))
+    local ok, why = UI.ask(text, follow, {item = follow and it or nil})
+    if why == "invalid" then return no("empty") end   -- of the words; of a decision it is the rules
+    return answer(ok, why)
   end
 
   function AI.phone.stop()
