@@ -85,6 +85,8 @@ do
         rows[#rows + 1] = {label = clean(r.label, 80), from = r.from and clean(r.from, 40) or nil, to = clean(r.to, 40), names = names}
       end
     end
+    -- never a proposal that seems to change nothing: the host would use it unseen
+    if not good then rows[1] = {label = "These rules could not be compared with yours", to = "look at them on your PC first"} end
     kept = {key = key, rows = rows, more = more}
     return rows, more
   end
