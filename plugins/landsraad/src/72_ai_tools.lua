@@ -754,6 +754,7 @@ do
     if not doc then return nil, "choose proposal, draft or lobby" end
     local ok, slug, problems = wum.rules.presets.save(args.title, clone(doc), args.overwrite and true or false)
     if not ok then return {ok = false, status = tostring(slug), message = why(slug, problems), problems = problems and problemsOut(problems) or nil} end
+    ST.PLAY.savePeople(slug, nil)     -- whoever was in a match of that name was not in this one
     return {ok = true, status = "ok", slug = slug, from = label}
   end)
 
@@ -768,6 +769,7 @@ do
   def("preset_delete", true, function(args)
     local ok, code = wum.rules.presets.delete(args.id)
     if not ok then return {ok = false, status = tostring(code or "not-found"), message = why(code or "not-found")} end
+    ST.PLAY.savePeople(args.id, nil)
     return {ok = true, status = "ok", deleted = args.id}
   end)
 

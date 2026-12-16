@@ -247,6 +247,8 @@ do
   local reg, modeIndex, fieldIndex, modIndex = nil, nil, nil, nil
   local doc, rev = nil, 0
   local undo, redo = {}, {}
+  local version = nil              -- {mode, preset (an id, or false for the mode as it is)}: what the player chose for `doc`
+  local kept = nil                 -- the same as stored, until the registry is there to read it with
   local byDoc = setmetatable({}, {__mode = "k"})     -- a document table -> its diff {list, n, ok}
   local weaponNames, weaponAt, weaponMode = nil, -1e9, nil
 
@@ -386,6 +388,62 @@ do
     return {format = FORMAT, mode = modeId, name = name}
   end
 
+  ---------------------------------------------------------------- the version the player chose
+
+  -- A changed value can hide which of a mode's versions a document started from, so the choice is kept beside the draft (in
+  -- storage too: "draft.version"). Whatever did not come from this panel is still told by its values.
+
+  local function goodVersion(v, d)
+    local m = type(v) == "table" and type(d) == "table" and v.mode == d.mode and ST.mode(d.mode)
+    if not m then return nil end
+    if v.preset == false then return {mode = d.mode, preset = false} end
+    for _, p in ipairs(m.presets or {}) do
+      if p.id == v.preset then return {mode = d.mode, preset = p.id} end
+    end
+    return nil
+  end
+
+  local function setVersion(v)
+    version, kept = v, nil
+    pcall(wum.storage.set, "draft.version", v and {mode = v.mode, preset = v.preset} or nil)
+  end
+
+  -- For a document that came from elsewhere: what its values say, else (a value or two changed) what was known of it.
+  local function readVersion(d, known)
+    local p = ST.detectPreset(d)
+    return p and {mode = d.mode, preset = p} or goodVersion(known, d)
+  end
+
+  local function ownVersion()
+    if not version and kept and ST.registry() then version, kept = readVersion(doc, kept), nil end
+    return version
+  end
+
+  function ST.version() return ownVersion() and U.copy(version) or {mode = ST.modeId(), preset = ST.versionPreset(ST.doc()) or false} end
+
+  -- A short mark of what a table holds, the same for the same content. rulesOnly: without the document's name.
+  function ST.digest(v, rulesOnly)
+    local out = {}
+    local function add(x, top)
+      if type(x) == "table" then
+        local keys = {}
+        for k in pairs(x) do if not (top and k == "name") then keys[#keys + 1] = k end end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        out[#out + 1] = "{"
+        for _, k in ipairs(keys) do
+          out[#out + 1] = tostring(k) .. "="
+          add(x[k])
+        end
+        out[#out + 1] = "}"
+      elseif type(x) == "number" then out[#out + 1] = string.format("%.14g;", x)
+      else out[#out + 1] = type(x):sub(1, 1) .. tostring(x) .. ";" end
+    end
+    add(v, rulesOnly)
+    local text, h = table.concat(out), 0xCBF29CE484222325
+    for i = 1, #text do h = (h ~ text:byte(i)) * 0x100000001B3 end
+    return string.format("%016x", h)
+  end
+
   -- The draft of the core when there is one, else a blank document on the style the vanilla menu has picked.
   function ST.load()
     local ok, d, r = rules("draft")
@@ -395,6 +453,8 @@ do
       doc, rev = blank(ST.frontendMode()), U.num(r) or 0
     end
     undo, redo = {}, {}
+    local ok2, v = pcall(wum.storage.get, "draft.version")
+    version, kept = nil, ok2 and v or nil
     return doc
   end
 
@@ -458,11 +518,12 @@ do
     r = U.num(r) or 0
     if r == rev and doc then return false end
     if doc then
-      undo[#undo + 1] = {doc = doc, label = "external change"}
+      undo[#undo + 1] = {doc = doc, label = "external change", version = version}
       if #undo > UNDO_MAX then table.remove(undo, 1) end
       redo = {}
     end
     doc, rev = U.copy(d), r
+    setVersion(readVersion(doc, ownVersion()))
     U.emit("state.changed", "external")
     return true
   end
@@ -499,22 +560,27 @@ do
   -- mergeKey: commits with the same key within a second and a half of each other are one undo step (a stepper held
   -- down, a run of clicks on one field).
   -- people: how many people were in the line-up before this change, when the change moves that too (it is this machine's and
-  -- not in the document): Undo puts it back with the document.
-  function ST.commit(nd, label, mergeKey, people)
+  -- not in the document): Undo puts it back with the document, and their names with it.
+  -- from: the version nd was made from, {mode, preset}; {} for a document from elsewhere, nil for an edit of the one there is.
+  function ST.commit(nd, label, mergeKey, people, from)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
+    local now = from == nil and goodVersion(ownVersion() or {mode = doc.mode, preset = ST.detectPreset(doc) or false}, nd)
+      or goodVersion(from, nd) or {mode = nd.mode, preset = ST.detectPreset(nd) or false}
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
     local top, t = undo[#undo], U.now()
     if mergeKey and top and top.key == mergeKey and t - top.at < 1500 then
       top.at = t
     else
-      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t,
+      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t, version = version,
+        names = people and ST.ROSTER and U.copy(ST.ROSTER.names()) or nil,
         people = people or (ST.ROSTER and ST.ROSTER.offlineHumans())}
     end
     if #undo > UNDO_MAX then table.remove(undo, 1) end
     redo = {}
     doc = U.copy(nd)
+    setVersion(now)
     setStatus(nil, nil)
     U.emit("state.changed", "commit", label)
     return true
@@ -548,10 +614,13 @@ do
       return false
     end
     if undo[#undo] then undo[#undo].key = nil end
-    to[#to + 1] = {doc = doc, label = e.label, people = ST.ROSTER and ST.ROSTER.offlineHumans()}
+    to[#to + 1] = {doc = doc, label = e.label, people = ST.ROSTER and ST.ROSTER.offlineHumans(), version = version,
+      names = e.names and U.copy(ST.ROSTER.names()) or nil}
     if #to > UNDO_MAX then table.remove(to, 1) end
     doc = U.copy(e.doc)
+    setVersion(e.version)
     if e.people and ST.ROSTER then ST.ROSTER.keepHumans(e.people) end
+    if e.names and ST.ROSTER then ST.ROSTER.setNames(e.names) end
     U.emit("state.changed", "undo", e.label)
     return true, e.label
   end
@@ -621,7 +690,7 @@ do
     return nil
   end
 
-  -- fn(table, key, value) for every value of parts, with the matching table of d (made when `make`).
+  -- fn(table, key, value, path) for every value of parts, with the matching table of d (made when `make`).
   local function eachPart(d, parts, make, fn)
     local function at(t, k)
       if type(t[k]) ~= "table" then
@@ -632,12 +701,12 @@ do
     end
     for k, v in pairs(parts.scheme or {}) do
       local t = at(d, "scheme")
-      fn(t, k, v)
+      fn(t, k, v, "scheme." .. k)
     end
     for mod, vals in pairs(parts.mods or {}) do
       local ms = at(d, "mods")
       local t = ms and at(ms, mod)
-      for k, v in pairs(vals) do fn(t, k, v) end
+      for k, v in pairs(vals) do fn(t, k, v, "mods." .. mod .. "." .. k) end
     end
   end
 
@@ -651,8 +720,9 @@ do
   end
 
   -- The id of the mode's built-in preset a document plays (the one with the most values, all of them in the document), or
-  -- nil for the mode as it is. Read from the document itself, so it is right after Undo, a restart and for the host's rules.
-  function ST.versionPreset(d)
+  -- nil for the mode as it is. Read from the document itself, which is all there is to go by for the host's rules, a saved
+  -- match or one from a friend.
+  function ST.detectPreset(d)
     local m = type(d) == "table" and ST.mode(d.mode)
     local best, most = nil, 0
     for _, p in ipairs(m and m.presets or {}) do
@@ -664,6 +734,13 @@ do
       if all and n > most then best, most = p.id, n end
     end
     return best
+  end
+
+  -- The same for any document; the player's own plays the version they chose, whatever they changed in it since.
+  function ST.versionPreset(d)
+    local v = type(d) == "table" and d == doc and ownVersion()
+    if v and v.mode == d.mode then return v.preset or nil end
+    return ST.detectPreset(d)
   end
 
   -- A clean document on a mode, or on one of its presets.
@@ -702,8 +779,8 @@ do
     if ST.readonly() or type(c) ~= "table" or type(c.path) ~= "string" then return false end
     local nd = U.copy(ST.doc())
     prune(nd, c.path)
-    eachPart(nd, presetParts(ST.mode(nd.mode) or {}, presetOf(ST.mode(nd.mode), ST.versionPreset(ST.doc()))), true, function(t, k, v)
-      if t[k] == nil then t[k] = U.copy(v) end
+    eachPart(nd, presetParts(ST.mode(nd.mode) or {}, presetOf(ST.mode(nd.mode), ST.versionPreset(ST.doc()))), true, function(t, k, v, path)
+      if path == c.path and t[k] == nil then t[k] = U.copy(v) end
     end)
     return ST.commit(dropEmpty(nd), "put back " .. ST.labelText(c))
   end
@@ -746,12 +823,12 @@ do
         if t[k] == nil then t[k] = U.copy(v) end
       end)
       dropEmpty(nd)
-      local ok, why = ST.commit(nd, "mode")
+      local ok, why = ST.commit(nd, "mode", nil, nil, {mode = id, preset = preset and preset.id or false})
       if not ok then return false, why end
       return true, dropped
     end
     nd = carryTeams(ST.versionDoc(id, presetId))
-    local ok, why = ST.commit(nd, "mode")
+    local ok, why = ST.commit(nd, "mode", nil, nil, {mode = id, preset = preset and preset.id or false})
     ST.preset = nil
     if not ok then return false, why end
     return true, 0
@@ -800,7 +877,7 @@ do
       if p.id == presetId then
         local nd = carryTeams(ST.versionDoc(m.id, p.id))
         nd.name = p.label
-        local ok = ST.commit(nd, "preset")
+        local ok = ST.commit(nd, "preset", nil, nil, {mode = m.id, preset = p.id})
         if ok then ST.preset = {builtin = p.id, name = p.label} end
         return ok
       end
@@ -816,10 +893,11 @@ do
       setStatus("error", "The saved match could not be opened" .. ((ok and name) and (": " .. problemText(name)) or ""))
       return false, "not-loaded"
     end
+    local file = U.copy(d)
     d.name = d.name or (type(name) == "string" and name) or slug
     -- A match saved with its players brings exactly those. One without (or from an older Landsraad) holds only rules: whoever is
     -- in the line-up stays there; so do they in a lobby.
-    if ST.PLAY.savedPeople(slug) and not LOBBY.inLobby() then
+    if ST.PLAY.savedPeople(slug, d) and not LOBBY.inLobby() then
       d.teams = type(d.teams) == "table" and d.teams or nil
     elseif type(d.teams) ~= "table" then
       carryTeams(d)
@@ -828,9 +906,10 @@ do
         if d.teams[k] == nil then d.teams[k] = U.copy(doc.teams[k]) end
       end
     end
-    local done, why = ST.commit(d, "saved preset")
+    local with = ST.PLAY.savedPeople(slug, file)
+    local done, why = ST.commit(d, "saved preset", nil, ST.ROSTER.offlineHumans(), with and with.version or {})
     if done then ST.preset = {slug = slug, name = d.name} end
-    return done, why
+    return done, why, file
   end
 
   -- Reloads the preset loaded last.
@@ -1869,23 +1948,36 @@ do
     for _, it in ipairs(p.items) do w = math.max(w, SKIN.measure(it.label, size, "body")) end
     if p.title then w = math.max(w, SKIN.measure(p.title, size * 0.9, "display")) end
     w = math.max(w + padX * 2 + 24 * s, 120 * s)
-    local h = #p.items * rowH + (p.title and rowH or 0) + 16 * s
-    local ww = select(1, wum.render.windowSize())
-    local x0 = U.clamp((p.x0 + p.x1) / 2 - w / 2, 8 * s, ww - w - 8 * s)
-    local y1 = p.y0 - 8 * s
-    local y0 = y1 - h
-    if y0 < 8 * s then
-      y0 = p.y1 + 8 * s
-      y1 = y0 + h
+    -- Every entry has to be on the screen: a list that is too long for one column takes more of them, and one that is too
+    -- much even so gets smaller. The list stands above its control, else below it, else over it.
+    local ww, wh = wum.render.windowSize()
+    local edge, titleH = 8 * s, p.title and rowH or 0
+    local n = math.max(1, #p.items)
+    local fit = math.max(1, math.floor((wh - 2 * edge - 16 * s - titleH) / rowH))
+    local most = math.max(1, math.floor((ww - 2 * edge) / w))
+    local cols = math.min(math.ceil(n / fit), most)
+    local per = math.ceil(n / cols)
+    if per > fit then
+      rowH = (wh - 2 * edge - 16 * s - titleH) / per
+      size = math.min(size, rowH * 0.55)
     end
-    W.region(p.id .. "#", x0, y0, x0 + w, y1, "arrow")
-    SKIN.nine("tooltip", x0, y0, x0 + w, y1)
-    local y = y0 + 8 * s
+    w = math.min(w, (ww - 2 * edge) / cols)
+    local all = w * cols
+    local h = per * rowH + titleH + 16 * s
+    local x0 = U.clamp((p.x0 + p.x1) / 2 - all / 2, edge, math.max(edge, ww - all - edge))
+    local y0 = p.y0 - edge - h
+    if y0 < edge then y0 = p.y1 + edge end
+    y0 = U.clamp(y0, edge, math.max(edge, wh - h - edge))
+    local y1 = y0 + h
+    W.region(p.id .. "#", x0, y0, x0 + all, y1, "arrow")
+    SKIN.nine("tooltip", x0, y0, x0 + all, y1)
     if p.title then
-      SKIN.text(x0 + padX, y, p.title, size * 0.9, C.gold, {kind = "display", vcenter = rowH})
-      y = y + rowH
+      SKIN.text(x0 + padX, y0 + 8 * s, p.title, 16.2 * s, C.gold, {kind = "display", vcenter = titleH, maxWidth = all - 2 * padX})
     end
+    local top, left = y0 + 8 * s + titleH, x0
     for i, it in ipairs(p.items) do
+      local x0 = left + (i - 1) // per * w
+      local y = top + (i - 1) % per * rowH
       local rid = p.id .. "#" .. i
       local enabled = it.enabled ~= false
       W.region(rid, x0 + 4 * s, y, x0 + w - 4 * s, y + rowH)
@@ -1902,7 +1994,6 @@ do
         if not ok then U.log("error", "popover", err) end
         return
       end
-      y = y + rowH
     end
   end
 
@@ -2990,6 +3081,7 @@ do
     if not doc then return nil, "choose proposal, draft or lobby" end
     local ok, slug, problems = wum.rules.presets.save(args.title, clone(doc), args.overwrite and true or false)
     if not ok then return {ok = false, status = tostring(slug), message = why(slug, problems), problems = problems and problemsOut(problems) or nil} end
+    ST.PLAY.savePeople(slug, nil)     -- whoever was in a match of that name was not in this one
     return {ok = true, status = "ok", slug = slug, from = label}
   end)
 
@@ -3004,6 +3096,7 @@ do
   def("preset_delete", true, function(args)
     local ok, code = wum.rules.presets.delete(args.id)
     if not ok then return {ok = false, status = tostring(code or "not-found"), message = why(code or "not-found")} end
+    ST.PLAY.savePeople(args.id, nil)
     return {ok = true, status = "ok", deleted = args.id}
   end)
 
@@ -3918,10 +4011,12 @@ do
   end
 
   -- Jumps to where a change can be seen.
-  local PLACE = {weapon = "weapons", teams = "home"}
+  local PLACE = {weapon = "weapons", teams = "more"}
   function SHELL.showChange(c)
     SHELL.setQuery("")
-    SHELL.selectTab(PLACE[c.kind] or "rules")
+    -- (who is in the match and on which side is the line-up itself; worms, places, takeover and the limits are under More)
+    local who = c.kind == "teams" and (tostring(c.key):find("^ai") or tostring(c.key):find("^sides"))
+    SHELL.selectTab(who and "home" or PLACE[c.kind] or "rules")
   end
 
   ---------------------------------------------------------------- the picture of a match
@@ -6428,6 +6523,13 @@ do
 
   function PRE.invalidate() listAt = -1e9 end
 
+  -- The document a saved match's file holds now, or nil.
+  local function fileOf(slug)
+    local a = api()
+    local ok, d = pcall(a and a.load or error, slug)
+    return ok and type(d) == "table" and d or nil
+  end
+
   function PRE.list()
     local n = U.now()
     if not listCache or n - listAt > REFRESH_MS then
@@ -6480,8 +6582,8 @@ do
     if done ~= true then return fail("Not saved", slug, problems) end
     if not ST.readonly() then ST.preset = {slug = slug, name = name} end
     local people = players ~= false and not LOBBY.inLobby() and ST.PLAY.people() or nil
-    if people then people.text = ST.PLAY.who(d, people) end
-    ST.PLAY.savePeople(slug, people)
+    if people then people.text, people.version = ST.PLAY.who(d, people), ST.version() end
+    ST.PLAY.savePeople(slug, people, fileOf(slug))
     say("ok", "Saved \"" .. name .. "\".")
     return true, slug
   end
@@ -6494,8 +6596,8 @@ do
   end
 
   function PRE.load(slug)
-    local ok, why = ST.loadPreset(slug)
-    if ok then ST.PLAY.takePeople(slug) end
+    local ok, why, file = ST.loadPreset(slug)
+    if ok then ST.PLAY.takePeople(slug, file) end
     if ok then say("ok", "Ready to play:  " .. tostring(ST.preset and ST.preset.name or slug) .. ".") end
     return ok, why
   end
@@ -6503,6 +6605,7 @@ do
   function PRE.rename(slug, newName)
     newName = U.trim(newName, 80)
     local a = api()
+    local people = ST.PLAY.savedPeople(slug, fileOf(slug))
     if not a or type(a.rename) ~= "function" then return fail("Not renamed", "io") end
     local ok, done, slug2 = pcall(a.rename, slug, newName)
     PRE.invalidate()
@@ -6513,7 +6616,7 @@ do
     if done ~= true then return fail("Not renamed", slug2) end
     if ST.preset and ST.preset.slug == slug then ST.preset = {slug = slug2, name = newName} end
     if slug2 ~= slug then
-      ST.PLAY.savePeople(slug2, ST.PLAY.savedPeople(slug))
+      ST.PLAY.savePeople(slug2, people, fileOf(slug2))
       ST.PLAY.savePeople(slug, nil)
     end
     say("ok", "Renamed to \"" .. newName .. "\".")
@@ -6527,13 +6630,14 @@ do
     local ok, d, name = pcall(a.load, slug)
     if not ok or type(d) ~= "table" then return fail("Not copied", "not-found") end
     name = (type(name) == "string" and name ~= "") and name or slug
+    local people = ST.PLAY.savedPeople(slug, d)
     for i = 1, 30 do
       local try = U.trim(name .. (i == 1 and " copy" or (" copy " .. i)), 80)
       d.name = try
       local ok2, done, s2, problems = pcall(a.save, try, d, false)
       if ok2 and done == true then
         PRE.invalidate()
-        ST.PLAY.savePeople(s2, ST.PLAY.savedPeople(slug))
+        ST.PLAY.savePeople(s2, people, fileOf(s2))
         say("ok", "Copied to \"" .. try .. "\".")
         return true, s2
       end
@@ -6595,6 +6699,7 @@ do
       local ok2, done, slug, perr = pcall(a.save, try, text, false)
       if ok2 and done == true then
         PRE.invalidate()
+        ST.PLAY.savePeople(slug, nil)      -- a match of that name that was deleted by hand had people of its own
         say("ok", "Saved as \"" .. try .. "\".")
         return true, slug
       end
@@ -6662,13 +6767,11 @@ do
   function PRE.about(p)
     local hit = aboutBy[p.slug]
     if not hit or hit.at ~= p.modified or hit.name0 ~= p.name then
-      local a = api()
-      local ok, d = pcall(a and a.load or error, p.slug)
-      d = ok and type(d) == "table" and d or {mode = p.mode}
-      hit = {at = p.modified, name0 = p.name, who = ST.PLAY.who(d), name = ST.matchName(d), n = select(2, ST.ruleChanges(d))}
+      local d = fileOf(p.slug) or {mode = p.mode}
+      hit = {at = p.modified, name0 = p.name, who = ST.PLAY.who(d), name = ST.matchName(d), n = select(2, ST.ruleChanges(d)), doc = d}
       aboutBy[p.slug] = hit
     end
-    local ppl = ST.PLAY.savedPeople(p.slug)
+    local ppl = ST.PLAY.savedPeople(p.slug, hit.doc)
     return ppl and ppl.text or hit.who, hit.name, hit.n
   end
   PRE.confirmed, PRE.asking, PRE.find = confirmed, pending, find
@@ -9534,6 +9637,8 @@ do
   local POLL = 0.25
 
   local s = {inLobby = false}        -- the last wum.rules.lobby() answer (a table), plus localActive
+  local otherHost = false            -- somebody else hosted this lobby while we were in it
+  local polled = false               -- the first answer came: a lobby that is there already was not made from this panel
   local prevHash, prevDoc = nil, nil -- the host's document at the last poll in this lobby
   local baseline = nil               -- the host's document when the player last looked at the panel
   local newSet, newFor = {}, nil     -- change paths since the baseline, and the document they were made for
@@ -9543,6 +9648,9 @@ do
   function LOBBY.inLobby() return s.inLobby == true end
   function LOBBY.isPeer() return s.inLobby == true and s.owner ~= true end
   function LOBBY.isOwner() return s.inLobby == true and s.owner == true end
+  -- true in a lobby the player hosts but did not make: the host left, and it became theirs. Nothing of theirs is played there
+  -- before they say so.
+  function LOBBY.inherited() return LOBBY.isOwner() and otherHost end
 
   -- The host's authoring document (a peer reads it here), or nil while the host has published none.
   function LOBBY.doc()
@@ -9596,6 +9704,14 @@ do
     recompute()
     local n = 0
     for _ in pairs(newSet) do n = n + 1 end
+    return n
+  end
+
+  -- How many of them belong to a kind ("teams").
+  function LOBBY.newIn(kind)
+    recompute()
+    local n = 0
+    for _, c in ipairs(newList) do if c.kind == kind then n = n + 1 end end
     return n
   end
 
@@ -9673,16 +9789,21 @@ do
   function LOBBY.poll()
     local ok, r = ST.call("lobby")
     if not ok or type(r) ~= "table" then return false end
-    local wasIn = s.inLobby
+    local wasIn, wasOwner, known = s.inLobby, s.owner == true, polled
     r.localActive = ST.isActive()
-    s = r
+    s, polled = r, true
     if not s.inLobby then
       if wasIn then
-        prevHash, prevDoc, baseline, newFor = nil, nil, nil, nil
+        prevHash, prevDoc, baseline, newFor, otherHost = nil, nil, nil, nil, false
         U.emit("lobby.left")
       end
       return true
     end
+    for _, m in ipairs(type(s.members) == "table" and s.members or {}) do
+      if type(m) == "table" and m.owner == true and m.self ~= true then otherHost = true end
+    end
+    if not known and not s.localActive then otherHost = true end
+    if wasIn and not wasOwner and LOBBY.inherited() then U.emit("lobby.inherited") end
     local hash = type(s.hash16) == "string" and s.hash16 or ""
     if not wasIn then
       prevHash, prevDoc = hash, s.doc and U.copy(s.doc) or nil
@@ -10001,8 +10122,12 @@ end
 -- A local match starts with wum.rules.start (Melange 0.21): the draft as it is, with the people of the line-up and a map.
 -- Without that call the page says what to choose in the game's own menus.
 --
--- Storage: play.choice "match" | "normal"; play.map {id, title}; play.last {doc, humans, names, map}: the last local match
--- that really began, for "Same again"; saved.people {<slug> = {humans, names, map}}: who was in a saved match.
+-- A lobby only gets the match by itself when the player made that lobby. A guest's switch is off, so a lobby that becomes
+-- theirs because the host left plays the normal game until they say otherwise.
+--
+-- Storage: play.choice "match" | "normal"; play.map {id, title}; play.last {doc, version, humans, names, map}: the last local
+-- match that really began, for "Same again"; saved.people {<slug> = {humans, names, map, rules}}: who was in a saved match,
+-- and the mark of the rules it was saved with (a file that changed since is another match).
 do
   local PLAY = {}
   ST.PLAY = PLAY
@@ -10012,7 +10137,9 @@ do
     if ok then return v end
     return nil
   end
+  local lastAt = -1e9                  -- when play.last was read last
   local function set(k, v)
+    if k == "play.last" then lastAt = -1e9 end
     local ok, err = pcall(wum.storage.set, k, v)
     if not ok then U.log("warn", "play", "could not store", k, err) end
     return ok
@@ -10044,8 +10171,10 @@ do
     return ST.setActive(false)
   end
 
+  local byItself = false              -- the switch is on because it was put back, not because the player pressed something
+
   U.on("state.active", function(on)
-    restored = true
+    restored, byItself = true, false
     local v = on and "match" or "normal"
     if PLAY.choice() ~= v then set("play.choice", v) end
   end)
@@ -10055,29 +10184,52 @@ do
     if kind == "commit" and not ST.isActive() then ST.setActive(true) end
   end)
 
-  -- Sets Melange's switch as the player left it, once the rules are there.
+  function PLAY.canStartHere() return type(wum.rules.start) == "function" end
+
+  local function tellLobby()
+    U.emit("toast", {id = "lobby-plays", kind = "info", life = 10000, text = "Your lobby plays " .. ST.matchName(ST.doc()) .. ".",
+      actions = {{"Play the normal game instead", PLAY.useNormal}}})
+  end
+
+  -- Sets Melange's switch as the player left it, once the rules are there. Never in a lobby that was somebody else's.
+  -- Before 0.21 Melange gives a mission or a challenge the rules too while the switch is on, so there it waits for a lobby.
   function PLAY.restore()
-    if restored or ST.readonly() then return end
+    if restored or ST.readonly() or LOBBY.inherited() then return end
+    if not PLAY.canStartHere() and not LOBBY.isOwner() then return end
     local r = ST.registry()
     if not r or #r.modes == 0 then return end
     restored = true
     if PLAY.choice() ~= "match" or ST.isActive() then return end
     local ok, d = ST.call("draft")
-    if ok and type(d) == "table" then ST.setActive(true) end
+    if ok and type(d) == "table" and ST.setActive(true) then
+      byItself = true
+      if LOBBY.isOwner() then tellLobby() end
+    end
+  end
+
+  -- Switches off for now; the choice stays, and restore() brings it back when there is a match of the player's own again.
+  local function rest()
+    if ST.isActive() then ST.call("active", false) end
+    restored, byItself = false, false
   end
 
   -- In your own lobby the remembered match counts at once: say so, with the way out.
   U.on("lobby.entered", function()
-    if not LOBBY.isOwner() or not ST.isActive() then return end
-    U.emit("toast", {id = "lobby-plays", kind = "info", life = 10000, text = "Your lobby plays " .. ST.matchName(ST.doc()) .. ".",
-      actions = {{"Play the normal game instead", PLAY.useNormal}}})
+    if LOBBY.isPeer() then rest()
+    elseif LOBBY.isOwner() and ST.isActive() then tellLobby() end
+  end)
+  U.on("lobby.left", function()
+    if byItself and not PLAY.canStartHere() then rest() end
+  end)
+  U.on("lobby.inherited", function()
+    rest()
+    U.emit("toast", {id = "lobby-plays", kind = "info", life = 15000, text = "You are the host now. This lobby plays the normal game.",
+      actions = {{"Play my match", PLAY.useMatch}}})
   end)
 
   ---------------------------------------------------------------- the map
 
   local maps, mapsAt = nil, -1e9
-
-  function PLAY.canStartHere() return type(wum.rules.start) == "function" end
 
   -- The maps a local match can use: {{id, title, mod}...}
   function PLAY.maps()
@@ -10123,7 +10275,7 @@ do
   end
 
   local status, statusAt = {}, -1e9
-  local started = nil                 -- {seq, at, map}: our start, until the match is there or it failed
+  local started = nil                 -- {seq, at, last}: our start, until Melange says that it is done or failed
 
   local function poll()
     local n = U.now()
@@ -10152,7 +10304,7 @@ do
     started = nil
     U.log("warn", "play", "start failed", code, detail)
     ST.setStatus("error", PLAY.reason(code, detail))
-    if not SHELL.isOpen() then U.emit("toast", {id = "play-start", kind = "error", life = 10000, text = PLAY.reason(code, detail)}) end
+    if not SHELL.isOpen() or LOBBY.inMatch() then U.emit("toast", {id = "play-start", kind = "error", life = 10000, text = PLAY.reason(code, detail)}) end
     return false, code
   end
 
@@ -10170,28 +10322,61 @@ do
     if not ok then return failed("not_started", done) end
     if done ~= true then return failed(tostring(code), why) end
     statusAt = -1e9
-    started = {seq = poll().seq, at = U.now()}
+    started = {seq = poll().seq, at = U.now(), last = PLAY.now()}
     U.log("info", "play", "start", ST.matchName(ST.doc()), humans, "people", map and map.id or "any map")
     return true
   end
 
-  -- The last local match that began: {doc, humans, names, map} or nil.
-  function PLAY.last()
-    local l = get("play.last")
-    return type(l) == "table" and type(l.doc) == "table" and ST.mode(l.doc.mode) and l or nil
+  -- People as they were stored, with everything that is not right left out: {humans, names, map, ...}, or nil.
+  local function people(p)
+    if type(p) ~= "table" then return nil end
+    local out, names = {}, {}
+    local n = U.num(p.humans)
+    if n then out.humans = math.floor(U.clamp(n, 1, ST.ROSTER.MAX_HUMANS)) end
+    for k, v in pairs(type(p.names) == "table" and p.names or {}) do
+      if type(v) == "string" then names[tostring(k)] = U.trim(v, 24) end
+    end
+    out.names = names
+    local m = p.map
+    if type(m) == "table" and type(m.id) == "string" then out.map = {id = m.id, title = type(m.title) == "string" and m.title or m.id} end
+    if type(p.version) == "table" then out.version = p.version end
+    if type(p.text) == "string" then out.text = p.text end
+    if type(p.rules) == "string" then out.rules = p.rules end
+    return out
   end
 
-  local function people(p)
-    if type(p) ~= "table" then return end
-    local R = ST.ROSTER
-    if U.num(p.humans) then R.set("humans", U.clamp(math.floor(p.humans), 1, 4)) end
-    R.setNames(p.names)
-    PLAY.setMap(type(p.map) == "table" and p.map or nil)
+  -- The last local match that began: {doc, version, humans, names, map}, or nil when there is none that can be played here.
+  -- Asked every frame: looked at anew four times a second.
+  local last = nil
+  function PLAY.last()
+    if U.now() - lastAt < 250 then return last end
+    last, lastAt = nil, U.now()
+    local l = get("play.last")
+    local d = type(l) == "table" and l.doc
+    if type(d) ~= "table" or not ST.mode(d.mode) then return nil end
+    local ok, valid = ST.call("validate", d)
+    if ok and valid == true then
+      last = people(l)
+      last.doc = d
+    end
+    return last
+  end
+
+  local function usePeople(p)
+    if p.humans then ST.ROSTER.set("humans", p.humans) end
+    ST.ROSTER.setNames(p.names)
+    PLAY.setMap(p.map)
   end
 
   function PLAY.people()
     local R = ST.ROSTER
-    return {humans = R.offlineHumans(), names = R.names(), map = PLAY.map()}
+    return {humans = R.offlineHumans(), names = U.copy(R.names()), map = PLAY.map()}
+  end
+  -- The match on the page with its people: what "Same again" keeps.
+  function PLAY.now()
+    local p = PLAY.people()
+    p.doc, p.version = U.copy(ST.doc()), ST.version()
+    return p
   end
 
   local function same(a, b)
@@ -10204,8 +10389,8 @@ do
   function PLAY.again()
     local l = PLAY.last()
     if not l or ST.readonly() or started then return false end
-    if not same(l.doc, ST.doc()) and not ST.commit(U.copy(l.doc), "same again") then return false end
-    people(l)
+    if not same(l.doc, ST.doc()) and not ST.commit(U.copy(l.doc), "same again", nil, ST.ROSTER.offlineHumans(), l.version or {}) then return false end
+    usePeople(l)
     return PLAY.start()
   end
 
@@ -10226,15 +10411,17 @@ do
   -- "You and House Quillane (Medium)", for the two quick buttons and the saved matches
   function PLAY.who(doc, p)
     local R = ST.ROSTER
-    local n = p and U.num(p.humans)
+    p = people(p)
+    local n = p and p.humans
     local parts = {}
     if n then
-      local names = type(p.names) == "table" and p.names or {}
-      for i = 1, n do parts[i] = R.defaultName(i, names[i] or names[tostring(i)]) end
+      for i = 1, n do parts[i] = R.defaultName(i, p.names[tostring(i)]) end
     end
     local cpu, phone, level = 0, 0, nil
     for _, a in ipairs(type(doc) == "table" and type(doc.teams) == "table" and type(doc.teams.ai) == "table" and doc.teams.ai or {}) do
-      if R.isPhone(a) then
+      if type(a) ~= "table" then
+        -- (a damaged record: not a player)
+      elseif R.isPhone(a) then
         if not a.seat then phone = phone + 1 end
       else
         cpu, level = cpu + 1, (level == nil or level == a.level) and a.level or false
@@ -10257,51 +10444,67 @@ do
 
   ---------------------------------------------------------------- saved people
 
-  function PLAY.savedPeople(slug)
+  -- Who was in the saved match `slug`, whose file holds `doc` now: nil when that is not what was saved with them.
+  function PLAY.savedPeople(slug, doc)
     local t = get("saved.people")
-    local p = type(t) == "table" and t[slug]
-    return type(p) == "table" and p or nil
+    local p = people(type(t) == "table" and t[slug] or nil)
+    return p and p.rules ~= nil and p.rules == ST.digest(doc, true) and p or nil
   end
-  function PLAY.savePeople(slug, p)
+  -- doc: the saved file's own document; without people the record goes.
+  function PLAY.savePeople(slug, p, doc)
+    if type(slug) ~= "string" then return end
     local t = get("saved.people")
-    t = type(t) == "table" and t or {}
+    t = type(t) == "table" and U.copy(t) or {}
+    if p then
+      p = U.copy(p)
+      p.rules = ST.digest(doc, true)
+    elseif t[slug] == nil then return end
     t[slug] = p
     set("saved.people", next(t) ~= nil and t or nil)
   end
   -- Puts the people and the map of a saved match in the line-up (not in a lobby: there the lobby decides).
-  function PLAY.takePeople(slug)
-    local p = PLAY.savedPeople(slug)
+  function PLAY.takePeople(slug, doc)
+    local p = PLAY.savedPeople(slug, doc)
     if not p or LOBBY.inLobby() then return false end
-    people(p)
+    usePeople(p)
     return true
   end
 
   ---------------------------------------------------------------- watching
 
-  local seen = false
+  local seen = false                   -- this match was looked at
+
+  -- Melange looks at the teams about a second after the match is there, and has its own limit for the whole start: it is over
+  -- when Melange says so. Returns true while it is not.
+  local function waiting()
+    if not started then return false end
+    local s = poll()
+    if s.pending == true then return true end
+    local ours = s.seq == nil or s.seq == started.seq
+    if ours and type(s.error) == "string" and s.error ~= "" then
+      failed(s.error, s.detail)
+      seen = LOBBY.inMatch()           -- a match that is not the one that was asked for is not "the last match"
+    elseif not LOBBY.inMatch() and ours and U.now() - started.at < 5000 then
+      return true
+    end
+    return false
+  end
+
   function PLAY.watch()
+    if LOBBY.isPeer() and ST.isActive() then rest() end
     PLAY.restore()
-    local now = LOBBY.inMatch()
-    if not now then
-      seen = false
-      if started then
-        local s = poll()
-        if not s.pending and type(s.error) == "string" and s.error ~= "" and (s.seq == nil or s.seq == started.seq) then
-          failed(s.error, s.detail)
-        elseif U.now() - started.at > 60000 then
-          failed("timeout")
-        end
-      end
+    if waiting() then return end
+    if not LOBBY.inMatch() then
+      seen, started = false, nil
       return
     end
     if seen or LOBBY.inLobby() then return end
+    local was = started
     seen, started = true, nil
     -- a local match of ours began, however it was started: that is what "Same again" means
     local ok, m, _, source = ST.call("match")
     if not ok or type(m) ~= "table" or source ~= "draft" then return end
-    local p = PLAY.people()
-    p.doc = U.copy(ST.doc())
-    set("play.last", p)
+    set("play.last", was and was.last or PLAY.now())
   end
   wum.timers.every(0.25, U.guard("play.watch", PLAY.watch))
 end
@@ -10750,7 +10953,7 @@ do
     for _, a in ipairs(ro and R.asks() or {}) do
       out[#out + 1] = {kind = "ask", name = "Your computer player", sub = R.askText(a), a = a}
     end
-    return out
+    return HOME.keys(out, doc)
   end
 
   local LEVELS = {{"Easy", 1}, {"Medium", 3}, {"Hard", 5}, {"Expert", 6}}
@@ -10760,10 +10963,24 @@ do
   -- The four levels of a row; one between two of them shows on the lower button.
   function HOME.levels(level) return BETWEEN[level] or LEVELS end
 
+  -- The name of a row's controls: the team's own, so that a list that is open, or a press on its way, stays with its team when
+  -- the rows move (somebody joined, another team was taken out).
+  function HOME.keys(rows, doc)
+    local used = {}
+    for _, e in ipairs(rows) do
+      local a = e.index and doc.teams.ai[e.index]
+      local k = e.q and ("q" .. tostring(e.q.member.id) .. "." .. tostring(e.q.id)) or (e.a and ("w" .. tostring(e.a.id)))
+        or (a and ("a" .. tostring(a.seed or "") .. tostring(a.name))) or ("h" .. tostring(e.who and e.who.human))
+      used[k] = (used[k] or 0) + 1
+      e.key = "home.r:" .. k .. (used[k] > 1 and ("+" .. used[k]) or "")
+    end
+    return rows
+  end
+
   local function row(i, e, x, y, h, s, ctx)
     local ro = ctx.readonly
     local x0, x1 = x + 8 * s, x + 800 * s
-    local id = "home.r" .. i
+    local id = e.key
     local rh = h - 4 * s
     local y1 = y + rh
     local can = e.who ~= nil
@@ -10945,20 +11162,24 @@ do
     local b0, b1 = y + 548 * s, y + 594 * s
     if ro then
       local why = not R.visible() and "Computer players need Melange 0.21" or R.askRefusal()
+      if W.button("home.more", x + 704 * s, b0, x + 792 * s, b1, "More", {size = 17 * s}) then
+        SHELL.go("more")
+        return
+      end
+      local fresh = LOBBY.newIn("teams")
+      if fresh > 0 then FX.count(x + 788 * s, b0 - 4 * s, fresh, C.title) end
       if W.button("home.ask", x + 16 * s, b0, x + 330 * s, b1, "Ask for a computer player", {size = 18 * s, icon = "add", enabled = why == nil}) then
         SHELL.go("team", {ask = true})
         return
       end
-      SKIN.text(x + 346 * s, b0, why or (HOME.hostName() .. " says yes or no."), 16 * s, KIT.SOFT, {vcenter = 46 * s, maxWidth = 440 * s})
+      SKIN.text(x + 346 * s, b0, why or (HOME.hostName() .. " says yes or no."), 16 * s, KIT.SOFT, {vcenter = 46 * s, maxWidth = 340 * s})
       return
     end
-    if R.visible() then
-      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
-        local w = TEAMS.common(doc)
-        R.add{worms = w and w > 0 and w or nil}
-      end
-      people(x + 262 * s, b0, x + 400 * s, b1, s)
+    if R.visible() and W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
+      local w = TEAMS.common(doc)
+      R.add{worms = w and w > 0 and w or nil}
     end
+    if R.visible() or not LOBBY.inLobby() then people(x + 262 * s, b0, x + 400 * s, b1, s) end
     SKIN.text(x + 424 * s, b0, "Worms each", 18 * s, C.cream, {vcenter = 46 * s})
     local w = TEAMS.common(doc)
     local dir = KIT.step("home.worms", x + 530 * s, b0 + 5 * s, x + 692 * s, b1 - 5 * s, w == nil and "mixed" or (w == 0 and "Lobby" or tostring(w)),
@@ -11065,6 +11286,7 @@ do
     SKIN.icon("play", px + 604 * s, py + 120 * s, 72 * s)
     SKIN.text(px + 640 * s, py + 206 * s, "THE NORMAL GAME", 40 * s, C.title, {kind = "display", align = "center"})
     local line = ro and (HOME.hostName() .. " plays without Landsraad's rules: the lobby's own settings count.")
+      or (LOBBY.inherited() and "You became the host. Your own match is not played here until you say so.")
       or (LOBBY.inLobby() and "Landsraad changes nothing: the lobby's own settings count."
         or "Landsraad changes nothing. Set up and start a match in the game's own menus.")
     SKIN.text(px + 640 * s, py + 262 * s, line, 19 * s, C.cream, {align = "center", maxWidth = 1100 * s})
@@ -11077,7 +11299,7 @@ do
     SHELL.art(ST.mode(doc.mode), name, x0 + 12 * s, y0 + 12 * s, x0 + 220 * s, y1 - 12 * s)
     SKIN.text(x0 + 240 * s, y0 + 12 * s, name, 26 * s, C.title, {kind = "display", maxWidth = 420 * s})
     SKIN.text(x0 + 240 * s, y0 + 46 * s, HOME.summary(doc), 16 * s, KIT.SOFT, {maxWidth = 420 * s})
-    if W.button("home.play", x0 + 240 * s, y0 + 72 * s, x0 + 448 * s, y1 - 10 * s, "Play this instead", {size = 18 * s, on = true}) then
+    if W.button("home.play", x0 + 240 * s, y0 + 72 * s, x0 + 448 * s, y1 - 10 * s, LOBBY.inherited() and "Play my match" or "Play this instead", {size = 18 * s, on = true}) then
       PLAY.useMatch()
       return
     end

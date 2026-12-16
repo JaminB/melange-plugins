@@ -255,7 +255,7 @@ do
     for _, a in ipairs(ro and R.asks() or {}) do
       out[#out + 1] = {kind = "ask", name = "Your computer player", sub = R.askText(a), a = a}
     end
-    return out
+    return HOME.keys(out, doc)
   end
 
   local LEVELS = {{"Easy", 1}, {"Medium", 3}, {"Hard", 5}, {"Expert", 6}}
@@ -265,10 +265,24 @@ do
   -- The four levels of a row; one between two of them shows on the lower button.
   function HOME.levels(level) return BETWEEN[level] or LEVELS end
 
+  -- The name of a row's controls: the team's own, so that a list that is open, or a press on its way, stays with its team when
+  -- the rows move (somebody joined, another team was taken out).
+  function HOME.keys(rows, doc)
+    local used = {}
+    for _, e in ipairs(rows) do
+      local a = e.index and doc.teams.ai[e.index]
+      local k = e.q and ("q" .. tostring(e.q.member.id) .. "." .. tostring(e.q.id)) or (e.a and ("w" .. tostring(e.a.id)))
+        or (a and ("a" .. tostring(a.seed or "") .. tostring(a.name))) or ("h" .. tostring(e.who and e.who.human))
+      used[k] = (used[k] or 0) + 1
+      e.key = "home.r:" .. k .. (used[k] > 1 and ("+" .. used[k]) or "")
+    end
+    return rows
+  end
+
   local function row(i, e, x, y, h, s, ctx)
     local ro = ctx.readonly
     local x0, x1 = x + 8 * s, x + 800 * s
-    local id = "home.r" .. i
+    local id = e.key
     local rh = h - 4 * s
     local y1 = y + rh
     local can = e.who ~= nil
@@ -450,20 +464,24 @@ do
     local b0, b1 = y + 548 * s, y + 594 * s
     if ro then
       local why = not R.visible() and "Computer players need Melange 0.21" or R.askRefusal()
+      if W.button("home.more", x + 704 * s, b0, x + 792 * s, b1, "More", {size = 17 * s}) then
+        SHELL.go("more")
+        return
+      end
+      local fresh = LOBBY.newIn("teams")
+      if fresh > 0 then FX.count(x + 788 * s, b0 - 4 * s, fresh, C.title) end
       if W.button("home.ask", x + 16 * s, b0, x + 330 * s, b1, "Ask for a computer player", {size = 18 * s, icon = "add", enabled = why == nil}) then
         SHELL.go("team", {ask = true})
         return
       end
-      SKIN.text(x + 346 * s, b0, why or (HOME.hostName() .. " says yes or no."), 16 * s, KIT.SOFT, {vcenter = 46 * s, maxWidth = 440 * s})
+      SKIN.text(x + 346 * s, b0, why or (HOME.hostName() .. " says yes or no."), 16 * s, KIT.SOFT, {vcenter = 46 * s, maxWidth = 340 * s})
       return
     end
-    if R.visible() then
-      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
-        local w = TEAMS.common(doc)
-        R.add{worms = w and w > 0 and w or nil}
-      end
-      people(x + 262 * s, b0, x + 400 * s, b1, s)
+    if R.visible() and W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
+      local w = TEAMS.common(doc)
+      R.add{worms = w and w > 0 and w or nil}
     end
+    if R.visible() or not LOBBY.inLobby() then people(x + 262 * s, b0, x + 400 * s, b1, s) end
     SKIN.text(x + 424 * s, b0, "Worms each", 18 * s, C.cream, {vcenter = 46 * s})
     local w = TEAMS.common(doc)
     local dir = KIT.step("home.worms", x + 530 * s, b0 + 5 * s, x + 692 * s, b1 - 5 * s, w == nil and "mixed" or (w == 0 and "Lobby" or tostring(w)),
@@ -570,6 +588,7 @@ do
     SKIN.icon("play", px + 604 * s, py + 120 * s, 72 * s)
     SKIN.text(px + 640 * s, py + 206 * s, "THE NORMAL GAME", 40 * s, C.title, {kind = "display", align = "center"})
     local line = ro and (HOME.hostName() .. " plays without Landsraad's rules: the lobby's own settings count.")
+      or (LOBBY.inherited() and "You became the host. Your own match is not played here until you say so.")
       or (LOBBY.inLobby() and "Landsraad changes nothing: the lobby's own settings count."
         or "Landsraad changes nothing. Set up and start a match in the game's own menus.")
     SKIN.text(px + 640 * s, py + 262 * s, line, 19 * s, C.cream, {align = "center", maxWidth = 1100 * s})
@@ -582,7 +601,7 @@ do
     SHELL.art(ST.mode(doc.mode), name, x0 + 12 * s, y0 + 12 * s, x0 + 220 * s, y1 - 12 * s)
     SKIN.text(x0 + 240 * s, y0 + 12 * s, name, 26 * s, C.title, {kind = "display", maxWidth = 420 * s})
     SKIN.text(x0 + 240 * s, y0 + 46 * s, HOME.summary(doc), 16 * s, KIT.SOFT, {maxWidth = 420 * s})
-    if W.button("home.play", x0 + 240 * s, y0 + 72 * s, x0 + 448 * s, y1 - 10 * s, "Play this instead", {size = 18 * s, on = true}) then
+    if W.button("home.play", x0 + 240 * s, y0 + 72 * s, x0 + 448 * s, y1 - 10 * s, LOBBY.inherited() and "Play my match" or "Play this instead", {size = 18 * s, on = true}) then
       PLAY.useMatch()
       return
     end

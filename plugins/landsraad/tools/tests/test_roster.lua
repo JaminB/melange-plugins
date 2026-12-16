@@ -33,14 +33,14 @@ end
 local function press(mock, ns, id)
   if ns.SHELL.tab ~= "home" then ns.SHELL.home() end
   mock.frames(2)
-  return H.press(mock, id)
+  return H.press(mock, H.rowId(ns, id))
 end
 
 -- presses a row of the line-up where its name is
 local function openRow(mock, ns, i)
   if ns.SHELL.tab ~= "home" then ns.SHELL.home() end
   mock.frames(2)
-  local r = H.region(mock, "home.r" .. i)
+  local r = H.region(mock, H.rowId(ns, "home.r" .. i))
   if not r then return false end
   mock.click(r.x0 + 180, (r.y0 + r.y1) / 2)
   mock.frames(12)
@@ -313,7 +313,7 @@ do
   mock.rules.lobbyTable.doc, mock.rules.lobbyTable.hash16 = d, "ff"
   mock.frames(120)
   check(anywhere(mock, ns, "Night Cargo") and #ns.SHELL.homePage.rows(d) == 3, "the host's Mentat and its side")
-  check(not H.region(mock, "home.r2.side"), "read-only")
+  check(not H.region(mock, H.rowId(ns, "home.r2") .. ".side"), "read-only")
   H.noErrors(mock, "peer")
 end
 
@@ -376,7 +376,7 @@ do
   mock.frames(5)
   check(anywhere(mock, ns, "open Connect phone") and anywhere(mock, ns, "Scan the code on this PC"), "how to connect")
   check(anywhere(mock, ns, "You, Player 2 and 1 on a phone."), "the summary")
-  check(not H.region(mock, "home.r3.lvl.1") and openRow(mock, ns, 3), "its row")
+  check(not H.region(mock, H.rowId(ns, "home.r3") .. ".lvl.1") and openRow(mock, ns, 3), "its row")
   check(not H.region(mock, "team.lvl.1") and not H.region(mock, "team.who.1") and not H.region(mock, "team.rename") and H.region(mock, "team.side.1"), "no strength, character or name to pick")
   for _, c in ipairs{"level", "persona", "name"} do check(R.update(1, c, c == "level" and 6 or "smuggler") == false, c .. " is fixed") end
   R.add{persona = "smuggler"}

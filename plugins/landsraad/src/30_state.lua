@@ -8,6 +8,8 @@ do
   local reg, modeIndex, fieldIndex, modIndex = nil, nil, nil, nil
   local doc, rev = nil, 0
   local undo, redo = {}, {}
+  local version = nil              -- {mode, preset (an id, or false for the mode as it is)}: what the player chose for `doc`
+  local kept = nil                 -- the same as stored, until the registry is there to read it with
   local byDoc = setmetatable({}, {__mode = "k"})     -- a document table -> its diff {list, n, ok}
   local weaponNames, weaponAt, weaponMode = nil, -1e9, nil
 
@@ -147,6 +149,62 @@ do
     return {format = FORMAT, mode = modeId, name = name}
   end
 
+  ---------------------------------------------------------------- the version the player chose
+
+  -- A changed value can hide which of a mode's versions a document started from, so the choice is kept beside the draft (in
+  -- storage too: "draft.version"). Whatever did not come from this panel is still told by its values.
+
+  local function goodVersion(v, d)
+    local m = type(v) == "table" and type(d) == "table" and v.mode == d.mode and ST.mode(d.mode)
+    if not m then return nil end
+    if v.preset == false then return {mode = d.mode, preset = false} end
+    for _, p in ipairs(m.presets or {}) do
+      if p.id == v.preset then return {mode = d.mode, preset = p.id} end
+    end
+    return nil
+  end
+
+  local function setVersion(v)
+    version, kept = v, nil
+    pcall(wum.storage.set, "draft.version", v and {mode = v.mode, preset = v.preset} or nil)
+  end
+
+  -- For a document that came from elsewhere: what its values say, else (a value or two changed) what was known of it.
+  local function readVersion(d, known)
+    local p = ST.detectPreset(d)
+    return p and {mode = d.mode, preset = p} or goodVersion(known, d)
+  end
+
+  local function ownVersion()
+    if not version and kept and ST.registry() then version, kept = readVersion(doc, kept), nil end
+    return version
+  end
+
+  function ST.version() return ownVersion() and U.copy(version) or {mode = ST.modeId(), preset = ST.versionPreset(ST.doc()) or false} end
+
+  -- A short mark of what a table holds, the same for the same content. rulesOnly: without the document's name.
+  function ST.digest(v, rulesOnly)
+    local out = {}
+    local function add(x, top)
+      if type(x) == "table" then
+        local keys = {}
+        for k in pairs(x) do if not (top and k == "name") then keys[#keys + 1] = k end end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        out[#out + 1] = "{"
+        for _, k in ipairs(keys) do
+          out[#out + 1] = tostring(k) .. "="
+          add(x[k])
+        end
+        out[#out + 1] = "}"
+      elseif type(x) == "number" then out[#out + 1] = string.format("%.14g;", x)
+      else out[#out + 1] = type(x):sub(1, 1) .. tostring(x) .. ";" end
+    end
+    add(v, rulesOnly)
+    local text, h = table.concat(out), 0xCBF29CE484222325
+    for i = 1, #text do h = (h ~ text:byte(i)) * 0x100000001B3 end
+    return string.format("%016x", h)
+  end
+
   -- The draft of the core when there is one, else a blank document on the style the vanilla menu has picked.
   function ST.load()
     local ok, d, r = rules("draft")
@@ -156,6 +214,8 @@ do
       doc, rev = blank(ST.frontendMode()), U.num(r) or 0
     end
     undo, redo = {}, {}
+    local ok2, v = pcall(wum.storage.get, "draft.version")
+    version, kept = nil, ok2 and v or nil
     return doc
   end
 
@@ -219,11 +279,12 @@ do
     r = U.num(r) or 0
     if r == rev and doc then return false end
     if doc then
-      undo[#undo + 1] = {doc = doc, label = "external change"}
+      undo[#undo + 1] = {doc = doc, label = "external change", version = version}
       if #undo > UNDO_MAX then table.remove(undo, 1) end
       redo = {}
     end
     doc, rev = U.copy(d), r
+    setVersion(readVersion(doc, ownVersion()))
     U.emit("state.changed", "external")
     return true
   end
@@ -260,22 +321,27 @@ do
   -- mergeKey: commits with the same key within a second and a half of each other are one undo step (a stepper held
   -- down, a run of clicks on one field).
   -- people: how many people were in the line-up before this change, when the change moves that too (it is this machine's and
-  -- not in the document): Undo puts it back with the document.
-  function ST.commit(nd, label, mergeKey, people)
+  -- not in the document): Undo puts it back with the document, and their names with it.
+  -- from: the version nd was made from, {mode, preset}; {} for a document from elsewhere, nil for an edit of the one there is.
+  function ST.commit(nd, label, mergeKey, people, from)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
+    local now = from == nil and goodVersion(ownVersion() or {mode = doc.mode, preset = ST.detectPreset(doc) or false}, nd)
+      or goodVersion(from, nd) or {mode = nd.mode, preset = ST.detectPreset(nd) or false}
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
     local top, t = undo[#undo], U.now()
     if mergeKey and top and top.key == mergeKey and t - top.at < 1500 then
       top.at = t
     else
-      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t,
+      undo[#undo + 1] = {doc = doc, label = label or "change", key = mergeKey, at = t, version = version,
+        names = people and ST.ROSTER and U.copy(ST.ROSTER.names()) or nil,
         people = people or (ST.ROSTER and ST.ROSTER.offlineHumans())}
     end
     if #undo > UNDO_MAX then table.remove(undo, 1) end
     redo = {}
     doc = U.copy(nd)
+    setVersion(now)
     setStatus(nil, nil)
     U.emit("state.changed", "commit", label)
     return true
@@ -309,10 +375,13 @@ do
       return false
     end
     if undo[#undo] then undo[#undo].key = nil end
-    to[#to + 1] = {doc = doc, label = e.label, people = ST.ROSTER and ST.ROSTER.offlineHumans()}
+    to[#to + 1] = {doc = doc, label = e.label, people = ST.ROSTER and ST.ROSTER.offlineHumans(), version = version,
+      names = e.names and U.copy(ST.ROSTER.names()) or nil}
     if #to > UNDO_MAX then table.remove(to, 1) end
     doc = U.copy(e.doc)
+    setVersion(e.version)
     if e.people and ST.ROSTER then ST.ROSTER.keepHumans(e.people) end
+    if e.names and ST.ROSTER then ST.ROSTER.setNames(e.names) end
     U.emit("state.changed", "undo", e.label)
     return true, e.label
   end
@@ -382,7 +451,7 @@ do
     return nil
   end
 
-  -- fn(table, key, value) for every value of parts, with the matching table of d (made when `make`).
+  -- fn(table, key, value, path) for every value of parts, with the matching table of d (made when `make`).
   local function eachPart(d, parts, make, fn)
     local function at(t, k)
       if type(t[k]) ~= "table" then
@@ -393,12 +462,12 @@ do
     end
     for k, v in pairs(parts.scheme or {}) do
       local t = at(d, "scheme")
-      fn(t, k, v)
+      fn(t, k, v, "scheme." .. k)
     end
     for mod, vals in pairs(parts.mods or {}) do
       local ms = at(d, "mods")
       local t = ms and at(ms, mod)
-      for k, v in pairs(vals) do fn(t, k, v) end
+      for k, v in pairs(vals) do fn(t, k, v, "mods." .. mod .. "." .. k) end
     end
   end
 
@@ -412,8 +481,9 @@ do
   end
 
   -- The id of the mode's built-in preset a document plays (the one with the most values, all of them in the document), or
-  -- nil for the mode as it is. Read from the document itself, so it is right after Undo, a restart and for the host's rules.
-  function ST.versionPreset(d)
+  -- nil for the mode as it is. Read from the document itself, which is all there is to go by for the host's rules, a saved
+  -- match or one from a friend.
+  function ST.detectPreset(d)
     local m = type(d) == "table" and ST.mode(d.mode)
     local best, most = nil, 0
     for _, p in ipairs(m and m.presets or {}) do
@@ -425,6 +495,13 @@ do
       if all and n > most then best, most = p.id, n end
     end
     return best
+  end
+
+  -- The same for any document; the player's own plays the version they chose, whatever they changed in it since.
+  function ST.versionPreset(d)
+    local v = type(d) == "table" and d == doc and ownVersion()
+    if v and v.mode == d.mode then return v.preset or nil end
+    return ST.detectPreset(d)
   end
 
   -- A clean document on a mode, or on one of its presets.
@@ -463,8 +540,8 @@ do
     if ST.readonly() or type(c) ~= "table" or type(c.path) ~= "string" then return false end
     local nd = U.copy(ST.doc())
     prune(nd, c.path)
-    eachPart(nd, presetParts(ST.mode(nd.mode) or {}, presetOf(ST.mode(nd.mode), ST.versionPreset(ST.doc()))), true, function(t, k, v)
-      if t[k] == nil then t[k] = U.copy(v) end
+    eachPart(nd, presetParts(ST.mode(nd.mode) or {}, presetOf(ST.mode(nd.mode), ST.versionPreset(ST.doc()))), true, function(t, k, v, path)
+      if path == c.path and t[k] == nil then t[k] = U.copy(v) end
     end)
     return ST.commit(dropEmpty(nd), "put back " .. ST.labelText(c))
   end
@@ -507,12 +584,12 @@ do
         if t[k] == nil then t[k] = U.copy(v) end
       end)
       dropEmpty(nd)
-      local ok, why = ST.commit(nd, "mode")
+      local ok, why = ST.commit(nd, "mode", nil, nil, {mode = id, preset = preset and preset.id or false})
       if not ok then return false, why end
       return true, dropped
     end
     nd = carryTeams(ST.versionDoc(id, presetId))
-    local ok, why = ST.commit(nd, "mode")
+    local ok, why = ST.commit(nd, "mode", nil, nil, {mode = id, preset = preset and preset.id or false})
     ST.preset = nil
     if not ok then return false, why end
     return true, 0
@@ -561,7 +638,7 @@ do
       if p.id == presetId then
         local nd = carryTeams(ST.versionDoc(m.id, p.id))
         nd.name = p.label
-        local ok = ST.commit(nd, "preset")
+        local ok = ST.commit(nd, "preset", nil, nil, {mode = m.id, preset = p.id})
         if ok then ST.preset = {builtin = p.id, name = p.label} end
         return ok
       end
@@ -577,10 +654,11 @@ do
       setStatus("error", "The saved match could not be opened" .. ((ok and name) and (": " .. problemText(name)) or ""))
       return false, "not-loaded"
     end
+    local file = U.copy(d)
     d.name = d.name or (type(name) == "string" and name) or slug
     -- A match saved with its players brings exactly those. One without (or from an older Landsraad) holds only rules: whoever is
     -- in the line-up stays there; so do they in a lobby.
-    if ST.PLAY.savedPeople(slug) and not LOBBY.inLobby() then
+    if ST.PLAY.savedPeople(slug, d) and not LOBBY.inLobby() then
       d.teams = type(d.teams) == "table" and d.teams or nil
     elseif type(d.teams) ~= "table" then
       carryTeams(d)
@@ -589,9 +667,10 @@ do
         if d.teams[k] == nil then d.teams[k] = U.copy(doc.teams[k]) end
       end
     end
-    local done, why = ST.commit(d, "saved preset")
+    local with = ST.PLAY.savedPeople(slug, file)
+    local done, why = ST.commit(d, "saved preset", nil, ST.ROSTER.offlineHumans(), with and with.version or {})
     if done then ST.preset = {slug = slug, name = d.name} end
-    return done, why
+    return done, why, file
   end
 
   -- Reloads the preset loaded last.

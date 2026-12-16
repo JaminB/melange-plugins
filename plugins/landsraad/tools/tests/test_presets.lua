@@ -274,11 +274,15 @@ do
   H.check(PRE.load("only-us") and #R.ai(ns.ST.doc()) == 0, "exactly who was saved")
   -- the record follows a new name and a copy, and goes with the file
   local _, copy = PRE.duplicate("friday-night")
-  H.check(PLAY.savedPeople(copy).humans == 3, "a copy has them too")
+  local function kept(slug)
+    local d = mock.rules.presets[slug]
+    return PLAY.savedPeople(slug, d and d.doc)
+  end
+  H.check(kept(copy).humans == 3, "a copy has them too")
   PRE.rename("friday-night", "Saturday")
-  H.check(PLAY.savedPeople("saturday") and not PLAY.savedPeople("friday-night"), "renamed")
+  H.check(kept("saturday") and not kept("friday-night"), "renamed")
   PRE.delete("saturday")
-  H.check(not PLAY.savedPeople("saturday"), "deleted")
+  H.check(not kept("saturday") and not (wum.storage.get("saved.people") or {}).saturday, "deleted")
   H.noErrors(mock, "players")
 end
 

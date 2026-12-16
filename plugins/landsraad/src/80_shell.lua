@@ -247,10 +247,12 @@ do
   end
 
   -- Jumps to where a change can be seen.
-  local PLACE = {weapon = "weapons", teams = "home"}
+  local PLACE = {weapon = "weapons", teams = "more"}
   function SHELL.showChange(c)
     SHELL.setQuery("")
-    SHELL.selectTab(PLACE[c.kind] or "rules")
+    -- (who is in the match and on which side is the line-up itself; worms, places, takeover and the limits are under More)
+    local who = c.kind == "teams" and (tostring(c.key):find("^ai") or tostring(c.key):find("^sides"))
+    SHELL.selectTab(who and "home" or PLACE[c.kind] or "rules")
   end
 
   ---------------------------------------------------------------- the picture of a match

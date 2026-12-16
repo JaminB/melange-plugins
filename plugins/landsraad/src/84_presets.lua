@@ -51,6 +51,13 @@ do
 
   function PRE.invalidate() listAt = -1e9 end
 
+  -- The document a saved match's file holds now, or nil.
+  local function fileOf(slug)
+    local a = api()
+    local ok, d = pcall(a and a.load or error, slug)
+    return ok and type(d) == "table" and d or nil
+  end
+
   function PRE.list()
     local n = U.now()
     if not listCache or n - listAt > REFRESH_MS then
@@ -103,8 +110,8 @@ do
     if done ~= true then return fail("Not saved", slug, problems) end
     if not ST.readonly() then ST.preset = {slug = slug, name = name} end
     local people = players ~= false and not LOBBY.inLobby() and ST.PLAY.people() or nil
-    if people then people.text = ST.PLAY.who(d, people) end
-    ST.PLAY.savePeople(slug, people)
+    if people then people.text, people.version = ST.PLAY.who(d, people), ST.version() end
+    ST.PLAY.savePeople(slug, people, fileOf(slug))
     say("ok", "Saved \"" .. name .. "\".")
     return true, slug
   end
@@ -117,8 +124,8 @@ do
   end
 
   function PRE.load(slug)
-    local ok, why = ST.loadPreset(slug)
-    if ok then ST.PLAY.takePeople(slug) end
+    local ok, why, file = ST.loadPreset(slug)
+    if ok then ST.PLAY.takePeople(slug, file) end
     if ok then say("ok", "Ready to play:  " .. tostring(ST.preset and ST.preset.name or slug) .. ".") end
     return ok, why
   end
@@ -126,6 +133,7 @@ do
   function PRE.rename(slug, newName)
     newName = U.trim(newName, 80)
     local a = api()
+    local people = ST.PLAY.savedPeople(slug, fileOf(slug))
     if not a or type(a.rename) ~= "function" then return fail("Not renamed", "io") end
     local ok, done, slug2 = pcall(a.rename, slug, newName)
     PRE.invalidate()
@@ -136,7 +144,7 @@ do
     if done ~= true then return fail("Not renamed", slug2) end
     if ST.preset and ST.preset.slug == slug then ST.preset = {slug = slug2, name = newName} end
     if slug2 ~= slug then
-      ST.PLAY.savePeople(slug2, ST.PLAY.savedPeople(slug))
+      ST.PLAY.savePeople(slug2, people, fileOf(slug2))
       ST.PLAY.savePeople(slug, nil)
     end
     say("ok", "Renamed to \"" .. newName .. "\".")
@@ -150,13 +158,14 @@ do
     local ok, d, name = pcall(a.load, slug)
     if not ok or type(d) ~= "table" then return fail("Not copied", "not-found") end
     name = (type(name) == "string" and name ~= "") and name or slug
+    local people = ST.PLAY.savedPeople(slug, d)
     for i = 1, 30 do
       local try = U.trim(name .. (i == 1 and " copy" or (" copy " .. i)), 80)
       d.name = try
       local ok2, done, s2, problems = pcall(a.save, try, d, false)
       if ok2 and done == true then
         PRE.invalidate()
-        ST.PLAY.savePeople(s2, ST.PLAY.savedPeople(slug))
+        ST.PLAY.savePeople(s2, people, fileOf(s2))
         say("ok", "Copied to \"" .. try .. "\".")
         return true, s2
       end
@@ -218,6 +227,7 @@ do
       local ok2, done, slug, perr = pcall(a.save, try, text, false)
       if ok2 and done == true then
         PRE.invalidate()
+        ST.PLAY.savePeople(slug, nil)      -- a match of that name that was deleted by hand had people of its own
         say("ok", "Saved as \"" .. try .. "\".")
         return true, slug
       end
@@ -285,13 +295,11 @@ do
   function PRE.about(p)
     local hit = aboutBy[p.slug]
     if not hit or hit.at ~= p.modified or hit.name0 ~= p.name then
-      local a = api()
-      local ok, d = pcall(a and a.load or error, p.slug)
-      d = ok and type(d) == "table" and d or {mode = p.mode}
-      hit = {at = p.modified, name0 = p.name, who = ST.PLAY.who(d), name = ST.matchName(d), n = select(2, ST.ruleChanges(d))}
+      local d = fileOf(p.slug) or {mode = p.mode}
+      hit = {at = p.modified, name0 = p.name, who = ST.PLAY.who(d), name = ST.matchName(d), n = select(2, ST.ruleChanges(d)), doc = d}
       aboutBy[p.slug] = hit
     end
-    local ppl = ST.PLAY.savedPeople(p.slug)
+    local ppl = ST.PLAY.savedPeople(p.slug, hit.doc)
     return ppl and ppl.text or hit.who, hit.name, hit.n
   end
   PRE.confirmed, PRE.asking, PRE.find = confirmed, pending, find

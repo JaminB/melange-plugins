@@ -74,7 +74,7 @@ do
   H.press(mock, "home.person#1") mock.frame()
   check(R.offlineHumans() == 3, "a third person")
   H.press(mock, "home.add") mock.frame()
-  check(H.press(mock, "home.r4.lvl.4"), "a computer player, Expert")
+  check(H.press(mock, H.rowId(ns, "home.r4.lvl.4")), "a computer player, Expert")
   ST.setField("WormHealth", 150)
   H.press(mock, "home.map") mock.frames(12)
   check(H.drawn(mock, "Two Towers") and H.press(mock, "map.dunes") and ns.SHELL.tab == "home", "a map")
@@ -205,10 +205,10 @@ do
     local at = ns.SHELL.kit.at()
     if at and not seen[at] then seen[at], n = true, n + 1 end
   end
-  for _, id in ipairs{"home.match", "home.rules", "home.add", "home.person", "home.more", "home.start", "home.versus", "shell.gear", "home.r1", "home.map"} do
+  for _, id in ipairs{"home.match", "home.rules", "home.add", "home.person", "home.more", "home.start", "home.versus", "shell.gear", H.rowId(ns, "home.r1"), "home.map"} do
     check(seen[id], "Tab reaches " .. id)
   end
-  ns.SHELL.kit.focus("home.r1")
+  ns.SHELL.kit.focus(H.rowId(ns, "home.r1"))
   key(mock, "RETURN")
   check(ns.SHELL.tab == "team", "Enter on a row opens the team")
   mock.frames(12)

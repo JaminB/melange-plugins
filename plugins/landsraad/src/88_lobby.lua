@@ -6,6 +6,8 @@ do
   local POLL = 0.25
 
   local s = {inLobby = false}        -- the last wum.rules.lobby() answer (a table), plus localActive
+  local otherHost = false            -- somebody else hosted this lobby while we were in it
+  local polled = false               -- the first answer came: a lobby that is there already was not made from this panel
   local prevHash, prevDoc = nil, nil -- the host's document at the last poll in this lobby
   local baseline = nil               -- the host's document when the player last looked at the panel
   local newSet, newFor = {}, nil     -- change paths since the baseline, and the document they were made for
@@ -15,6 +17,9 @@ do
   function LOBBY.inLobby() return s.inLobby == true end
   function LOBBY.isPeer() return s.inLobby == true and s.owner ~= true end
   function LOBBY.isOwner() return s.inLobby == true and s.owner == true end
+  -- true in a lobby the player hosts but did not make: the host left, and it became theirs. Nothing of theirs is played there
+  -- before they say so.
+  function LOBBY.inherited() return LOBBY.isOwner() and otherHost end
 
   -- The host's authoring document (a peer reads it here), or nil while the host has published none.
   function LOBBY.doc()
@@ -68,6 +73,14 @@ do
     recompute()
     local n = 0
     for _ in pairs(newSet) do n = n + 1 end
+    return n
+  end
+
+  -- How many of them belong to a kind ("teams").
+  function LOBBY.newIn(kind)
+    recompute()
+    local n = 0
+    for _, c in ipairs(newList) do if c.kind == kind then n = n + 1 end end
     return n
   end
 
@@ -145,16 +158,21 @@ do
   function LOBBY.poll()
     local ok, r = ST.call("lobby")
     if not ok or type(r) ~= "table" then return false end
-    local wasIn = s.inLobby
+    local wasIn, wasOwner, known = s.inLobby, s.owner == true, polled
     r.localActive = ST.isActive()
-    s = r
+    s, polled = r, true
     if not s.inLobby then
       if wasIn then
-        prevHash, prevDoc, baseline, newFor = nil, nil, nil, nil
+        prevHash, prevDoc, baseline, newFor, otherHost = nil, nil, nil, nil, false
         U.emit("lobby.left")
       end
       return true
     end
+    for _, m in ipairs(type(s.members) == "table" and s.members or {}) do
+      if type(m) == "table" and m.owner == true and m.self ~= true then otherHost = true end
+    end
+    if not known and not s.localActive then otherHost = true end
+    if wasIn and not wasOwner and LOBBY.inherited() then U.emit("lobby.inherited") end
     local hash = type(s.hash16) == "string" and s.hash16 or ""
     if not wasIn then
       prevHash, prevDoc = hash, s.doc and U.copy(s.doc) or nil
