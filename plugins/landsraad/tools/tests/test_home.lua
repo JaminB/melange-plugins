@@ -237,4 +237,17 @@ do
   H.noErrors(mock, "added")
 end
 
+-- 11. without the Mentat mod the buttons for a computer player say what is missing
+do
+  local _, mock, ns = H.load(function(w, m) base(w, m) m.rules.noBrain = true end)
+  mock.hotkey("F8") mock.frames(15)
+  check(H.press(mock, "home.versus") and #mock.rules.started == 0, "nothing starts")
+  mock.frames(3)
+  check(H.drawn(mock, "Mentat mod, switched on"), "and the reason is said")
+  ns.ST.PLAY.useMatch() mock.frames(15)
+  H.press(mock, "home.add") mock.frames(3)
+  check(#ns.ST.ROSTER.ai(ns.ST.doc()) == 0 and H.drawn(mock, "Mentat mod, switched on"), "the same for + Computer player")
+  H.noErrors(mock, "no brain")
+end
+
 H.finish("test_home")

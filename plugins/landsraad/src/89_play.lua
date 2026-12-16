@@ -218,7 +218,9 @@ do
     if ST.readonly() or started then return false end
     local R = ST.ROSTER
     if not R.ready() then
-      ST.setStatus("error", R.refusal() or "Computer players need the Mentat mod, switched on.")
+      local why = R.refusal() or "Computer players need the Mentat mod, switched on."
+      ST.setStatus("error", why)
+      U.emit("toast", {id = "no-versus", kind = "error", life = 7000, text = why})
       return false
     end
     if not R.duel() then return false end

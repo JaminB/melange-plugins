@@ -10207,7 +10207,9 @@ do
     if ST.readonly() or started then return false end
     local R = ST.ROSTER
     if not R.ready() then
-      ST.setStatus("error", R.refusal() or "Computer players need the Mentat mod, switched on.")
+      local why = R.refusal() or "Computer players need the Mentat mod, switched on."
+      ST.setStatus("error", why)
+      U.emit("toast", {id = "no-versus", kind = "error", life = 7000, text = why})
       return false
     end
     if not R.duel() then return false end
@@ -10944,7 +10946,7 @@ do
       return
     end
     if R.visible() then
-      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 19 * s, icon = "add", enabled = R.ready()}) then
+      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 19 * s, icon = "add"}) then
         local w = TEAMS.common(doc)
         R.add{worms = w and w > 0 and w or nil}
       end
@@ -10989,7 +10991,7 @@ do
     local x = px + 862 * s
     if R.visible() then
       if W.button("home.versus", x - 250 * s, py + 14 * s, x, py + 58 * s, "Me against a computer",
-        {size = 18 * s, enabled = not busy and R.ready()}) then PLAY.versus() end
+        {size = 18 * s, enabled = not busy}) then PLAY.versus() end
       x = x - 258 * s
     end
     local l = PLAY.last()
