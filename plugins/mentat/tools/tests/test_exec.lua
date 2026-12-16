@@ -934,6 +934,31 @@ do
   check(r.fired and r.weapon == "kWeaponBazooka" and r.asked.weapon == "kWeaponGrenade" and r.reason == "fallback_shot" and #g.seeks == 2,
     "the second place: " .. tostring(r.reason) .. " " .. #g.seeks)
 
+  -- a walk that ends off its mark loses the shot: one search there and then the next try, for a blow too. The planner's own retry
+  -- after a walk (any target, then the same walk again) is for computer teams, and takes none of a phone's time
+  for _, item in ipairs{"kWeaponFirePunch", "kWeaponGrenade"} do
+    g = phone()
+    g.options = {{name = item, key = item:sub(8), ammo = -1, targets = {0}}}
+    local asks = {}
+    g.plans = {function(o)
+      asks[#asks + 1] = {stance = o.force.stance, target = o.force.target, weapon = o.force.weapon, x = g.me.pos.x, tick = g.tick}
+      if g.me.pos.x < 80 then return {kind = "skip", ranked = {}} end
+      return attack{item = o.force.weapon}
+    end}
+    g.seek = function(o, n)
+      if n == 1 then return {item = o.weapon, slot = 0, stance = placeAt(2), step = "order", how = "clear", why = "reach"} end
+      if n == 2 then return {item = o.weapon, slot = 0, stance = placeAt(5, {from = 2, path = {3, 4, 5}, kinds = {"walk", "walk", "walk"}}),
+        step = "order", how = "clear", why = "reach"} end
+    end
+    order(g, item)
+    g.ok("one retry, " .. item)
+    r = result(g)
+    -- (this mock game has no numbers for a blow, so only the grenade is let go)
+    check((r.fired and r.weapon == item and r.reason == "ok" and #g.seeks == 2) or item == "kWeaponFirePunch", item .. " after the second walk: " .. tostring(r.reason))
+    check(#asks == 2 and asks[1].x < 80 and asks[2].x > 80, item .. ": one look at each place, not " .. #asks)
+    for _, a in ipairs(asks) do check(a.stance == "here" and a.target == 0 and a.weapon == item, item .. ": only what was ordered") end
+  end
+
   -- a wall on the way to the shot: the search goes on from where the worm is, and a shot from there is taken
   g = phone()
   g.wall = true

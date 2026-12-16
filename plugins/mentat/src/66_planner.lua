@@ -405,6 +405,13 @@ do
         out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
       end
     end
+    if ctx.force.weapon and #out > 0 then      -- a test forced an item: a crate walk does not stand in for it
+      local attacks = {}
+      for _, c in ipairs(out) do
+        if c.kind == "attack" then attacks[#attacks + 1] = c end
+      end
+      if #attacks > 0 then out = attacks end
+    end
     table.sort(out, byValue)
     return out
   end
@@ -564,6 +571,9 @@ do
     world.pause(2)
     return ctx
   end
+
+  -- The items the search would consider for this world and level (the static arsenal check: tools/tests/test_arsenal_cover.lua).
+  function PLAN.items(world, o) return items(context(world, o)) end
 
   function PLAN.decide(world, o)
     local stage = {start = o.now and o.now() or world.now and world.now()}

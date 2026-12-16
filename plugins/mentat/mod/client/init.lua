@@ -3890,7 +3890,8 @@ do
     else
       v = (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
     end
-    return (forced(ctx, item) or ctx.force and ctx.force.order) and math.max(v, 1) or v
+    if ctx.force and ctx.force.order then return math.max(v, 1) end    -- a player's order: every way to it is looked at
+    return forced(ctx, item) and math.max(v, 1) + FORCED or v
   end
 
   -- The ground round a worm: eight points 20 units away (full damage there, and the push goes the other way), looked up once.
@@ -4645,6 +4646,13 @@ do
         out[#out + 1] = {kind = "move", stance = s, score = s.worth, value = s.worth, order = 1e6 + s.index}
       end
     end
+    if ctx.force.weapon and #out > 0 then      -- a test forced an item: a crate walk does not stand in for it
+      local attacks = {}
+      for _, c in ipairs(out) do
+        if c.kind == "attack" then attacks[#attacks + 1] = c end
+      end
+      if #attacks > 0 then out = attacks end
+    end
     table.sort(out, byValue)
     return out
   end
@@ -4804,6 +4812,9 @@ do
     world.pause(2)
     return ctx
   end
+
+  -- The items the search would consider for this world and level (the static arsenal check: tools/tests/test_arsenal_cover.lua).
+  function PLAN.items(world, o) return items(context(world, o)) end
 
   function PLAN.decide(world, o)
     local stage = {start = o.now and o.now() or world.now and world.now()}
@@ -7087,8 +7098,34 @@ do
         return true
       end
       gap(T)
-      plan = again(T, plan)                    -- a worm never stands quite where it was meant to
-      if not plan then return nil, "no shot from here" end
+      local first = plan
+      plan = again(T, first)                   -- a worm never stands quite where it was meant to
+      local W = PHYS.weapon(first.item)
+      if not plan and W and (W.class == "sentry" or W.class == "melee" or T.spec.force.weapon) then
+        -- a sentry gun needs level ground in five places ahead and a melee blow an enemy in reach: a landing a few units off its mark can lose both. Any target
+        -- will do, and a second try at the mark; the game still decides where the gun stands. (A test that forces an item gets the same
+        -- for every item: a walk that ended a few units off its node must not use the turn up.)
+        plan = again(T, first, true)
+        if not plan then
+          local left = (wum.game.match() or {}).turnMsLeft or 0
+          EXEC.go(T, st, ms() + math.max(0, left - 8000))
+          EXEC.wait(5000, function() return still(T) end)
+          gap(T)
+          plan = again(T, first) or again(T, first, true)
+        end
+      end
+      if not plan then
+        local me, near = EXEC.me(T), nil
+        for _, w in ipairs(wum.game.worms() or {}) do
+          if w.alive and w.team ~= T.team then
+            local d = PHYS.dist(w.pos, me.pos)
+            if not near or d < near.d then near = {d = d, slot = w.slot, dy = w.pos.y - me.pos.y} end
+          end
+        end
+        U.log("info", string.format("no shot from here: worm at %.0f %.0f %.0f, nearest enemy %s", me.pos.x, me.pos.y, me.pos.z,
+          near and string.format("w%s %.0f away (dy %.0f)", tostring(near.slot), near.d, near.dy) or "-"))
+        return nil, "no shot from here"
+      end
     end
     local before = {ammo = ammoNow(T, plan.item), kinds = kinds()}
     local ok, why = EXEC.take(T, plan.item)

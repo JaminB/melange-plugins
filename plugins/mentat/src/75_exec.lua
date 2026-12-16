@@ -393,8 +393,34 @@ do
         return true
       end
       gap(T)
-      plan = again(T, plan)                    -- a worm never stands quite where it was meant to
-      if not plan then return nil, "no shot from here" end
+      local first = plan
+      plan = again(T, first)                   -- a worm never stands quite where it was meant to
+      local W = PHYS.weapon(first.item)
+      if not plan and W and (W.class == "sentry" or W.class == "melee" or T.spec.force.weapon) then
+        -- a sentry gun needs level ground in five places ahead and a melee blow an enemy in reach: a landing a few units off its mark can lose both. Any target
+        -- will do, and a second try at the mark; the game still decides where the gun stands. (A test that forces an item gets the same
+        -- for every item: a walk that ended a few units off its node must not use the turn up.)
+        plan = again(T, first, true)
+        if not plan then
+          local left = (wum.game.match() or {}).turnMsLeft or 0
+          EXEC.go(T, st, ms() + math.max(0, left - 8000))
+          EXEC.wait(5000, function() return still(T) end)
+          gap(T)
+          plan = again(T, first) or again(T, first, true)
+        end
+      end
+      if not plan then
+        local me, near = EXEC.me(T), nil
+        for _, w in ipairs(wum.game.worms() or {}) do
+          if w.alive and w.team ~= T.team then
+            local d = PHYS.dist(w.pos, me.pos)
+            if not near or d < near.d then near = {d = d, slot = w.slot, dy = w.pos.y - me.pos.y} end
+          end
+        end
+        U.log("info", string.format("no shot from here: worm at %.0f %.0f %.0f, nearest enemy %s", me.pos.x, me.pos.y, me.pos.z,
+          near and string.format("w%s %.0f away (dy %.0f)", tostring(near.slot), near.d, near.dy) or "-"))
+        return nil, "no shot from here"
+      end
     end
     local before = {ammo = ammoNow(T, plan.item), kinds = kinds()}
     local ok, why = EXEC.take(T, plan.item)
