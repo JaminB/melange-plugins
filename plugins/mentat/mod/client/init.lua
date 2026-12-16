@@ -9528,9 +9528,10 @@ do
       if low and hit.y < low then return "fall" end
     end
   end
-  -- Whether a worm that sets foot that way slides down a steep shore into the sea.
-  local function slides(w, heading, water)
-    for _, len in ipairs{10, 20, 30, 45} do
+  -- Whether a worm that sets foot `foot` units that way slides down a steep shore into the sea: steep there already, and all the
+  -- way down. (A cliff some steps further on is no reason not to set out.)
+  local function slides(w, heading, water, foot)
+    for _, len in ipairs{foot, 10, 20, 30, 45} do
       local h = depth(w.pos.x + math.sin(heading) * len, w.pos.y, w.pos.z + math.cos(heading) * len)
       if not h or w.pos.y - h < water + 4 then return true end
       if h < 0.8 * len then return false end
@@ -9542,7 +9543,7 @@ do
     local water = (wum.game.match() or {}).waterLevel or -1e9
     if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
       for k = 0, 7 do
-        if slides(w, k * math.pi / 4, water) then return nil, "sea" end
+        if slides(w, k * math.pi / 4, water, 4) then return nil, "sea" end
       end
       for k = 0, 7 do
         local bad, dmg = perilAt(w, k * math.pi / 4, 9, water, low)
@@ -9558,7 +9559,7 @@ do
       ticks = 5
     end
     local bad, dmg = ahead(ticks, 0)
-    if not bad and slides(w, heading, water) then bad = "sea" end
+    if not bad and slides(w, heading, water, ticks * SPEED + 1) then bad = "sea" end
     if bad then return nil, bad, dmg end
     return ticks
   end
@@ -9675,6 +9676,18 @@ do
     return {x = hit.x, y = hit.y, z = hit.z, t = hit.t, damage = EXEC.fallDamage(a.vy + G * hit.t)}
   end
 
+  -- Whether a jump up a ledge has room for the worm's width: the arc is a line, and a worm whose side meets the lip falls back
+  -- (measured on Helter Skelter: 3 such jumps and 4 good ones, arcs 6 units to the left and right of the middle one).
+  function EXEC.hopFits(kind, pos, yaw, land)
+    if land.y - pos.y < 20 then return true end
+    for _, s in ipairs{-6, 6} do
+      local p = {x = pos.x + math.cos(yaw) * s, y = pos.y, z = pos.z - math.sin(yaw) * s}
+      local side = EXEC.hopLanding(kind, p, yaw)
+      if side and flat(side, pos) > 12 and (math.abs(side.y - land.y) > 5 or flat(side, land) > 18) then return false end
+    end
+    return true
+  end
+
   local function hop(T, kind, to, cell)
     local m = T.lv.movement
     if (kind == "jump" and not m.jump) or (kind == "backflip" and not m.backflip) then return false, "allowance" end
@@ -9690,6 +9703,7 @@ do
       if not T.forceArc then          -- (a test can ask for the hop anyway, to see where it really goes)
         if not land then return false, "arc" end
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
+        if T.careful and not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
         if T.careful and mined(w.pos, land) then return false, "mine" end
       end

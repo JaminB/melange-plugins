@@ -753,11 +753,13 @@ do
 
   -- a steep shore beside it: the first step of a retreat goes it knows not where, and two ticks of it can be a slide into the sea.
   -- It stays. Nor does a walk start there, and the shot is made from where it stands
-  for _, walk in ipairs{false, true} do
+  -- A plateau whose steep side begins a few steps off is no such shore: the walk sets out
+  for _, c in ipairs{{false, 0}, {true, 0}, {true, 7}} do
+    local walk, flat = c[1], c[2]
     g = phone()
     g.wum.game.match = (function(m) return function() local r = m() if r then r.waterLevel = 0 end return r end end)(g.wum.game.match)
     g.wum.game.landRay = function(x, y, z, _, y2)
-      local h = 50 - math.max(0, math.abs(z) - 3) * 1.2
+      local h = 50 - math.max(0, math.abs(z) - flat) * 1.2
       return h > -40 and (y - h) / (y - y2) or nil
     end
     g.plans = {attack{retreat = {id = "r", kind = "walk", pos = {x = 300, y = 50, z = 0}}}}
@@ -768,7 +770,7 @@ do
     g.call("answer", {turn = turn, level = 6})
     g.frame(2500)
     g.ok("a steep shore")
-    check(find(g, "fire") and not find(g, "hold") and result(g).fired, "no blind step on a steep shore" .. (walk and ", walk" or ", retreat"))
+    check(find(g, "fire") and (find(g, "hold") ~= nil) == (flat > 0) and result(g).fired, "no blind step on a steep shore" .. (walk and ", walk" or ", retreat"))
   end
 
   -- an answer and no order
@@ -1030,6 +1032,19 @@ do
   g.frame(4500)
   g.ok("a long jump")
   check(g.jumps == 1 and result(g).stops[1], "past its mark, and still there: x " .. g.me.pos.x .. " z " .. g.me.pos.z)
+
+  -- jumps up a ledge as a real map answered them: how far and how high the arc lands in the middle, 6 units to the left and to the right,
+  -- and whether the worm got up there
+  g = phone()
+  for i, j in ipairs{{62, 35, 65, 31, 24, 42, false}, {57, 42, 63, 35, 57, 43, false}, {62, 36, 64, 33, 34, 50, false}, {61, 37, 61, 37, 62, 37, true},
+    {64, 34, 65, 31, 6, 1, true}, {59, 40, 59, 40, 59, 40, true}, {77, 8, 77, 8, 77, 8, true}} do
+    g.wum.game.sweep = function(p)
+      local k = p.x < -1 and 5 or p.x > 1 and 3 or 1
+      return {x = 0, y = 50 + j[k + 1], z = j[k], t = 900}
+    end
+    local fits = g.ns.EXEC.hopFits("jump", {x = 0, y = 50, z = 0}, 0, {x = 0, y = 50 + j[2], z = j[1]})
+    check(fits == j[7], "jump " .. i .. " up a ledge: " .. tostring(fits))
+  end
 
   -- a ledge: the ground beside it is a small drop, but a worm that walks off flies on, over the deep end. A drop of 140 units does
   -- not hurt, but the way goes on up here, so the worm does not take it
