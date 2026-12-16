@@ -208,6 +208,12 @@ do
   for _, id in ipairs{"home.match", "home.rules", "home.add", "home.person", "home.more", "home.start", "home.versus", "shell.gear", "home.r1", "home.map"} do
     check(seen[id], "Tab reaches " .. id)
   end
+  ns.SHELL.kit.focus("home.r1")
+  key(mock, "RETURN")
+  check(ns.SHELL.tab == "team", "Enter on a row opens the team")
+  mock.frames(12)
+  key(mock, "ESCAPE")
+  mock.frames(12)
   ns.SHELL.kit.focus("home.rules")
   key(mock, "RETURN")
   check(ns.SHELL.tab == "rules", "Enter presses what the ring is on")
@@ -217,6 +223,20 @@ do
   key(mock, "ESCAPE")
   check(not ns.SHELL.isOpen(), "and then out")
   H.noErrors(mock, "keys")
+end
+
+-- 9b. no mouse cursor (the game's demo plays behind the menus): the keys still work
+do
+  local _, mock, ns = H.load(base)
+  ns.ST.PLAY.useMatch()
+  mock.hotkey("F8") mock.frames(15)
+  mock.cursorPos = nil
+  mock.frames(5)
+  check(ns.W.mx == nil, "no cursor")
+  key(mock, "DOWN")
+  check(ns.SHELL.kit.at() == "home.start", "the ring shows: " .. tostring(ns.SHELL.kit.at()))
+  key(mock, "RETURN")
+  check(#mock.rules.started == 1, "and Enter starts")
 end
 
 -- 10. what is added shows at once with the way back; everybody on one side cannot start

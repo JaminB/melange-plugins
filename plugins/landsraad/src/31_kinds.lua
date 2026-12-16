@@ -9,6 +9,11 @@ do
   local FIRST = {Standard = 1, Pro = 2, Beginner = 3}
   local INTERNAL = {ranked = true, multidestruction = true, quickgame = true, quickgamedemo = true}
 
+  -- the game's own styles come without a title a player would read
+  local STYLE = {Bng = "Bazooka and grenade", Allaction = "All action", Rootnshoot = "Rope and shoot", MegaPower = "Mega power",
+    HolyGrail = "Holy grail", Thekitchensink = "The kitchen sink", MultiDestruction = "Multi destruction", QuickGame = "Quick game",
+    QuickGameDemo = "Quick game, demo"}
+
   local function words(s)
     local out = {}
     for w in tostring(s):gmatch("%S+") do out[#out + 1] = w end
@@ -62,6 +67,7 @@ do
       k.versions = {}
       for i, m in ipairs(k.modes) do
         local label = tostring(m.title or m.id)
+        if k.vanilla then label = STYLE[label] or label end
         if not k.vanilla then
           label = label:sub(#k.title + 1):match("^%s*(.-)%s*$")
           if label == "" then label = "Original" end

@@ -984,6 +984,11 @@ do
   local FIRST = {Standard = 1, Pro = 2, Beginner = 3}
   local INTERNAL = {ranked = true, multidestruction = true, quickgame = true, quickgamedemo = true}
 
+  -- the game's own styles come without a title a player would read
+  local STYLE = {Bng = "Bazooka and grenade", Allaction = "All action", Rootnshoot = "Rope and shoot", MegaPower = "Mega power",
+    HolyGrail = "Holy grail", Thekitchensink = "The kitchen sink", MultiDestruction = "Multi destruction", QuickGame = "Quick game",
+    QuickGameDemo = "Quick game, demo"}
+
   local function words(s)
     local out = {}
     for w in tostring(s):gmatch("%S+") do out[#out + 1] = w end
@@ -1037,6 +1042,7 @@ do
       k.versions = {}
       for i, m in ipairs(k.modes) do
         local label = tostring(m.title or m.id)
+        if k.vanilla then label = STYLE[label] or label end
         if not k.vanilla then
           label = label:sub(#k.title + 1):match("^%s*(.-)%s*$")
           if label == "" then label = "Original" end
@@ -3321,7 +3327,8 @@ do
 
   function W.region(id, x0, y0, x1, y1, cursor)
     local got = region(id, x0, y0, x1, y1, cursor)
-    if got and not skip and cursor ~= "arrow" and SHELL.isOpen and SHELL.isOpen() then
+    -- (no cursor, as while the game's demo plays behind the menus: nothing to click, but the keys still work)
+    if (got or (W.mx == nil and W.active and x1 > x0 and y1 > y0)) and not skip and cursor ~= "arrow" and SHELL.isOpen and SHELL.isOpen() then
       if not spots[id] then order[#order + 1] = id end
       spots[id] = {id = id, x0 = x0, y0 = y0, x1 = x1, y1 = y1}
     end
@@ -10590,7 +10597,7 @@ do
     local w = SKIN.measure(up, size, "display")
     local room = math.max(200 * s, 362 * s - vw)
     if w > room then
-      size = math.max(22 * s, size * room / w)
+      size = math.max(20 * s, size * room / w * 0.96)
       w = math.min(SKIN.measure(up, size, "display"), room)
     end
     SKIN.text(x + 20 * s, y + 122 * s, up, size, C.title, {kind = "display", vcenter = 42 * s, maxWidth = room + s})
@@ -10946,7 +10953,7 @@ do
       return
     end
     if R.visible() then
-      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 19 * s, icon = "add"}) then
+      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
         local w = TEAMS.common(doc)
         R.add{worms = w and w > 0 and w or nil}
       end

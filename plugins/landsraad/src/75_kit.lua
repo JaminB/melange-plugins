@@ -28,7 +28,8 @@ do
 
   function W.region(id, x0, y0, x1, y1, cursor)
     local got = region(id, x0, y0, x1, y1, cursor)
-    if got and not skip and cursor ~= "arrow" and SHELL.isOpen and SHELL.isOpen() then
+    -- (no cursor, as while the game's demo plays behind the menus: nothing to click, but the keys still work)
+    if (got or (W.mx == nil and W.active and x1 > x0 and y1 > y0)) and not skip and cursor ~= "arrow" and SHELL.isOpen and SHELL.isOpen() then
       if not spots[id] then order[#order + 1] = id end
       spots[id] = {id = id, x0 = x0, y0 = y0, x1 = x1, y1 = y1}
     end

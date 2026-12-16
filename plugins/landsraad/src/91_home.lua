@@ -102,7 +102,7 @@ do
     local w = SKIN.measure(up, size, "display")
     local room = math.max(200 * s, 362 * s - vw)
     if w > room then
-      size = math.max(22 * s, size * room / w)
+      size = math.max(20 * s, size * room / w * 0.96)
       w = math.min(SKIN.measure(up, size, "display"), room)
     end
     SKIN.text(x + 20 * s, y + 122 * s, up, size, C.title, {kind = "display", vcenter = 42 * s, maxWidth = room + s})
@@ -458,7 +458,7 @@ do
       return
     end
     if R.visible() then
-      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 19 * s, icon = "add"}) then
+      if W.button("home.add", x + 16 * s, b0, x + 252 * s, b1, "Computer player", {size = 17.5 * s, icon = "add"}) then
         local w = TEAMS.common(doc)
         R.add{worms = w and w > 0 and w or nil}
       end
