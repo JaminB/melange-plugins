@@ -8115,6 +8115,30 @@ do
     return out
   end
 
+  -- "Play my own team from my phone": the index of the entry that stands for the first of the players' teams of a local game
+  -- (`seat` without an owner: it adds no team), or nil.
+  function R.ownSeat(doc)
+    local t = type(doc) == "table" and doc.teams
+    for i, a in ipairs(type(t) == "table" and type(t.ai) == "table" and t.ai or {}) do
+      if a.seat and a.owner == nil and R.isPhone(a) then return i end
+    end
+    return nil
+  end
+
+  local function hasPhone(doc) return R.ownSeat(doc) ~= nil or #phones(doc) > 0 end
+
+  -- The mode's one clock per team for the whole match, in ms, or nil: it runs while a phone's player plans.
+  local CLOCK = "teamClockMs"
+  function R.teamClock(doc)
+    local m = type(doc) == "table" and ST.mode(doc.mode)
+    local s = nil
+    for _, d in ipairs(m and m.settings or {}) do if d.key == CLOCK then s = d end end
+    if not s then return nil end
+    local own = type(doc.mods) == "table" and type(doc.mods[m.mod]) == "table" and doc.mods[m.mod][CLOCK]
+    local v = U.num(own) or U.num(s.default)
+    return v and v > 0 and v or nil, m.title or "This mode"
+  end
+
   local function phoneName(ai)
     local used = {}
     for _, a in ipairs(ai or {}) do used[a.name] = true end
@@ -8135,7 +8159,7 @@ do
 
   -- Gives the document nd the turn a Phone player needs. Returns what to tell the player, or nil when nothing changed.
   function R.phoneTurn(nd)
-    if #phones(nd) == 0 then return nil end
+    if not hasPhone(nd) then return nil end
     local m = ST.mode(nd.mode)
     local locked = m and type(m.lock) == "table" and m.lock.TurnTime
     if locked then
@@ -8154,6 +8178,13 @@ do
 
   local function tellTurn(text)
     if text then U.emit("toast", {id = "phone-turn", kind = "info", life = 9000, text = text}) end
+  end
+
+  -- A phone's team plays only by these rules, and the switch is off again after every start of the game: setting one up
+  -- turns it on.
+  local function useRules()
+    if ST.isActive() or not ST.setActive(true) then return end
+    U.emit("toast", {id = "phone-rules", kind = "info", life = 9000, text = "\"Use these rules\" is now on: without it the phone has no team."})
   end
 
   -- Random becomes one of the listed personas, one no other Mentat of the roster has while there is one.
@@ -8334,10 +8365,13 @@ do
   -- nobody. A Phone player stays its player's, in a lobby and out of one (the draft is often set up before the lobby is):
   -- it is their phone, so it waits for them (the core holds an online start until they are in the lobby, and offline the
   -- owner is not looked at). Returns the names of those that moved because their owner left.
+  -- "Play my own team from my phone" is for local games: in a lobby that goes by who joined from a phone.
   function R.adopt(t)
     local moved = {}
-    if type(t.ai) ~= "table" then return moved end
+    if type(t) ~= "table" or type(t.ai) ~= "table" then return moved end
     local humans, online = R.humans()
+    local seat = online and R.ownSeat{teams = t}
+    if seat then table.remove(t.ai, seat) end
     local here = {}
     for _, h in ipairs(humans) do here[h.ref] = true end
     local mine = online and R.myKey() or nil
@@ -8429,6 +8463,55 @@ do
     local told = R.isPhone(e) and R.phoneTurn(nd) or nil
     local ok, code = commit(nd, (R.isPhone(e) and "Phone player " or "Mentat ") .. e.name)
     if ok then tellTurn(told) end
+    if ok and R.isPhone(e) then useRules() end
+    return ok, code
+  end
+
+  -- Why the player's own team cannot be played from a phone here, or nil.
+  function R.ownRefusal()
+    if not R.phoneReady() then return "Playing from a phone needs a newer Mentat plugin, switched on" end
+    local _, online = R.humans()
+    if online then return "In a lobby, host or join from the phone to play your own team there" end
+    return nil
+  end
+
+  -- "Play my own team from my phone", on or off. One phone plays one team, so a Phone player of this PC gives way to it.
+  function R.setOwn(on)
+    if ST.readonly() then return false, "readonly" end
+    local nd, t = begin()
+    local was = R.ownSeat(nd)
+    if not on then
+      if not was then return true end
+      table.remove(t.ai, was)
+      if #t.ai == 0 then t.ai = nil end
+      return commit(nd, "Own team from the phone")
+    end
+    if was then
+      useRules()
+      return true
+    end
+    local why = R.ownRefusal()
+    if why then return refuse(why) end
+    t.ai = type(t.ai) == "table" and t.ai or {}
+    local teams = loadSides(t, (R.humans()))
+    for i = #t.ai, 1, -1 do
+      if R.isPhone(t.ai[i]) and not t.ai[i].owner then
+        table.remove(t.ai, i)
+        for j = #teams, 1, -1 do
+          if teams[j].ai == i then table.remove(teams, j) elseif teams[j].ai and teams[j].ai > i then teams[j].ai = teams[j].ai - 1 end
+        end
+      end
+    end
+    storeSides(t, teams)
+    local e = R.entry({persona = PHONE}, t.ai)
+    e.seat = true
+    t.ai[#t.ai + 1] = e
+    local told = R.phoneTurn(nd)
+    local ok, code = commit(nd, "Own team from the phone")
+    if ok then
+      tellTurn(told)
+      useRules()
+    end
     return ok, code
   end
 
@@ -8484,7 +8567,7 @@ do
   function R.clear()
     if ST.readonly() then return false, "readonly" end
     local nd, t = begin()
-    t.ai, t.sides, t.max, t.takeover = nil, nil, nil, nil
+    t.ai, t.sides, t.max, t.takeover = nil, nil, nil, nil   -- the phone's teams too: without Mentat nothing plays them
     return commit(nd, "Mentats removed")
   end
 
@@ -8774,6 +8857,60 @@ do
     published = nil
   end
 
+  ---------------------------------------------------------------- a local game with a phone
+
+  -- The teams the last local match got from the game's own set-up (learned when it starts; the set-up screens cannot be
+  -- read), when that is not what "Players' teams" says. nil: not known, or it fits.
+  local brought = nil
+  function R.mismatch() return brought ~= R.offlineHumans() and brought or nil end
+
+  local function teamsText(n) return n .. (n == 1 and " team" or " teams") end
+  function R.mismatchText()
+    local n = R.mismatch()
+    if not n then return nil end
+    return string.format("Your last local match got %s from the game's own set-up, but Players' teams says %d. %s", teamsText(n), R.offlineHumans(),
+      n > R.offlineHumans() and "Take the extra one out there, or change it here." or "Change it here.")
+  end
+
+  -- "Use these rules" is off and a team is meant for a phone: what to say, or nil.
+  function R.rulesOff(doc)
+    if ST.readonly() or not hasPhone(doc) or ST.isActive() then return nil end
+    return "\"Use these rules\" is OFF, so nothing plays from the phone. Turn it on below."
+  end
+
+  local inMatch, reminded = false, false
+  function R.watchLocal()
+    local now = LOBBY.inMatch()
+    if not now then
+      inMatch = false
+      -- the game starts with the switch off and the draft of last time: said once, while there is time to do something
+      if not reminded and not LOBBY.inLobby() and R.ready() then
+        reminded = true
+        if R.rulesOff(ST.doc()) then
+          U.emit("toast", {id = "phone-rules", kind = "info", life = 15000, text = "A team is set up to play from your phone, but \"Use these rules\" is off.",
+            actions = {{"Turn it on", function() ST.setActive(true) end}}})
+        end
+      end
+      return
+    end
+    if inMatch or LOBBY.inLobby() then return end
+    local ok, m, _, source = ST.call("match")
+    if not ok or type(m) ~= "table" or source ~= "draft" then
+      inMatch = true
+      return
+    end
+    local okT, teams = pcall(wum.game.teams)
+    if not okT or type(teams) ~= "table" or #teams == 0 then return end   -- still loading: asked again
+    inMatch = true
+    if not R.has(m.teams) then return end
+    local n = #teams - #R.ai(m)
+    if n < 1 then return end
+    brought = n
+    local text = hasPhone(m) and R.mismatchText()
+    if text then U.emit("toast", {id = "phone-teams", kind = "info", life = 10000, text = text}) end
+  end
+  wum.timers.every(0.5, U.guard("roster.local", R.watchLocal))
+
   U.on("lobby.left", function()
     forget()
     TEAMS.offlineCheck()
@@ -8840,6 +8977,17 @@ do
     local out = {}
     local t = type(doc) == "table" and doc.teams
     if not (R.visible() and R.has(t)) then return out end
+    out[#out + 1] = R.rulesOff(doc)
+    local clock, mode = R.teamClock(doc)
+    if clock and hasPhone(doc) then
+      out[#out + 1] = string.format("%s gives each team %s for the whole match, and it runs while you plan on the phone: one turn can use it up. Pick another mode.",
+        mode, seconds(clock))
+    end
+    if not LOBBY.inLobby() then out[#out + 1] = R.mismatchText() end
+    if R.ownSeat(doc) then
+      out[#out + 1] = "The first team of the game's own set-up is played from the phone. On this PC, open Connect phone in Melange and scan the code."
+      if #phones(doc) > 0 then out[#out + 1] = "One phone plays one team: take the Phone player out, or turn this off." end
+    end
     out[#out + 1] = R.turnShare(doc)
     local teams, groups = R.teams(doc)
     if #teams > 1 and #groups < 2 then out[#out + 1] = "Every team is on one side: a match needs two." end
@@ -8868,7 +9016,7 @@ do
       out[#out + 1] = "Phone: on " .. where .. ", open Connect phone in Melange and scan the code."
       if seen[k] > 1 then out[#out + 1] = string.format("The %d Phone players on %s share one phone: pass it round.", seen[k], where) end
     end
-    if #owners > 0 then
+    if #owners > 0 or R.ownSeat(doc) then
       local turn = ST.fieldState("TurnTime").value
       if turn == PHONE_TURN then
         out[#out + 1] = "Turn time is " .. seconds(PHONE_TURN) .. " for Phone players."
@@ -9153,6 +9301,14 @@ do
     if v ~= nil then R.setSide(who, sideTarget(v)) end
   end
 
+  local function drawOwn(it, x0, y0, x1, y1, sc, ro, doc, idx)
+    stripe(x0, y0, x1, y1, sc, idx)
+    label(it, x0, y0, sc, (x1 - x0) * 0.6)
+    local on = R.ownSeat(doc) ~= nil
+    local v = MODE.segmented(it.id, x1 - 22 * sc, y0 + 8 * sc, y1 - 10 * sc, {{"Off", false}, {"On", true}}, on, on or R.ownRefusal() == nil, sc, (x1 - x0) * 0.4)
+    if v ~= nil and v ~= on then R.setOwn(v) end
+  end
+
   -- "Add a Phone player": offline it is this PC's; in a lobby the host picks whose PC the phone connects to.
   local function drawPhoneAdd(it, x0, y0, x1, y1, sc, ro, doc, idx)
     stripe(x0, y0, x1, y1, sc, idx)
@@ -9219,11 +9375,14 @@ do
       local i = at and at[n] or n
       r{id = "teams.m" .. i, label = a.name, help = R.isPhone(a) and "Phone player" or "Mentat", mentat = a, index = i, draw = drawMentat}
     end
+    if not ro and not online and R.phoneReady() then
+      r{id = "teams.own", label = "Play my own team from my phone", help = "Your first team in the game's set-up. No team is added.", draw = drawOwn}
+    end
     if not ro and R.phoneReady() then
-      r{id = "teams.phone", label = "Phone player", help = "Someone plays a team of their own from their phone.", draw = drawPhoneAdd}
+      r{id = "teams.phone", label = "Phone player", help = online and "Someone plays a team of their own from their phone." or "One more team, played from the phone.", draw = drawPhoneAdd}
     end
     local turn = ST.fieldState("TurnTime")
-    if not ro and #phones(doc) > 0 and not turn.locked and turn.value and turn.value ~= PHONE_TURN then
+    if not ro and hasPhone(doc) and not turn.locked and turn.value and turn.value ~= PHONE_TURN then
       r{id = "teams.phoneturn", label = "Turn time for the Phone player", help = "Now " .. seconds(turn.value) .. ".", draw = drawPhoneTurn}
     end
     if ro then
@@ -9322,6 +9481,9 @@ do
       end
       t.ai = t.ai or {}
       storeSides(t, teams)
+      -- "Play my own team from my phone" is no Mentat of the list: it stays
+      local own = R.ownSeat{teams = {ai = old}}
+      if own then t.ai[#t.ai + 1] = U.copy(old[own]) end
       if #t.ai == 0 then t.ai = nil end
     end
     if type(spec.takeover) == "boolean" then t.takeover = spec.takeover and {on = true, level = 3, afkTurns = 2} or nil end

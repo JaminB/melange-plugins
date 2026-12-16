@@ -7,6 +7,9 @@
 - The preview shows the worms every team gets after the game's limit, and why a start is held.
 - When a player leaves, the Mentats on that PC move to the host and the sides are put right.
 - Phone players: **Add a Phone player** in the Teams tab makes a team that someone plays from their phone, on the PC you pick. It needs a Mentat plugin with phone play. The turn time becomes 120 s, and Landsraad says so.
+- **Play my own team from my phone** (local games): one switch in the Teams tab. Your first team in the game's set-up is played from the phone and no team is added.
+- A Phone player turns "Use these rules" on. The switch is off after every start of the game: with a phone's team set up and the switch off, the menu and the Teams tab say so.
+- The Teams tab warns when a phone's team is set up in a mode with one clock per team for the whole match (Sandworms), and when the last local match got another number of teams from the game's own set-up than Players' teams says.
 - A Phone player whose player is not in the lobby yet stays theirs and waits for them (it no longer moves to the host), and the Teams tab says so.
 - With Melange 0.21 a player who hosts or joins from their phone plays their own team from it: that needs no Phone player here, and adds no team.
 - AI from the host's phone (Melange 0.21): describe the match in the lobby, then use, change, decline or undo the proposal.

@@ -484,4 +484,63 @@ do
   H.noErrors(mock, "seat first")
 end
 
+-- 14. "Play my own team from my phone": no team is added, one phone plays one team, and the rules go on
+do
+  local wum, mock, ns = H.load(base)
+  local R = ns.ST.ROSTER
+  openTab(mock, ns)
+  local function ai() return (ns.ST.doc().teams or {}).ai or {} end
+  check(R.add{persona = "smuggler"} and not wum.rules.isActive(), "a Mentat alone leaves the switch to the player")
+  check(R.add{persona = "companion"} and wum.rules.isActive(), "a Phone player turns the rules on")
+  check(R.setSide({ai = 2}, {human = 1}), "and plays with Team 1")
+  wum.rules.active(false)
+  check(anywhere(mock, "is OFF, so nothing plays from the phone"), "said while they are off")
+  check(R.setOwn(true) and wum.rules.isActive(), "on")
+  check(#ai() == 2 and ai()[1].persona == "smuggler" and ai()[2].seat == true and ai()[2].owner == nil, "the Phone player gave way: " .. dump(ai()))
+  check(ns.ST.doc().teams.sides == nil and wum.rules.validate(ns.ST.doc()) == true, "valid, with no side left over")
+  check(ns.ST.fieldState("TurnTime").value == 120000, "a 120 s turn")
+  check(anywhere(mock, "With 2 teams + 1 Mentat:"), "no team added")
+  check(anywhere(mock, "first team of the game's own set-up is played from the phone"), "said which team")
+  check(not anywhere(mock, "is OFF, so nothing"), "and nothing about the switch")
+  check(R.setOwn(true) and #ai() == 2, "twice is once")
+  local nd = R.apply(ns.ST.doc(), {mentats = {{name = "House X", level = 5}}})
+  check(nd and #nd.teams.ai == 2 and nd.teams.ai[2].seat == true, "the roster tool leaves it alone")
+  check(ns.ST.rebase("sandtide/sandworms", "reset") and anywhere(mock, "gives each team 180 s for the whole match"), "a team clock is warned about")
+  check(ns.ST.rebase("vanilla/FE.Scheme.Standard", "reset") and not anywhere(mock, "for the whole match"), "only there")
+  check(R.setOwn(false) and #ai() == 1 and not ai()[1].seat, "off")
+  check(R.setOwn(true), "on again")
+  lobby(mock, {A, B}, A, A)
+  mock.frames(120)
+  check(#ai() == 1 and not ai()[1].seat, "a lobby takes it out: " .. dump(ai()))
+  check(R.setOwn(true) == false, "and it is for local games")
+  H.noErrors(mock, "own team")
+end
+
+-- 15. the game started again: the draft is there, the switch is off; and what a match got from the game's own set-up
+do
+  local teams = {}
+  local wum, mock, ns = H.load(function(w, m)
+    base(w, m)
+    m.rules.draft.teams = {spawns = "safe", ai = {{name = "Phone", persona = "companion", level = 1, seed = 1, worms = 4, seat = true}, {name = "House X", persona = "smuggler", level = 3, seed = 2, worms = 4}}}
+    w.game.teams = function() return teams end
+  end)
+  local R = ns.ST.ROSTER
+  mock.frames(60)
+  check(H.drawn(mock, "A team is set up to play from your phone"), "reminded once at the menu")
+  local frozen, source = ns.U.copy(ns.ST.doc()), "draft"
+  wum.rules.match = function() return frozen, "hash", source end
+  ns.LOBBY.inMatch = function() return #teams > 0 end
+  source, teams = "phone", {{slot = 0}, {slot = 1}, {slot = 2}, {slot = 3}}
+  R.watchLocal()
+  check(R.mismatch() == nil, "a match started on the phone says nothing about the set-up")
+  teams = {}
+  R.watchLocal()
+  source, teams = "draft", {{slot = 0}, {slot = 1}}
+  R.watchLocal()
+  check(R.mismatch() == 1 and R.mismatchText():find("got 1 team from", 1, true), "one team came, two were expected")
+  R.set("humans", 1)
+  check(R.mismatch() == nil, "put right")
+  H.noErrors(mock, "local")
+end
+
 H.finish("test_roster")
