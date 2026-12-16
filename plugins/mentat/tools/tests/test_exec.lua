@@ -751,6 +751,26 @@ do
   check(find(g, "fire") and find(g, "hold") and g.me.pos.x > 40 and g.me.pos.x <= 91,
     "the retreat stops short of the mine: " .. g.me.pos.x)
 
+  -- a steep shore beside it: the first step of a retreat goes it knows not where, and two ticks of it can be a slide into the sea.
+  -- It stays. Nor does a walk start there, and the shot is made from where it stands
+  for _, walk in ipairs{false, true} do
+    g = phone()
+    g.wum.game.match = (function(m) return function() local r = m() if r then r.waterLevel = 0 end return r end end)(g.wum.game.match)
+    g.wum.game.landRay = function(x, y, z, _, y2)
+      local h = 50 - math.max(0, math.abs(z) - 3) * 1.2
+      return h > -40 and (y - h) / (y - y2) or nil
+    end
+    g.plans = {attack{retreat = {id = "r", kind = "walk", pos = {x = 300, y = 50, z = 0}}}}
+    g.turn(3)
+    g.frame(60)
+    local turn = g.call("state", {}).turn
+    if walk then g.call("order", {turn = turn, stops = {{150, 50, 0}}, weapon = "kWeaponBazooka", target = 0}) end
+    g.call("answer", {turn = turn, level = 6})
+    g.frame(2500)
+    g.ok("a steep shore")
+    check(find(g, "fire") and not find(g, "hold") and result(g).fired, "no blind step on a steep shore" .. (walk and ", walk" or ", retreat"))
+  end
+
   -- an answer and no order
   g = phone()
   g.turn(3)
@@ -1011,21 +1031,22 @@ do
   g.ok("a long jump")
   check(g.jumps == 1 and result(g).stops[1], "past its mark, and still there: x " .. g.me.pos.x .. " z " .. g.me.pos.z)
 
-  -- a ledge: the ground beside it is a small drop, but a worm that walks off flies on, over the deep end
+  -- a ledge: the ground beside it is a small drop, but a worm that walks off flies on, over the deep end. A drop of 140 units does
+  -- not hurt, but the way goes on up here, so the worm does not take it
   local function cliff(g, beyond)
     g.wum.game.landRay = function(x, y, z, _, y2)
-      local h = x < 100 and 50 or x < 125 and -10 or beyond
+      local h = x < 100 and 50 or x < 125 and 25 or beyond
       return h and (y - h) / (y - y2) or nil
     end
     g.wum.game.sweep = function(p, v, a, maxMs)
       for t = 0, maxMs, 10 do
         local x, y = p.x + v.x * t, p.y + v.y * t + a.y * t * t / 2
-        local h = x < 100 and 50 or x < 125 and -10 or beyond
+        local h = x < 100 and 50 or x < 125 and 25 or beyond
         if h and y < h then return {x = x, y = h, z = p.z, t = t} end
       end
     end
   end
-  for _, c in ipairs{{-500, "fall"}, {false, "sea"}, {-10}} do
+  for _, c in ipairs{{-500, "fall"}, {false, "sea"}, {-90, "fall"}, {25}} do
     g = phone()
     cliff(g, c[1])
     send(g, {stops = {{240, 50, 0}}, fire = false}, 6)

@@ -78,36 +78,54 @@ do
       EXEC.frame()
     end
   end
-  local function perilAt(w, heading, len, water)
+  -- low: below that the worm has left its way, though the fall costs nothing (a cliff of 140 units does not hurt); nil: no matter
+  local function perilAt(w, heading, len, water, low)
     local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
     local h = depth(x, w.pos.y, z)
     if not h then return "fall" end
     if w.pos.y - h < water + 4 then return "sea" end
     if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
+    if low and w.pos.y - h < low then return "fall" end
     if h > 20 and wum.game.sweep then
       local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
         {x = 0, y = G, z = 0}, 4000)
       if not hit or hit.y < water + 4 then return "sea" end
       local dmg = EXEC.fallDamage(G * hit.t)
       if dmg > 0 then return "fall", dmg end
+      if low and hit.y < low then return "fall" end
     end
   end
+  -- Whether a worm that sets foot that way slides down a steep shore into the sea.
+  local function slides(w, heading, water)
+    for _, len in ipairs{10, 20, 30, 45} do
+      local h = depth(w.pos.x + math.sin(heading) * len, w.pos.y, w.pos.z + math.cos(heading) * len)
+      if not h or w.pos.y - h < water + 4 then return true end
+      if h < 0.8 * len then return false end
+    end
+    return false
+  end
   -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP.
-  local function carefulStep(T, w, heading, ticks)
+  local function carefulStep(T, w, heading, ticks, low)
     local water = (wum.game.match() or {}).waterLevel or -1e9
     if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
       for k = 0, 7 do
-        if perilAt(w, k * math.pi / 4, 9, water) then return 2 end
+        if slides(w, k * math.pi / 4, water) then return nil, "sea" end
+      end
+      for k = 0, 7 do
+        local bad, dmg = perilAt(w, k * math.pi / 4, 9, water, low)
+        if bad and phase() == "retreat" then return nil, bad, dmg end      -- no need to go anywhere: it stays
+        if bad then return 2 end
       end
       return ticks
     end
-    local function ahead(n, off) return perilAt(w, heading + off, n * SPEED + 4, water) end
+    local function ahead(n, off) return perilAt(w, heading + off, n * SPEED + 4, water, low) end
     if ticks > 5 then
       local ok = not ahead(ticks, 0) and not ahead(ticks // 2, 0) and not ahead(ticks, 0.35) and not ahead(ticks, -0.35)
       if ok then return ticks end
       ticks = 5
     end
     local bad, dmg = ahead(ticks, 0)
+    if not bad and slides(w, heading, water) then bad = "sea" end
     if bad then return nil, bad, dmg end
     return ticks
   end
@@ -157,7 +175,8 @@ do
   -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
   -- best of the eight directions there are. Before the first one has shown it, the directions are tried in turn.
   -- One step towards x, z. Returns how far it got, or nil and why.
-  local function stepTo(T, x, z, ticks)
+  -- y: how high the way is there (a careful worm steps off no edge that leads far below both ends).
+  local function stepTo(T, x, z, ticks, y)
     local w = EXEC.me(T)
     local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
     local heading = want
@@ -172,7 +191,7 @@ do
     local bad, dmg
     if T.careful then
       local n
-      n, bad, dmg = carefulStep(T, w, heading, ticks)
+      n, bad, dmg = carefulStep(T, w, heading, ticks, y and math.min(y, w.pos.y) - 30)
       ticks = n or ticks
       w = EXEC.me(T)
     else
@@ -392,7 +411,7 @@ do
           best = d0
           if stuck == 3 then T.camera = nil end
           if stuck > 7 then return "stuck" end
-          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, d0 // SPEED, (untilMs - ms()) // 20)))
+          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, d0 // SPEED, (untilMs - ms()) // 20)), a.y)
           return not moved and why or nil
         end
         local ok, why = hop(T, q.kind, q, cell)
@@ -422,7 +441,7 @@ do
       if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
       if stuck > 7 then return "stuck" end
       local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
-      local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
+      local moved, why = stepTo(T, q.x, q.z, math.floor(ticks), q.y)
       return not moved and why or nil
     end
 
