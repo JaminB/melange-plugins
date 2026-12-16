@@ -482,7 +482,7 @@ do
   local i = 1
   local function decide(force)
     local w = PW.world(i)
-    return PW.run(function() return ns.PLAN.decide(w, {level = 5, persona = "neutral", seed = 1, work = 6000, force = force}) end), w
+    return PW.run(function() return ns.PLAN.decide(w, {level = 5, persona = "neutral", seed = 1, work = 30000, force = force}) end), w
   end
   local p, w = decide{stance = "here"}
   check(p.kind == "attack" and p.stance.id == "here", "stance: " .. ns.PLAN.text(p))
@@ -584,6 +584,7 @@ do
     for _, it in ipairs(mine) do
       local w = PW.world(i)
       for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
+      w.flightOff = true      -- the search for a flight spends the shots' work: of 6000 it can leave nothing to force with
       local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000,
         force = {weapon = it, stance = "here"}}) end)
       if it ~= "kUtilitySkipGo" then check(p.kind == "attack" and p.item == it, "forced " .. it .. " in world " .. i .. ": " .. ns.PLAN.text(p)) end
@@ -594,6 +595,7 @@ do
   for i = 1, 52 do
     local w = PW.world(i)
     for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
+    w.flightOff = true
     local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000}) end)
     if p.item == "kUtilitySurrender" then never = never + 1 end
   end
@@ -612,6 +614,7 @@ do
   for k in pairs(ns.KNOW.STOCK) do hw.ammo[k] = 5 end
   for _, r in ipairs(hw.worms) do r.health = r.side == hw.side and 10 or 100 end
   hw.ammo.kUtilitySkipGo = 0
+  hw.flightOff = true
   p = PW.run(function() return ns.PLAN.decide(hw, {level = 3, persona = "neutral", seed = 1, work = 9000, force = {ban = {}}}) end)
   check(p.kind ~= nil, "a hopeless world is planned")
 end

@@ -7,7 +7,7 @@ local ADAPT, KNOW, LEARN = {}, {}, {}
 local PHYS, BALL, CHAIN, BLAST, SOLVER = {}, {}, {}, {}, {}
 local RAND, NAV, WORLD, MOVE, FAMILY, SCORE, PLAN, THINK = {}, {}, {}, {}, {}, {}, {}, {}
 local TALK, SKILL, EXEC, SEATS, UI, UTIL, WALK = {}, {}, {}, {}, {}, {}, {}
-local CURSOR, REMOTE, TERRAIN = {}, {}, {}
+local CURSOR, ROPE, FLIGHT, REMOTE, TERRAIN = {}, {}, {}, {}, {}
 
 if not (wum and wum.rules and wum.rules.registry) then
   wum.log.warn("Mentat needs Melange 0.21.0 or later; not started")
@@ -21,7 +21,7 @@ if wum._mentatTest then
     PHYS = PHYS, BALL = BALL, CHAIN = CHAIN, BLAST = BLAST, SOLVER = SOLVER,
     RAND = RAND, NAV = NAV, WORLD = WORLD, MOVE = MOVE, FAMILY = FAMILY, SCORE = SCORE, PLAN = PLAN, THINK = THINK,
     TALK = TALK, SKILL = SKILL, EXEC = EXEC, SEATS = SEATS, UI = UI, UTIL = UTIL, WALK = WALK,
-    CURSOR = CURSOR, REMOTE = REMOTE, TERRAIN = TERRAIN}
+    CURSOR = CURSOR, ROPE = ROPE, FLIGHT = FLIGHT, REMOTE = REMOTE, TERRAIN = TERRAIN}
 end
 
 -- ==== mod/client/levels.lua ====
@@ -45,7 +45,7 @@ local LEVELS_DATA = (function()
 --   error       the stock ShotError* value per family, before calibration turns it into a spread: projectile, direct,
 --               directFirst (ShotErrorDirectNonStrafe), strafeScale, strike (world units), memoryGain and memoryRadius
 --               (MemoryImproveAccuracy*), mortarMaxAngle (rad). walker, rope, flight: design, copied from projectile.
---   movement    jump, backflip: hard rules. hopJump, hopFlip: score points for a place reached by a jump / a backflip (calibrated to stock's S3 rates). jumpError, walkBudget (the farthest a route goes, in units: stock's
+--   movement    jump, backflip: hard rules. ropeTaste: score points for a place reached by the rope (negative: the level ropes only for a clearly better place). hopJump, hopFlip: score points for a place reached by a jump / a backflip (calibrated to stock's S3 rates). jumpError, walkBudget (the farthest a route goes, in units: stock's
 --               ReduceMoveScoreFurtherThan only lowers the score of a place beyond it, and stock walks about 350 units on a turn it moves), smallMove
 --               (RandomSmallMoveRange), lateMoveSec (ReduceMoveScoreIfTimeLeftLessThan), reserveSec
 --               (ForbidMoveIfWouldLeaveTimeLessThan), healthCrateBelow, flightLookAhead. fallRisk 0..1: design.
@@ -62,157 +62,157 @@ return {
   { -- level 1
     id = "cpu1", seed = "AIParams.CPU1", fitted = false,
     choice = {
-      temperature = 0.2, styleMargin = 0,
+      temperature = 0.5, styleMargin = 0,
     },
     weights = {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1, wormExchange = 0.05, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 1.5, humans = 0.8,
       explosiveSecondary = 0, explosiveThreat = 0, strikeSecondary = 0, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 1000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      variety = 0.4, crate = 110, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      move = 7, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.3, direct = 0.3, directFirst = 0.05, strafeScale = 0.99, strike = 20, memoryGain = 0.2,
+      projectile = 0.34, fuseScale = 1.3, direct = 0.3, directFirst = 0.05, strafeScale = 0.99, strike = 20, memoryGain = 0.2,
       memoryRadius = 200, walker = 0.3, rope = 0.3, flight = 0.3, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = false, backflip = false, jumpError = 0, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 40,
+      jump = false, backflip = false, jumpError = 0, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 40,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 1,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.75, thinkSpread = 0.49, gapSec = 2, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.25,
     },
     search = {
-      workUnits = 14000, stances = 4, threatCheck = false, strikeDirection = false,
+      workUnits = 3000, stances = 4, threatCheck = false, strikeDirection = false,
     },
-    prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.11, ["fuse/bounce"] = 1.73, hitscan = 2.48, parabolic = 1.38, placed = 0.94, ["walker/flyer"] = 0.38, homing = 2.28, melee = 2.1}, item = {ClusterGrenade = 1.5, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 2
     id = "cpu2", seed = "AIParams.CPU2", fitted = false,
     choice = {
-      temperature = 0.2, styleMargin = 0,
+      temperature = 0.45, styleMargin = 0,
     },
     weights = {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1.5, wormExchange = 0.1, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 1, humans = 1,
       explosiveSecondary = 0.5, explosiveThreat = 1, strikeSecondary = 0.3, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 5000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 280, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 4, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.2, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
+      projectile = 0.34, fuseScale = 0.48, direct = 0.2, directFirst = 0.02, strafeScale = 0.98, strike = 10, memoryGain = 1,
       memoryRadius = 200, walker = 0.2, rope = 0.2, flight = 0.2, mortarMaxAngle = 0.5,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.2, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.2, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 2,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2.05, thinkSpread = 0.43, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = false, unknown = "never", mechanics = 0.4375,
     },
     search = {
-      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = false,
+      workUnits = 3000, stances = 5, threatCheck = false, strikeDirection = false,
     },
-    prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {parabolic = 1.7, ["fuse/bounce"] = 1.6, hitscan = 0.25, ["cursor/strike"] = 2.96, ["walker/flyer"] = 1.48, homing = 2.36, melee = 0.38}, item = {ClusterGrenade = 1.4, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 3
     id = "cpu3", seed = "AIParams.CPU3", fitted = false,
     choice = {
-      temperature = 0.1, styleMargin = 0,
+      temperature = 0.41, styleMargin = 0,
     },
     weights = {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 3, wormExchange = 0.1, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0.5, humans = 1,
       explosiveSecondary = 0.5, explosiveThreat = 1, strikeSecondary = 5, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 20000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 20, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 70, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 5, moveIfNotMoved = 28, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.1, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
+      projectile = 0.21, fuseScale = 0.4, direct = 0.1, directFirst = 0.01, strafeScale = 0.96, strike = 5, memoryGain = 1,
       memoryRadius = 200, walker = 0.1, rope = 0.1, flight = 0.1, mortarMaxAngle = 1,
     },
     movement = {
-      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
+      jump = true, backflip = false, jumpError = 0.1, hopJump = 0, hopFlip = 0, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 30,
       reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 3,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 2, thinkSpread = 0.42, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.625,
     },
     search = {
-      workUnits = 14000, stances = 5, threatCheck = false, strikeDirection = true,
+      workUnits = 3000, stances = 5, threatCheck = false, strikeDirection = true,
     },
-    prior = {family = {}, item = {ClusterGrenade = 1, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.86, hitscan = 0.22, parabolic = 1.7, placed = 0.94, ["walker/flyer"] = 0.7, ["fuse/bounce"] = 1.35, homing = 2.45, melee = 0.38}, item = {ClusterGrenade = 1.5, HomingMissile = 0.9, GasCanister = 1, Prod = 0.3}},
   },
   { -- level 4
     id = "cpu4", seed = "AIParams.CPU4", fitted = false,
     choice = {
-      temperature = 0.2, styleMargin = 0,
+      temperature = 0.28, styleMargin = 0,
     },
     weights = {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 5, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0.1, humans = 1.2,
       explosiveSecondary = 0.8, explosiveThreat = 2, strikeSecondary = 1, punchThroughLand = 10,
-      multipleUse = 1.5, variety = 0.4, crate = 30000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
-      crateUtility = 1, move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      multipleUse = 1.5, variety = 0.4, crate = 215, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3,
+      crateUtility = 1, move = 2.5, moveIfNotMoved = 12, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0.05, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
+      projectile = 0.1, fuseScale = 0.25, direct = 0.05, directFirst = 0.005, strafeScale = 0.95, strike = 5, memoryGain = 1.5,
       memoryRadius = 200, walker = 0.05, rope = 0.05, flight = 0.05, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
-      reserveSec = 10, healthCrateBelow = 25, fallRisk = 1, flightLookAhead = 4,
+      jump = true, backflip = true, jumpError = 0.05, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      reserveSec = 10, healthCrateBelow = 25, fallRisk = 0, flightLookAhead = 4,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
+      thinkMedianSec = 1.85, thinkSpread = 0.45, gapSec = 0.3, beforeFireSec = 0.5, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 0.8125,
     },
     search = {
-      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
+      workUnits = 3000, stances = 6, threatCheck = false, strikeDirection = true,
     },
-    prior = {family = {}, item = {ClusterGrenade = 0.8, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.2, ["fuse/bounce"] = 1.6, hitscan = 0.5, melee = 2.28, parabolic = 1.3, placed = 0.87, ["walker/flyer"] = 0.95, homing = 2.34}, item = {ClusterGrenade = 1.2, HomingMissile = 0.8, GasCanister = 0.5, Prod = 0.3}},
   },
   { -- level 5
     id = "cpu5", seed = "AIParams.CPU5", fitted = false,
     choice = {
-      temperature = 0, styleMargin = 0,
+      temperature = 0.3, styleMargin = 0,
     },
     weights = {
       attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 0.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0.4, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
-      move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
+      variety = 0.4, crate = 100, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      move = 2, moveIfNotMoved = 12, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
+      projectile = 0.03, fuseScale = 1, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
-      reserveSec = 10, healthCrateBelow = 50, fallRisk = 1, flightLookAhead = 5,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 12, ropeTaste = -6, walkBudget = 900, smallMove = 100, lateMoveSec = 20,
+      reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {
-      thinkMedianSec = 3.3, thinkSpread = 0.35, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
+      thinkMedianSec = 1.9, thinkSpread = 0.43, gapSec = 0.3, beforeFireSec = 0.2, turnShare = 0.4,
     },
     awareness = {
       hints = true, derived = true, unknown = "near-best", mechanics = 1,
     },
     search = {
-      workUnits = 14000, stances = 6, threatCheck = false, strikeDirection = true,
+      workUnits = 3000, stances = 6, threatCheck = false, strikeDirection = true,
     },
-    prior = {family = {}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
+    prior = {family = {["cursor/strike"] = 1.76, ["fuse/bounce"] = 1.34, hitscan = 0.66, parabolic = 1.47, placed = 0.91, ["walker/flyer"] = 0.69, homing = 2.66, melee = 1.1}, item = {ClusterGrenade = 0.3, HomingMissile = 0.7, GasCanister = 0.5, Prod = 0.3}},
   },
   { -- level 6
     id = "god", seed = "AIParams.CPU5", fitted = false,
@@ -227,11 +227,11 @@ return {
       move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
-      projectile = 0, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
+      projectile = 0, fuseScale = 1, direct = 0, directFirst = 0, strafeScale = 0.9, strike = 0, memoryGain = 1,
       memoryRadius = 200, walker = 0, rope = 0, flight = 0, mortarMaxAngle = 1.6,
     },
     movement = {
-      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 16, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
+      jump = true, backflip = true, jumpError = 0, hopJump = 0, hopFlip = 16, ropeTaste = 0, walkBudget = 1000, smallMove = 0, lateMoveSec = 20,
       reserveSec = 10, healthCrateBelow = 50, fallRisk = 0, flightLookAhead = 5,
     },
     pacing = {
@@ -1123,9 +1123,9 @@ do
       explosiveSecondary = W, explosiveThreat = W, strikeSecondary = W, punchThroughLand = W, multipleUse = W,
       variety = W, crate = W, crateWeapon = W, crateHealth = W, crateHealthPoisoned = W, crateUtility = W, move = W,
       moveIfNotMoved = W, teleport = W, retreatDefensive = W, retreatOffensive = W},
-    error = {projectile = E, direct = E, directFirst = E, strafeScale = U01, strike = num(0, 500), memoryGain = E,
+    error = {projectile = E, fuseScale = num(0, 10), direct = E, directFirst = E, strafeScale = U01, strike = num(0, 500), memoryGain = E,
       memoryRadius = num(0, 10000), walker = E, rope = E, flight = E, mortarMaxAngle = num(0, 1.6)},
-    movement = {jump = BOOL, backflip = BOOL, hopJump = num(-1000, 1000), hopFlip = num(-1000, 1000), jumpError = U01, walkBudget = num(0, 10000), smallMove = num(0, 10000),
+    movement = {jump = BOOL, backflip = BOOL, hopJump = num(-1000, 1000), hopFlip = num(-1000, 1000), ropeTaste = num(-1000, 1000), jumpError = U01, walkBudget = num(0, 10000), smallMove = num(0, 10000),
       lateMoveSec = S, reserveSec = S, healthCrateBelow = num(0, 1000), fallRisk = U01, flightLookAhead = num(0, 60)},
     pacing = {thinkMedianSec = S, thinkSpread = num(0, 3), gapSec = S, beforeFireSec = S, turnShare = U01},
     awareness = {hints = BOOL, derived = BOOL, unknown = {t = "string", of = {never = true, ["near-best"] = true,
@@ -1580,11 +1580,14 @@ do
   -- Adds the land queries to a world: w.sweep and w.ray, over the raw functions (wum.game's, or a test's).
   --   w.work    queries done so far, plus what w.did counts (a candidate)
   --   w.limit   the work budget: at this much work a query raises PHYS.SPENT instead of running
+  --   w.halt    nil, or a function: when it returns true a query raises PHYS.SPENT too (the plan's think-time deadline)
+  --   w.cut     nil, or a function: while it returns true a pause raises PHYS.SPENT (the ways to a place are worked out in time)
   --   w.slice   how much load a frame takes: a query is 1, and w.pause(n) adds n for other work. At a full slice the search
   --             gives up the frame (yield "slice"), well inside a call's instruction budget. Nothing is decided by it.
   function PHYS.queries(w, sweep, ray)
     w.work, w.load, w.slice = w.work or 0, 0, w.slice or K.slice
     function w.pause(n)
+      if w.cut and w.cut() then error(PHYS.SPENT, 0) end
       w.load = w.load + n
       if w.load >= w.slice and coroutine.isyieldable() then
         w.load = 0
@@ -1592,7 +1595,7 @@ do
       end
     end
     local function enter()
-      if w.limit and w.work >= w.limit then error(PHYS.SPENT, 0) end
+      if (w.limit and w.work >= w.limit) or (w.halt and w.halt()) then error(PHYS.SPENT, 0) end
       w.work = w.work + 1
       w.pause(0.5 + #w.worms / 32)      -- most of what goes with a query is looking at every worm
     end
@@ -3420,6 +3423,8 @@ do
   local PICK = 20        -- a crate is taken from this close
   local FLOOR = 8        -- a route stays this far over the water
 
+  MOVE.SHARE = 0.4      -- of the level's median think time, for the ways to a place while the plan's deadline is unknown
+
   local function allowances(world, lv)
     local jumps = MOVE.jumps ~= false
     return {jump = jumps and lv.movement.jump, backflip = jumps and lv.movement.backflip, floor = world.water + FLOOR, hopMs = 2500}
@@ -3671,8 +3676,37 @@ do
     return out
   end
 
-  MOVE.provider = MOVE.walk
-  function MOVE.set(fn) MOVE.provider = fn or MOVE.walk end
+  -- More ways to a place (rope, flight): MOVE.extra(fn) adds fn(world, lv, out), which appends stances to the list the walk made.
+  local extras = {}
+  function MOVE.extra(fn) extras[#extras + 1] = fn end
+  function MOVE.stances(world, lv)
+    local out = MOVE.walk(world, lv)
+    -- The anytime rule: a way to a place (rope, flight) is worked out only while there is time. It stops at the deadline less a
+    -- reserve for the shots, or, while the deadline is not known yet, at a share of the level's think time; what it has found stands.
+    local t0 = world.now and world.now()
+    local cap = world.now and math.max(400, MOVE.SHARE * 1000 * lv.pacing.thinkMedianSec)
+    local function cut()
+      local now = world.now()
+      local d = world.deadline
+      if d then return now >= d - 300 - 0.2 * (d - (world.t0 or t0)) end
+      return now - (world.t0 or t0) >= cap
+    end
+    for _, fn in ipairs(extras) do
+      local a, b = world.now and world.now(), world.work
+      world.cut = world.now and cut or nil
+      local ok, err = pcall(fn, world, lv, out)
+      world.cut = nil
+      if not ok and err ~= PHYS.SPENT then error(err, 0) end
+      if a then
+        world.extraMs = world.extraMs or {}
+        world.extraMs[#world.extraMs + 1] = string.format("%d/%d%s", world.now() - a, world.work - b, ok and "" or "cut")
+      end
+    end
+    world.walkMs = t0 and (world.now() - t0)
+    return out
+  end
+  MOVE.provider = MOVE.stances
+  function MOVE.set(fn) MOVE.provider = fn or MOVE.stances end
 
   local function retreats(world, lv, stance, ms)
     local g = world.nav
@@ -3928,7 +3962,7 @@ end
 --            one's own times 1 + wormExchange; and a little for an item that runs out
 --   place    a crate picked up, Sandtide's line and clock, the walk; against it, how exposed the worm ends
 --
--- Weights that no term reads yet: move, teleport, retreatOffensive, strikeSecondary, distance,
+-- Weights that no term reads yet: teleport, retreatOffensive, strikeSecondary, distance,
 -- punchThroughLand, multipleUse, nearbyWorms, wormValue. They belong to the movement and family tasks.
 do
   local REF = {damage = 0.04, kill = 200}
@@ -4119,9 +4153,12 @@ do
   -- What ending the turn at a stance is worth.
   function SCORE.place(ctx, stance)
     local world, lv = ctx.world, ctx.lv
-    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
+    -- weights.move scales the cost of walking (10 = the cost above; calibrated: stock's S2 walk distance)
+    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1) * (lv.weights.move / 10)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
     if stance.kind ~= "here" then s = s + lv.weights.moveIfNotMoved * C.moveFirst end
+    s = s + (stance.taste or 0)       -- a kind of move's own cost or liking (a flight's)
+    if stance.kind == "rope" then s = s + lv.movement.ropeTaste end    -- the rope: calibrated like the hops (stock never roped)
     if stance.kinds then      -- a level's taste for jumping and flipping (a calibration value: stock's S3 rates)
       local j, f = false, false
       for _, k in ipairs(stance.kinds) do j, f = j or k == "jump", f or k == "backflip" end
@@ -4156,7 +4193,10 @@ end
 --     o.force.safe (with order): only a shot that keeps the worm's own side out of harm (the phone's unordered shot)
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
--- level, persona and seed give the same plan at any frame rate.
+-- level, persona and seed give the same plan at any frame rate. One exception, the anytime rule: when the world has a deadline
+-- (world.deadline, in the ms of world.now(): the end of the think time the level drew), the search stops at it, once it has
+-- one plan it has checked precisely, and the best of what it has found stands. Only the owner's machine plans, and it plays
+-- the plan through replicated inputs, so the time it stopped at is not something the peers must agree on.
 --
 --   plan = {kind = "attack" | "move" | "skip" | "pass", level, persona, seed, work, stance, score, ...
 --     attack: item (weapon name), key (its rules name), family, target {id, slot, pos}, option (the family's own: yaw, pitch,
@@ -4173,6 +4213,7 @@ do
   local MAX_TARGETS, KNOCKS = 12, 6
   local SHOTS = 4                  -- shots kept of one aim
   local COVER, PROMISE = 0.15, 0.25     -- how fast the search learns from shots that came to less (luck)
+  local HOLD = 120                  -- ms left for the choice, the retreat and the frame it ends in, when a deadline stops the search
   local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
 
   -- ------------------------------------------------------------ the context of one decision
@@ -4271,9 +4312,9 @@ do
   local function weigh(ctx, stance, item, target, option, knocks, guess)
     local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
     rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
-    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    local v, f, gain, harm = SCORE.effect(ctx, item, rows, option.flat, guess)
     return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
-      score = v + stance.worth}
+      harm = harm, score = v + stance.worth}
   end
 
   local function byScore(a, b)
@@ -4348,8 +4389,17 @@ do
     local world = ctx.world
     local limit, from = world.limit, world.work
     local q, known, best = queue(), {}, 0
+    -- the anytime rule: past the deadline (less a little time for the choice, and for God's answer) the search is over
+    local function late()
+      local d = world.deadline
+      if not d or #known == 0 then return false end      -- (an idea has to be known: the first shots are the least it can do)
+      local left = d - world.now()
+      return left <= 0 or left <= HOLD + (share < 1 and (1 - share) * (d - world.t0) or 0)
+    end
+    world.halt = function() return best > 0 and late() end
     local list = pairsOf(ctx)
     ctx.pairs = #list
+    ctx.stage.pairs = world.now and world.now()
     local here = ctx.stances[1]
     for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
     world.pause(2)
@@ -4418,7 +4468,7 @@ do
       if not d.full then q.push{c = d, v = d.score} end
     end
 
-    while world.work - from < (limit - from) * share do
+    while world.work - from < (limit - from) * share and not late() do
       local e = q.pop()
       while e and e.stance do     -- an aim, at what is left of its promise by now
         local v = hope(e)
@@ -4435,6 +4485,27 @@ do
       if ctx.force.first and ctx.hit then break end
     end
 
+    world.halt = nil
+    if best <= 0 and late() then
+      -- the time is up and nothing is checked precisely: the best ideas are, one after the other, until one is
+      local top = {}
+      for _, c in ipairs(known) do
+        if c.gain > 0.5 and not c.full then top[#top + 1] = c end
+      end
+      table.sort(top, byScore)
+      world.limit = math.huge
+      for i = 1, math.min(4, #top) do
+        if best > 0 then break end
+        standing(ctx, top[i].stance, function()
+          local c = top[i]
+          for _ = 1, 2 do
+            if c.full or c.gain <= 0.5 then break end
+            further{c = c}
+            c = known[top[i].order]
+          end
+        end)
+      end
+    end
     local out = {}
     for _, c in ipairs(known) do
       if c.gain > 0.5 then out[#out + 1] = c end
@@ -4631,7 +4702,8 @@ do
     world.limit = o.work or ctx.lv.search.workUnits
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
-    ctx.stances = MOVE.provider(world, ctx.lv)
+    -- (the phone names its places itself: no rope or flight is looked for, which would spend the shot's work)
+    ctx.stances = o.places and o.places(world, ctx) or MOVE.provider(world, ctx.lv)
     for i = #ctx.stances, 1, -1 do
       if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
     end
@@ -4651,10 +4723,17 @@ do
   end
 
   function PLAN.decide(world, o)
+    local stage = {start = o.now and o.now() or world.now and world.now()}
+    world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
+    if world.now then world.t0 = world.t0 or world.now() end
     local ctx = prepare(world, o)
+    ctx.stage = stage
+    stage.prepared = world.now and world.now()
+    stage.workPrepared, stage.extraMs = world.work, world.extraMs
     local lv = ctx.lv
     local god = lv.search.threatCheck and ctx.shell ~= nil
     local found = search(ctx, god and GOD or 1)
+    stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
     local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
@@ -4669,6 +4748,8 @@ do
     else
       plan = fallback(ctx)
     end
+    stage.done = world.now and world.now()
+    plan.stage = stage
     plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
     plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
     plan.ranked = {}
@@ -4676,6 +4757,18 @@ do
       local x = list[i]
       plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
         value = x.value}
+    end
+    if o.dump then      -- calibration (shadow replays): every candidate with what a fit needs to re-weigh it
+      plan.dump = {}
+      for i, x in ipairs(list) do
+        if i > 80 then break end
+        local it = x.item
+        plan.dump[i] = {key = it and it.k.share, name = it and it.name, family = it and it.k.family, model = it and it.family, tgt = x.target and (x.target.slot or x.target.id),
+          value = x.value, score = x.score, place = x.stance.worth, harm = x.harm, cost = it and it.cost, worth = it and it.worth, gain = x.gain,
+          try = x.try or nil, kind = x.kind}
+      end
+      plan.dumpPrior = {}
+      for _, it in ipairs(ctx.items) do plan.dumpPrior[it.k.share] = it.worth end
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
@@ -4697,12 +4790,20 @@ do
     return out, items
   end
 
+  -- o.places for a search from where the worm stands, and nowhere else.
+  function PLAN.here(world)
+    local me = world.me
+    return {{id = "here", kind = "here", pos = me.pos, ms = 0, dist = 0,
+      node = world.nav and NAV.nearest(world.nav, me.pos, world.pause) or nil}}
+  end
+
   local function fromHere(world, o)
     world.slice = PLAN.SLICE
-    local work, forced = o.work, o.force
-    o.work, o.force = math.huge, {stance = "here"}
+    local work, forced, places = o.work, o.force, o.places
+    o.work, o.force, o.places = math.huge, {stance = "here"}, PLAN.here
     local ctx = prepare(world, o)
-    o.work, o.force = work, forced
+    o.work, o.force, o.places = work, forced, places
+    ctx.stage = {}
     return ctx
   end
 
@@ -4795,6 +4896,7 @@ end
 --   THINK.start(o) -> job   o: PLAN.decide's; the world is read now. nil, why: there is no turn to plan. o.run(world, o): another
 --                           search in the decision's place (the phone's); job.plan is what it returns, nil after an error
 --   job.plan                the plan, once job.done; job.ms: the sim time it took
+--   THINK.deadline(job, ms) the plan is due at this sim time: the search stops there with its best
 --   THINK.waited(job, thinkMs) -> overrun ms     logs the turn's line; call it when the wait ends
 --   THINK.cancel()          the turn is over
 do
@@ -4810,12 +4912,19 @@ do
       local none = FAMILY.unregistered()
       if #none > 0 then U.log("info", string.format("no family plays %d panel items yet: %s", #none, table.concat(none, " "))) end
     end
+    world.now, world.t0 = ms, ms()
     job = {o = o, world = world, t0 = ms(), frames = 0, co = coroutine.create(function() return (o.run or PLAN.decide)(world, o) end)}
     return job
   end
 
   function THINK.cancel() job = nil end
   function THINK.busy() return job ~= nil end
+
+  -- The plan has until sim time `at` (ms): the search stops there with the best it has (PLAN: the anytime rule).
+  function THINK.deadline(j, at)
+    j.deadline = at
+    if j.world then j.world.deadline = at end
+  end
 
   -- One slice of the search; i: which of the frame's.
   function THINK.step(i)
@@ -4842,8 +4951,11 @@ do
 
   function THINK.waited(j, thinkMs)
     local over = math.max(0, (j.ms or ms() - j.t0) - thinkMs)
-    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms", j.o.level,
-      thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over))
+    local st, t0 = j.plan and j.plan.stage or {}, j.t0
+    local function at(k) return st[k] and st[k] - t0 or -1 end
+    U.log("info", string.format("turn: level %d, think %.0f ms, planned in %s ms and %d frames, work %s, overrun %.0f ms, stages prepared %.0f pairs %.0f searched %.0f done %.0f, work at prepared %s, tried %s, extras %s",
+      j.o.level, thinkMs, tostring(j.ms), j.frames, tostring(j.plan and j.plan.work), over, at("prepared"), at("pairs"), at("searched"), at("done"),
+      tostring(st.workPrepared), tostring(j.plan and j.plan.tried), st.extraMs and table.concat(st.extraMs, " ") or "-"))
     return over
   end
 
@@ -4877,7 +4989,7 @@ do
     if W.class == "gun" then
       v = W.shots > 2 and e.direct or e.directFirst      -- a burst, or single shots
     elseif W.class == "payload" and (W.powered or W.basePower > 0.05) then
-      v = e.projectile
+      v = e.projectile * ((W.onExpiry and e.fuseScale) or 1)     -- a timed item (grenade, dynamite): its own scale, calibrated to stock's S1 fuse
     end
     return {angle = v * SKILL.ANGLE, power = W.powered and v * SKILL.POWER or 0}
   end
@@ -6151,6 +6263,7 @@ do
         while not results[id] do
           frames = frames + 1
           if frames > 3000 then return nil, "no-result" end
+          if EXEC.tap then EXEC.tap() end
           frame()
         end
         local e = results[id]
@@ -6202,6 +6315,8 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
+      cand = plan.dump, prior = plan.dumpPrior, base = EXEC.shadowBase, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
       local s = {}
       for _, r in ipairs(plan.rows) do
@@ -6216,7 +6331,7 @@ do
   local function again(T, plan, any)
     local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
       safe = (any and T.phone) or T.safe or nil}
-    local p = planned(T, think(T, {work = RESOLVE, force = force}))
+    local p = planned(T, think(T, {work = RESOLVE, force = force, places = T.phone and PLAN.here or nil}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
     U.log("info", "again: " .. PLAN.text(p))
@@ -6490,7 +6605,7 @@ do
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
       recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon
-      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}}
+      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}, dump = s.dump}
     if s.quota then
       local left, all = {}, {}
       for i, name in ipairs(s.weapons or {}) do
@@ -6564,7 +6679,7 @@ do
     end
     for _, t in ipairs(tries) do
       if left() < LATE or phase() ~= "play" then break end
-      local p = planned(T, think(T, {force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
       if p.kind ~= "attack" then
         U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
           t.target and ("w" .. t.target) or "anyone"))
@@ -6706,6 +6821,8 @@ do
     setup(T)
     if switches().route then return EXEC.routeTurn(T, switches().route) end
     if REMOTE.isPhone(T.player) then return phone(T) end
+    if switches().flight then return EXEC.flightTurn(T, switches().flight) end
+    if switches().rope then return EXEC.ropeTurn(T, switches().rope) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -6713,6 +6830,7 @@ do
     end
     T.start = ms()
     T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
+    THINK.deadline(job, T.start + T.wait)
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
     while T.order and T.order[1] and plan.kind ~= "attack" do
@@ -6746,8 +6864,14 @@ do
     local w, why = capture()
     local s = switches()
     if w and s.shadow and next(w.ammo) == nil then
+      EXEC.shadowBase = {}
       for _, r in ipairs(wum.rules.weapons() or {}) do
-        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then w.ammo[r.container] = r.base.ammo end
+        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then
+          w.ammo[r.container] = r.base.ammo
+          EXEC.shadowBase[#EXEC.shadowBase + 1] = r.container
+        end
+        -- the calibration's decision fit: every panel item is a candidate; the fit keeps the ones the stock team really held
+        if s.shadowAll and r.container and r.cell and not w.ammo[r.container] then w.ammo[r.container] = 3 end
       end
       U.log("info", "shadow: this team's ammo cannot be read; the game style's is used")
     end
@@ -6842,7 +6966,8 @@ do
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon;
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
-  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), rope = {seed, min, max, count} (the same by
+  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), shadowAll = true (shadow: every panel item counts as held), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)
@@ -9055,6 +9180,7 @@ do
     return result(true)
   end
   EXEC.go = EXEC.walk
+  EXEC.fetch = fetch
 
   -- ------------------------------------------------------------ a test turn that only goes to a place
   -- MENTAT_TEST.exec{route = {seed = n, dist = reach in units (600), min = shortest route (80), want = "jump" | "backflip" | "crate"
@@ -9154,6 +9280,2097 @@ do
   end
   U.on("melange.match.start", reset)
   U.on("melange.match.end", reset)
+end
+
+-- ==== src/78_flight.lua ====
+-- FLIGHT: the Jetpack and the Parachute (docs/re/hands-flight.md in Melange; plugins/mentat/docs/flight.md).
+--
+-- The models are the game's own, from re-flight: a jet flight is a thrust schedule that the planner searches in a port of the
+-- per-tick model (held-out error 3.3 units), and is played as ONE logic-timed `wum.pilot.sequence`, so the thrust and the lean
+-- are on the exact ticks the model assumed. A parachute descent is a free fall, the tick of the opening press, and a straight
+-- glide (60 units a second forward, 17.5 down); the press is timed from the live fall.
+--
+--   FLIGHT.env(world)                         the land and sea the models need: {ground(x, y, z), water, g, wind}
+--   FLIGHT.jetFly(s, plan, env, opt)          one jet flight, tick by tick: {x, y, z, t (ticks), fuel, how = "land" | "sea" | "time"}
+--   FLIGHT.jetPlan(s, target, env, opt)       the plan {up, fwd, coast, turn} that lands on the target, or nil, why
+--   FLIGHT.steps(plan)                        the plan as wum.pilot.sequence steps
+--   FLIGHT.chuteFly(s, yaw, openAt, env)      one descent: {x, y, z, t, opened (tick), vy, damage}
+--   FLIGHT.chuteOpen(s, yaw, target, env)     the tick (from now) to press at, so the glide ends on the target
+--   FLIGHT.jet(T, dest, opt)                  plays a jet flight to dest {x, y, z}: true, info; or nil, why
+--   FLIGHT.descend(T, target, opt)            opens the parachute at the right tick of a fall and glides to the target
+--   FLIGHT.go(T, stance, untilMs)             EXEC.go for a stance of kind "fly"
+--   MENTAT_TEST.exec{flight = {kind = "jet" | "chute" | "lift", seed, dist, min, ...}}   a turn that only flies (EXEC.flightTurn)
+do
+  local sin, cos, sqrt, atan, floor, ceil, min, max, abs = math.sin, math.cos, math.sqrt, math.atan, math.floor, math.ceil, math.min,
+    math.max, math.abs
+
+  local K = {
+    tick = 20,                 -- ms of a tick
+    thrust = 0.008,            -- units/ms a tick of thrust adds at the water's level (2 x Jetpack.ThrustScale), VERIFIED
+    tilt = 0.3,                -- Jetpack.FwdThrustRotation: how far the thrust leans with MoveForward
+    turn = 0.0184,             -- rad a tick of MoveLeft / MoveRight turns the worm in the air
+    ceil = 2000,               -- Jetpack.MaxAltitude: no thrust at that height over the water
+    dragNo = 0.95, dragFwd = 0.999,   -- Jetpack.XZWindResNoThrust and ...Thrust, a tick
+    fuelTick = 20,             -- the fuel a tick of thrust burns; a tick needs more than that left
+    fuelFull = 7500,           -- Jetpack.Fuel at a pick-up
+    sink = 70,                 -- the canopy's sink and the wind's pull are gravity and the wind times this
+    glide = 0.06,              -- the canopy's forward speed, units/ms
+    auto = -0.2251,            -- the canopy opens by itself below this vertical speed (units/ms)
+    hang = 40,                 -- the worm hangs this far under its canopy
+    relax = 0.05,              -- the most the canopy's speed changes in a tick
+    lookVy = -0.125,           -- the press is first worked out below this fall speed (nearer the apex the canopy lift is not modelled: s43 looks at -0.09 to -0.1 missed by 35 and 142)
+    selectLag = 3,            -- ticks of fall between the end of the thrust's apex and the first look of the press (select the canopy)
+    pressLag = 3,              -- ticks from the posting of a sequence to its first step: measured, see docs/flight.md
+    reserve = 6,               -- ticks of thrust a plan leaves unburnt
+    openLift = 8,              -- the worm is this much higher after the canopy opens than the free fall puts it (s22: 5 to 9 units, every descent)
+    run = 0,                   -- units aimed short of the target for the landing slide (God, g2/g3: 0 gives 33 of 34 within 20; 4 left 5 to 8 short)
+    slide = 7,                 -- units a landing runs on past the model's touch-down, along the flight
+    landed = 24,               -- a jet flight is only said to be down this far from the tick its model lands (ticks)
+  }
+  FLIGHT.K = K
+
+  -- ------------------------------------------------------------ the land
+  -- The surface under a point, for a flight that is up in the air. ray: x0, y0, z0, x1, y1, z1 -> t (a share of the segment). raw:
+  -- the live land query, not the planner's counted one (the planner's budget is for the shots).
+  -- Cached on 6-unit columns, and by 64-unit bands of height (an overhang shows from under it only).
+  function FLIGHT.env(world, ray, raw)
+    local m = not (world and world.water) and wum.game.match and wum.game.match() or {}
+    local water = world and world.water or m.waterLevel or 0
+    local g = world and world.gravity or (wum.game.var and wum.game.var("Gravity")) or -0.00025
+    local wind = world and world.wind or {x = 0, z = 0}
+    local R = ray or ((not raw or not wum.game.landRay) and world and world.ray) or function(x0, y0, z0, x1, y1, z1)
+      while true do
+        local t, why = wum.game.landRay(x0, y0, z0, x1, y1, z1)
+        if type(t) == "number" then return t end
+        if not why then return nil end
+        if not coroutine.isyieldable() then return nil end
+        coroutine.yield("budget")
+      end
+    end
+    local low = water - 80
+    local cache = {}
+    local function ground(x, y, z)
+      local key = ((floor(x / 6) + 2048) * 4096 + floor(z / 6) + 2048) * 128 + floor(y / 64) % 128
+      local v = cache[key]
+      if v == nil then
+        local y0 = y + 25
+        local t = y0 > low and R(x, y0, z, x, low, z) or nil
+        if t == nil then
+          v = false
+        elseif t <= 0 then
+          -- the start is inside land: a roof above the worm (the surface under the worm is looked for from the worm itself), or
+          -- the worm is in the land
+          local t2 = y + 2 > low and R(x, y + 2, z, x, low, z) or nil
+          if t2 == nil then v = false
+          elseif t2 <= 0 then v = y + 2
+          else v = (y + 2) + t2 * (low - (y + 2)) end
+        else
+          v = y0 + t * (low - y0)
+        end
+        cache[key] = v
+      end
+      return v or nil
+    end
+    -- the highest surface within the worm's reach of a point (a collider of about 7 units): a cliff beside the path is touched
+    local function near(x, y, z)
+      local a = ground(x, y, z) or -1e9
+      return max(a, ground(x + 7, y, z) or -1e9, ground(x - 7, y, z) or -1e9, ground(x, y, z + 7) or -1e9, ground(x, y, z - 7) or -1e9)
+    end
+    return {ground = ground, near = near, water = water, g = g, wind = wind, ray = R}
+  end
+
+  -- ------------------------------------------------------------ the jetpack
+  -- One flight of the worm from s = {x, y, z, vx, vy, vz (units/ms), yaw, fuel, off} by plan = {turn (ticks, + to the left), up
+  -- (ticks of thrust straight up), fwd (ticks of thrust and MoveForward), coast (ticks of MoveForward without thrust)}.
+  -- Thrust: while there is fuel, for the first up + fwd ticks after the turn; MoveForward: from the end of `up` for fwd + coast.
+  -- opt.max: ticks at most (700); opt.path: a list that gets x, y, z of every tick.
+  function FLIGHT.jetFly(s, plan, env, opt)
+    opt = opt or {}
+    local x, y, z, vx, vy, vz, yaw, fuel = s.x, s.y, s.z, s.vx or 0, s.vy or 0, s.vz or 0, s.yaw, s.fuel or K.fuelFull
+    local off = s.off or 0
+    local g = env.g * K.tick
+    local nt, td = abs(plan.turn or 0), (plan.turn or 0) >= 0 and 1 or -1
+    local up, fwd, coast = plan.up or 0, plan.fwd or 0, plan.coast or 0
+    local tEnd, fEnd = up + fwd, up + fwd + coast
+    local ground, water, path = env.ground, env.water, opt.path
+    local sTilt, cTilt = sin(K.tilt), cos(K.tilt)
+    local drag = {K.dragNo, K.dragFwd}
+    local lastY = y
+    for i = 0, (opt.max or 700) - 1 do
+      local thrusting, key = false, false
+      if i < nt then
+        yaw = yaw + td * K.turn
+      else
+        local j = i - nt
+        thrusting, key = j < tEnd and fuel > K.fuelTick, j >= up and j < fEnd
+      end
+      local sy, cy = sin(yaw), cos(yaw)
+      local ax, ay, az = 0, 0, 0
+      if thrusting then
+        fuel = fuel - K.fuelTick
+        local h = y - water
+        local t = K.thrust
+        if h < K.ceil then t = t * sin((1 - max(0, h) / K.ceil) * 1.5707963) else t = 0 end
+        if key then
+          ax, ay, az = t * sTilt * sy, t * cTilt, t * sTilt * cy
+        else
+          ay = t
+        end
+      end
+      local r = (key and vx * sy + vz * cy > 0) and K.dragFwd or K.dragNo
+      vx, vz = vx * r + ax, vz * r + az
+      vy = vy + ay + g
+      x, y, z = x + vx * K.tick, y + vy * K.tick, z + vz * K.tick
+      if path then path[#path + 1] = {x, y, z} end
+      local gy = ground(x, y, z)
+      if gy and vy < 0 and i >= 8 and y - gy < 40 and env.near then
+        local gn = env.near(x, y, z)
+        if gn > gy then gy = gn end
+      end
+      if gy == nil then
+        if y <= water then return {x = x, y = y, z = z, t = i + 1, fuel = fuel, how = "sea", vx = vx, vy = vy, vz = vz} end
+      elseif i >= 3 and y <= gy + off then
+        return {x = x, y = gy + off, z = z, t = i + 1, fuel = fuel, how = gy + off < water + 4 and "sea" or "land", vx = vx, vy = vy,
+          vz = vz, crash = vy >= 0}
+      end
+      lastY = y
+    end
+    return {x = x, y = y, z = z, t = opt.max or 700, fuel = fuel, how = "time", vx = vx, vy = vy, vz = vz}
+  end
+
+  local function flat(a, b) return sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- Does the flight of the plan run into land on the way (a wall, a ledge, an overhang)? The model only knows the surface under the
+  -- worm, so a straight segment of every 3 ticks is cast against the land; the last ticks (the landing) are not.
+  function FLIGHT.castPath(path, env, pause, from, canopy)
+    local ray = env.ray
+    if not ray then return false end
+    local n = #path
+    local px, py, pz
+    -- the worm is about 14 units across and tall: its centre and the points 8 and 14 units to either side and above and below
+    local offs = {{0, 6}, {8, 6}, {-8, 6}, {14, 6}, {-14, 6}, {0, 16}, {0, 26}, {0, 2}}
+    if canopy then   -- the open canopy rides this far above the worm (K.hang) and stops on a ledge (s34: landed 100 short against a cliff)
+      for _, o in ipairs({{0, 40}, {10, 40}, {-10, 40}, {0, 52}, {16, 44}, {-16, 44}}) do offs[#offs + 1] = o end
+    end
+    for i = from or 10, n - 2, 2 do
+      local p = path[i]
+      if px then
+        local dx, dz = p[1] - px, p[3] - pz
+        local dl = sqrt(dx * dx + dz * dz)
+        local sx, sz = dl > 0 and -dz / dl or 0, dl > 0 and dx / dl or 0
+        for _, o in ipairs(offs) do
+          local t = ray(px + sx * o[1], py + o[2], pz + sz * o[1], p[1] + sx * o[1], p[2] + o[2], p[3] + sz * o[1])
+          if pause then pause(1) end
+          if type(t) == "number" and t < 1 then return true end
+        end
+      end
+      px, py, pz = p[1], p[2], p[3]
+    end
+    return false
+  end
+
+  function FLIGHT.blocked(base, plan, env, pause)
+    if not env.ray then return false end
+    local path = {}
+    FLIGHT.jetFly(base, plan, env, {path = path, max = 520})
+    return FLIGHT.castPath(path, env, pause, 10)
+  end
+
+  -- A place to land on: open above (no overhang) and level about it (a ledge's edge touches the cliff on the way down).
+  function FLIGHT.flatSpot(env, x, gy, z)
+    if abs((env.ground(x, gy + 30, z) or -1e9) - gy) >= 8 then return false end     -- nothing over it
+    for k = 0, 7 do
+      local q = env.ground(x + sin(k * 0.7854) * 16, gy + 40, z + cos(k * 0.7854) * 16) or -1e9
+      if abs(q - gy) > 7 then return false end
+    end
+    return true
+  end
+
+  -- The pilot's steps for a plan.
+  function FLIGHT.steps(plan)
+    local steps, nt = {}, abs(plan.turn or 0)
+    if nt > 0 then steps[#steps + 1] = {(plan.turn > 0) and "MoveLeft" or "MoveRight", at = 0, ticks = nt} end
+    local thrust = (plan.up or 0) + (plan.fwd or 0)
+    if thrust > 0 then steps[#steps + 1] = {"FireUtil", at = nt, ticks = thrust} end
+    local key = (plan.fwd or 0) + (plan.coast or 0)
+    if key > 0 then steps[#steps + 1] = {"MoveForward", at = nt + (plan.up or 0), ticks = key} end
+    return steps
+  end
+
+  -- The plan that lands the worm on the target. s: {x, y, z, yaw, fuel (units, a lower bound), off}; the worm stands still on
+  -- the land, facing the target (the caller turns it first: `yaw` is where it faces). target: {x, z}. opt: ups (list of ticks of
+  -- thrust straight up to try), tol (units), reserve (ticks of fuel to leave).
+  -- Returns the plan with .land (where it ends) and .miss (units), or nil, why.
+  local UPS = {0, 12, 25, 45, 70, 100}
+  function FLIGHT.jetPlan(s, target, env, opt)
+    opt = opt or {}
+    local dx, dz = target.x - s.x, target.z - s.z
+    local d = sqrt(dx * dx + dz * dz)
+    if d < 20 then return nil, "near" end
+    local yaw = s.yaw
+    local fuelTicks = floor(((s.fuel or K.fuelFull) - K.fuelTick) / K.fuelTick) - (opt.reserve or K.reserve)
+    local base = {x = s.x, y = s.y, z = s.z, vx = 0, vy = 0, vz = 0, yaw = yaw, fuel = s.fuel or K.fuelFull, off = s.off}
+    -- the worm's range along its facing: a plan's landing is compared with the target by its distance
+    local pause = opt.pause
+    local function fly(plan)
+      local r = FLIGHT.jetFly(base, plan, env, {max = opt.max or 520})
+      if pause then pause(r.t / 10) end
+      return r
+    end
+    local function miss(r) return flat(r, target) end
+    local best
+    local function consider(plan, r)
+      if r.how ~= "land" then return end
+      local m = miss(r)
+      local cost = m + 0.02 * ((plan.up or 0) + (plan.fwd or 0)) + (r.crash and 50 or 0)
+      if (not best or cost < best.cost) and opt.clear ~= false and FLIGHT.blocked(base, plan, env, pause) then return end
+      if not best or cost < best.cost then
+        best = {up = plan.up, fwd = plan.fwd, coast = plan.coast, turn = 0, land = r, miss = m, cost = cost, ticks = r.t,
+          fuelTicks = (plan.up or 0) + (plan.fwd or 0)}
+      end
+    end
+    for _, up in ipairs(opt.ups or UPS) do
+      local hi = fuelTicks - up
+      if hi >= 2 then
+        local function far(k1) return flat(fly({up = up, fwd = k1, coast = 600}), base) end
+        if far(hi) >= d - 1 then
+          -- the least thrust that goes far enough when it coasts on
+          local lo = 1
+          local top = hi
+          while lo < top do
+            local mid = (lo + top) // 2
+            if far(mid) >= d - 1 then top = mid else lo = mid + 1 end
+          end
+          for k1 = max(1, top - 1), top do
+            local full = fly({up = up, fwd = k1, coast = 600})
+            local coastMax = max(0, full.t - up - k1)
+            -- the least coast (before the brake: no key at all) that lands as far as the target
+            local a, b = 0, coastMax
+            while a < b do
+              local mid = (a + b) // 2
+              if flat(fly({up = up, fwd = k1, coast = mid}), base) >= d - 1 then b = mid else a = mid + 1 end
+            end
+            for k2 = max(0, a - 1), a do
+              local plan = {up = up, fwd = k1, coast = k2}
+              consider(plan, fly(plan))
+            end
+          end
+        end
+      end
+      if best and best.miss <= (opt.tol or 3) and up >= (opt.stopAt or 0) then break end
+    end
+    if not best then return nil, "no-plan" end
+    return best
+  end
+
+  -- ------------------------------------------------------------ the parachute
+  -- One fall and glide. s: {x, y, z, vx, vy, vz (units/ms)}; yaw: where the canopy faces once open; openAt: the tick (from the
+  -- start; 0 = the first) at which a press opens it (nil: it opens by itself). The canopy opens at a press or below K.auto, and
+  -- the opening tick moves nothing. Once open the worm hangs under it and the speed relaxes toward (yaw * glide + wind, sink).
+  function FLIGHT.chuteFly(s, yaw, openAt, env, opt)
+    opt = opt or {}
+    local x, y, z, vx, vy, vz = s.x, s.y, s.z, s.vx or 0, s.vy or 0, s.vz or 0
+    local g = env.g
+    local wx, wz = env.wind.x * K.sink, env.wind.z * K.sink
+    local gy0 = g * K.sink
+    local sinY, cosY = sin(yaw), cos(yaw)
+    local tx, tz = sinY * K.glide + wx, cosY * K.glide + wz
+    local ground, path = env.ground, opt.path
+    local opened, cx, cy, cz
+    local openTick
+    for i = 0, (opt.max or 1500) - 1 do
+      if not opened and ((openAt and i >= openAt) or vy < K.auto) then
+        opened, openTick = true, i
+        -- the canopy lifts the worm by up to K.openLift units, none from a fall slower than 0.6 units a tick (s22, s25)
+        cx, cy, cz = x, y + K.hang + min(K.openLift, max(0, 9 * (-vy * K.tick - 0.6))), z
+      else
+        if opened then
+          local dx, dy, dz = tx - vx, gy0 - vy, tz - vz
+          dx, dy, dz = dx / 2, dy / 2, dz / 2
+          local n = sqrt(dx * dx + dy * dy + dz * dz)
+          if n > K.relax then
+            local f = K.relax / n
+            dx, dy, dz = dx * f, dy * f, dz * f
+          end
+          vx, vy, vz = vx + dx, vy + dy, vz + dz
+          cx, cy, cz = cx + vx * K.tick, cy + vy * K.tick, cz + vz * K.tick
+          x, y, z = cx, cy - K.hang, cz
+        else
+          x, y, z = x + vx * K.tick, y + vy * K.tick + g * K.tick * K.tick / 2, z + vz * K.tick
+          vy = vy + g * K.tick
+        end
+        if path then path[#path + 1] = {x, y, z} end
+        local gy = ground(x, y, z)
+        if gy == nil then
+          if y <= env.water then return {x = x, y = y, z = z, t = i + 1, opened = openTick, vy = vy, how = "sea"} end
+        elseif y <= gy and vy < 0 then
+          local dmg = EXEC.fallDamage and EXEC.fallDamage(vy) or 0
+          return {x = x, y = gy, z = z, t = i + 1, opened = openTick, vy = vy, damage = dmg, how = gy < env.water + 4 and "sea" or "land"}
+        end
+      end
+    end
+    return {x = x, y = y, z = z, t = opt.max or 1500, opened = openTick, vy = vy, how = "time"}
+  end
+
+  -- The tick (from now, 0 = press at once) whose opening ends the glide on the target; nil, why when none does. Later is lower, so
+  -- shorter. Also the yaw: it is turned until the landing is along the target's bearing (the wind pushes it aside).
+  function FLIGHT.chuteOpen(s, yaw0, target, env, opt)
+    opt = opt or {}
+    local dx, dz = target.x - s.x, target.z - s.z
+    local d = sqrt(dx * dx + dz * dz)
+    -- the worm runs on after it touches down (13 flights: 14 to 62 units, median 27): aim short of the target
+    local run = d > 100 and (opt.run or K.run) or 0
+    if run > 0 then
+      target = {x = target.x - dx / d * run, y = target.y, z = target.z - dz / d * run}
+      dx, dz = target.x - s.x, target.z - s.z
+      d = sqrt(dx * dx + dz * dz)
+    end
+    local yaw = yaw0 or atan(dx, dz)
+    local pause = opt.pause
+    local function at(n, yw)
+      local r = FLIGHT.chuteFly(s, yw, n, env, {max = opt.max or 1200})
+      if pause then pause(r.t / 10) end
+      return r
+    end
+    local best
+    for _ = 1, opt.rounds or 3 do
+      -- the range falls with the tick: the latest opening that still reaches d
+      local r0 = at(0, yaw)
+      local n, r
+      if r0.how ~= "land" then return nil, "no-land-" .. tostring(r0.how) end
+      local rangeAt = function(res) return flat(res, s) end
+      if rangeAt(r0) < d then
+        n, r = 0, r0
+      else
+        local lo, hi = 0, opt.latest or 400           -- hi: opens by itself well before
+        local rh = at(hi, yaw)
+        if rangeAt(rh) >= d then
+          n, r = hi, rh
+        else
+          while hi - lo > 1 do
+            local mid = (lo + hi) // 2
+            if rangeAt(at(mid, yaw)) >= d then lo = mid else hi = mid end
+          end
+          n, r = lo, at(lo, yaw)
+          local rn = at(lo + 1, yaw)
+          if abs(rangeAt(rn) - d) < abs(rangeAt(r) - d) then n, r = lo + 1, rn end
+        end
+      end
+      -- aside: the landing's offset from the bearing
+      local bx, bz = dx / d, dz / d
+      local rx, rz = r.x - s.x, r.z - s.z
+      local along = rx * bx + rz * bz
+      local side = rz * bx - rx * bz
+      best = {yaw = yaw, open = n, land = r, miss = flat(r, target), along = along - d, side = side}
+      if abs(side) < 1.5 then break end
+      yaw = yaw + atan(side, max(along, 20))
+    end
+    return best
+  end
+
+  -- ------------------------------------------------------------ playing it
+  -- A search in a turn gives up the frame at a full slice: a call has an instruction budget (500000), and one that runs over is a
+  -- fault; three of them and Melange silences the mod for the session. pause(n): n of load (a rollout of t ticks is t / 10).
+  local function pauser()
+    local load = 0
+    return function(n)
+      load = load + (n or 1)
+      if load >= PHYS.K.slice then
+        load = 0
+        EXEC.frame()
+      end
+    end
+  end
+  FLIGHT.pauser = pauser
+
+  local res = {}                 -- wum.pilot call id -> its end (melange.pilot)
+  U.on("melange.pilot", function(e)
+    if e.type == "call" and e.id then res[e.id] = e end
+  end)
+
+  local function ms() return wum.game.tick() * K.tick end
+  local function tick() return wum.game.tick() end
+  local function utility() return wum.game.utility and wum.game.utility() or nil end
+  local function ammoOf(T, name)
+    local a = wum.game.ammo and wum.game.ammo(T.team)
+    return a and a[name]
+  end
+  local function me(T) return EXEC.me(T) end
+  local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
+
+  local function log(T, what, info)
+    U.log("info", string.format("flight: turn %s team %s %s: %s", tostring(T.index), tostring(T.team), what, info and wum.json.encode(info) or ""))
+  end
+
+  -- The fuel a worm has, as a lower bound in units: what its HUD number shows (floor((2 * fuel + 500) / 1000)) says it has.
+  local function fuelBound(u)
+    if u and u.kind == "jetpack" and type(u.fuel) == "number" then
+      return max(0, u.fuel * 500 - 250)
+    end
+    return K.fuelFull - 250
+  end
+
+  -- One wum.pilot.<name> call that is not waited for; its end comes in `res`.
+  local function post(T, name, ...)
+    local id, why = wum.pilot[name](...)
+    if id then
+      T.first = T.first or ms()
+      T.did[#T.did + 1] = string.format("%.2fs %s", (ms() - (T.start or ms())) / 1000, name)
+    end
+    return id, why
+  end
+
+  local function sample(T, rows, t0)
+    local w = me(T)
+    local u = utility()
+    rows[#rows + 1] = string.format("%d:%.0f,%.0f,%.0f/%s/%s", tick() - t0, w.pos.x, w.pos.y, w.pos.z, tostring(w.physicsState),
+      u and u.kind == "jetpack" and tostring(u.fuel) or "-")
+  end
+
+  -- Plays a jet flight to dest {x, y, z}. opt: plan (one already made), err (yaw error, rad), wait (ms of sim time the whole may take).
+  -- Returns true and a table (miss, ticks, ...) or nil and why.
+  function FLIGHT.jet(T, dest, opt)
+    opt = opt or {}
+    local w = me(T)
+    local world = opt.world
+    if (ammoOf(T, "kUtilityJetpack") or 0) == 0 then return nil, "no-ammo" end
+    local ok, why = EXEC.take(T, "kUtilityJetpack")
+    if not ok then return nil, why end
+    EXEC.wait(1200, function() local u = utility() return u and u.kind == "jetpack" end)
+    local env = FLIGHT.env(world)
+    local u = utility()
+    w = me(T)
+    local gy = env.ground(w.pos.x, w.pos.y + 4, w.pos.z)
+    local s = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = fuelBound(u), off = gy and max(-1, min(4, w.pos.y - gy)) or 0}
+    local bearing = atan(dest.x - s.x, dest.z - s.z)
+    local err = opt.err or 0
+    local faceTo = bearing + err
+    ok, why = EXEC.call(T, string.format("face %.4f", faceTo), "face", {yaw = faceTo, tol = 0.004})
+    if not ok then return nil, why end
+    EXEC.wait(2000, function() return EXEC.still(T) end)
+    w = me(T)
+    s.x, s.y, s.z, s.yaw = w.pos.x, w.pos.y, w.pos.z, w.yaw
+    local camYaw
+    do
+      local okc, cam = pcall(function() return wum.render and wum.render.gameCamera and wum.render.gameCamera() end)
+      if okc and cam and cam.fwd then
+        local f = cam.fwd
+        camYaw = atan(f.x or f[1] or 0, f.z or f[3] or 0)
+      end
+    end
+    local po = {}
+    for k, v in pairs(opt.plan or {}) do po[k] = v end
+    po.pause = pauser()
+    -- the worm slides on after it touches down: flights measured 7 units short of the plan along the way (s4, s5)
+    local pdest = dest
+    do
+      local ex, ez = dest.x - s.x, dest.z - s.z
+      local ed = sqrt(ex * ex + ez * ez)
+      if ed > 100 then pdest = {x = dest.x + ex / ed * K.slide, y = dest.y, z = dest.z + ez / ed * K.slide} end
+    end
+    local plan, pwhy = FLIGHT.jetPlan(s, pdest, env, po)
+    if not plan then return nil, pwhy end
+    local steps = FLIGHT.steps(plan)
+    local lastY = w.pos.y
+    local info = {camYaw = camYaw, from = {x = s.x, y = s.y, z = s.z}, to = {x = dest.x, y = dest.y, z = dest.z}, yaw = s.yaw, face = faceTo, fuel = s.fuel,
+      plan = {up = plan.up, fwd = plan.fwd, coast = plan.coast}, predicted = {x = plan.land.x, y = plan.land.y, z = plan.land.z,
+      ticks = plan.land.t, miss = plan.miss}}
+    do
+      local mp = {}
+      FLIGHT.jetFly({x = s.x, y = s.y, z = s.z, vx = 0, vy = 0, vz = 0, yaw = s.yaw, fuel = s.fuel, off = s.off}, plan, env, {path = mp, max = 700})
+      local out = {}
+      for i = 5, #mp, 5 do out[#out + 1] = string.format("%d:%.0f,%.0f,%.0f", i, mp[i][1], mp[i][2], mp[i][3]) end
+      info.mpath = table.concat(out, ";")
+    end
+    local id, sw = post(T, "sequence", steps)
+    if not id then return nil, sw end
+    local t0, took = tick(), nil
+    local rows, seen, landedAt = {}, false, nil
+    local limit = t0 + plan.land.t + 220
+    local lastSample = -10
+    local keyEnd, braked, extended, trims = nil, false, 0, {}
+    local trimPause = pauser()
+    local ux, uz = dest.x - s.x, dest.z - s.z
+    local ud = sqrt(ux * ux + uz * uz)
+    ux, uz = ux / ud, uz / ud
+    while true do
+      EXEC.frame()
+      local ww = me(T)
+      local now = tick()
+      if now - lastSample >= 5 then
+        lastSample = now
+        sample(T, rows, t0)
+      end
+      if ww.physicsState ~= 0 or ww.state == "jetpacking" then
+        if not seen then keyEnd = now + plan.up + plan.fwd + plan.coast end
+        seen = seen or now
+      end
+      -- the trim: once the thrust is over, where would it land if the forward key went on for c more ticks? The key goes on for
+      -- c* (more than planned: a press is added; fewer: the keys are let go when c* is 0)
+      if opt.trim == true and seen and not braked and not landedAt and ww.state == "jetpacking" and now >= seen + plan.up + plan.fwd + 2 then
+        local st = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000, yaw = ww.yaw, fuel = 0,
+          off = s.off}
+        local function signed(c)
+          local r = FLIGHT.jetFly(st, {up = 0, fwd = 0, coast = c}, env, {max = 400})
+          trimPause(r.t / 10)
+          return (r.x - dest.x) * ux + (r.z - dest.z) * uz, r
+        end
+        local lo, hi = 0, 260
+        local f0, fh = signed(0), signed(hi)
+        local c
+        if f0 >= 0 then c = 0 elseif fh <= 0 then c = hi else
+          while hi - lo > 1 do
+            local mid = (lo + hi) // 2
+            if signed(mid) < 0 then lo = mid else hi = mid end
+          end
+          c = (abs(signed(lo)) <= abs(signed(hi))) and lo or hi
+        end
+        local rem = keyEnd - now
+        if c <= 0 and rem > 0 then
+          wum.pilot.cancel()
+          braked = true
+          trims[#trims + 1] = string.format("%d:brake(rem %d)", now - t0, rem)
+        elseif c > rem + 1 and extended < 12 then
+          local id2 = wum.pilot.hold("MoveForward", c - rem)
+          if id2 then keyEnd = now + c extended = extended + 1 trims[#trims + 1] = string.format("%d:+%d", now - t0, c - rem) end
+        end
+      end
+      if seen and not landedAt and (ww.physicsState or 0) == 0 and now - seen > 3 then landedAt = now end
+      if landedAt and now - landedAt >= 2 then break end
+      if now > limit then info.timeout = true break end
+      if EXEC.phase() ~= "play" and EXEC.phase() ~= "retreat" then info.phase = EXEC.phase() break end
+    end
+    EXEC.wait(2000, function() return EXEC.still(T) end)
+    w = me(T)
+    local e = res[id]
+    res[id] = nil
+    info.ended = e and (e.ok and "ok" or e.why) or "?"
+    info.landed = {x = w.pos.x, y = w.pos.y, z = w.pos.z}
+    info.ticks = (landedAt or tick()) - t0
+    info.takeoff = seen and seen - t0 or nil
+    info.miss = flat(w.pos, dest)
+    info.model = flat(w.pos, plan.land)
+    info.hp = w.health
+    info.path = table.concat(rows, ";")
+    info.trims = table.concat(trims, " ")
+    return true, info
+  end
+
+  -- A descent. The worm is in the air (state 2 or the jet), the Parachute is taken or is taken here. target: {x, y, z}. opt.yaw:
+  -- the facing to hold (it is not turned); opt.open: false to leave the opening to the game. Returns true, info; or nil, why.
+  function FLIGHT.descend(T, target, opt)
+    opt = opt or {}
+    local world = opt.world
+    local env = FLIGHT.env(world)
+    local w = me(T)
+    local ok, why
+    if (ammoOf(T, "kUtilityParachute") or 0) == 0 then return nil, "no-ammo" end
+    local held = utility()
+    if not (held and held.kind == "parachute") then
+      local id, sw = post(T, "select", "kUtilityParachute")
+      if not id then return nil, sw end
+      EXEC.wait(1500, function() local u = utility() return u and u.kind == "parachute" end)
+    end
+    local t0 = tick()
+    local info = {target = {x = target.x, y = target.y, z = target.z}, ammo = ammoOf(T, "kUtilityParachute")}
+    local rows, lastSample, opened, pressed = {}, -10, nil, nil
+    local lag = opt.lag or K.pressLag
+    local falling = 0
+    local pending                      -- the press posted: its tick
+    local planned
+    while true do
+      local ww = me(T)
+      local now = tick()
+      if now - lastSample >= 5 then
+        lastSample = now
+        sample(T, rows, t0)
+      end
+      local u = utility()
+      if u and u.kind == "parachute" and u.active and not opened then
+        opened = now
+        info.openedAt = now - t0
+      end
+      if opened and (ww.physicsState or 0) == 0 and now - opened > 5 then break end
+      if not opened and (ww.physicsState or 0) == 0 and now - t0 > 25 then info.grounded = true break end
+      if EXEC.phase() ~= "play" and EXEC.phase() ~= "retreat" then info.phase = EXEC.phase() break end
+      if now - t0 > 1600 then info.timeout = true break end
+      -- the press: once the worm falls, work out the tick of the press and post it as a sequence step, which is exact in ticks
+      if not opened and not pressed and ww.pos and (ww.physicsState or 0) ~= 0 and opt.open ~= false then
+        local s = {x = ww.pos.x, y = ww.pos.y, z = ww.pos.z, vx = ww.vel.x / 1000, vy = ww.vel.y / 1000, vz = ww.vel.z / 1000}
+        if s.vy < K.lookVy or opt.anyway then   -- near the apex the canopy lift is not known (s23-s25: misses of 30 to 260 only from there)
+          -- worked out over several frames from the state of this tick; the press is counted from it
+          local plan = FLIGHT.chuteOpen(s, ww.yaw, target, env, {rounds = 1, latest = 150, pause = pauser()})
+          -- the fall is followed until the press is a few ticks away: the model's drift over a long fall is then not in the plan
+          info.looks = (info.looks or 0) + 1
+          if plan and not info.look1 then info.look1 = string.format("t%d vy%.3f open%d miss%.0f pos %.0f,%.0f,%.0f v %.3f,%.3f yaw %.2f", now - t0, s.vy, plan.open, plan.miss, s.x, s.y, s.z, s.vx, s.vz, ww.yaw or 0) end
+          if plan then info.lookN = string.format("t%d now%d tick%d open%d lag%d", now - t0, now, tick(), plan.open, lag) end
+          if plan and now + plan.open - tick() > lag + 8 then plan = nil end
+          if plan then
+            local at = max(0, now + plan.open - lag - tick())
+            local id, why2 = post(T, "sequence", {{"FireUtil", at = at, ticks = 2}})
+            pressed = {tick = now, at = at, id = id}
+            do
+              local mp, out = {}, {}
+              local rr = FLIGHT.chuteFly(s, plan.yaw, plan.open, env, {max = 1200, path = mp})
+              for i = 5, #mp, 5 do out[#out + 1] = string.format("%d:%.0f,%.0f,%.0f", i, mp[i][1], mp[i][2], mp[i][3]) end
+              info.mpath = table.concat(out, ";")
+              info.glideBlocked = FLIGHT.castPath(mp, env, pauser(), 2, true) or nil   -- an obstacle on the planned glide (s34: a ledge 100 short)
+              info.mland = string.format("%.0f,%.0f,%.0f t%d %s", rr.x, rr.y, rr.z, rr.t, rr.how)
+              info.tgy = env.ground(target.x, target.y + 30, target.z)
+              info.yawPlan = plan.yaw
+              info.wind = string.format("%.3e,%.3e", env.wind.x or 0, env.wind.z or 0)
+            end
+            info.press = {tick = now - t0, at = at, plan = {open = plan.open, miss = plan.miss, along = plan.along, side = plan.side,
+              how = plan.land.how, t = plan.land.t}, state = {x = s.x, y = s.y, z = s.z, vy = s.vy}, why = why2}
+          end
+        end
+      end
+      EXEC.frame()
+    end
+    EXEC.wait(2500, function() return EXEC.still(T) end)
+    w = me(T)
+    info.landed = {x = w.pos.x, y = w.pos.y, z = w.pos.z}
+    info.miss = flat(w.pos, target)
+    info.hp = w.health
+    info.ticks = tick() - t0
+    info.path = table.concat(rows, ";")
+    return true, info
+  end
+
+  -- ------------------------------------------------------------ a stance of kind "fly"
+  -- The stance's pos is where the flight ends (a point of the land). A crate stance has the crate's place as well.
+  function FLIGHT.go(T, stance, untilMs)
+    local lv = T.lv
+    local sigma = lv.error.flight * SKILL.ANGLE
+    T.fly = T.fly or RAND.new(RAND.seed((T.player or {}).seed or 0, T.team or 0, T.index or 0, "fly"))
+    local err = SKILL.normal(T.fly) * sigma
+    local dest = stance.cratePos or stance.pos
+    local ok, info = FLIGHT.jet(T, {x = dest.x, y = dest.y, z = dest.z}, {err = err})
+    if not ok then return false, info end
+    T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0, reroutes = 0}
+    T.moves.flights = (T.moves.flights or 0) + 1
+    log(T, "jet", {miss = info.miss, model = info.model, ticks = info.ticks, hp = info.hp, err = err, crate = stance.crate and true or nil})
+    return true
+  end
+
+  local walkGo = EXEC.go
+  function EXEC.go(T, stance, untilMs)
+    if stance.kind == "fly" then return FLIGHT.go(T, stance, untilMs) end
+    return walkGo(T, stance, untilMs)
+  end
+
+  -- ------------------------------------------------------------ test turns
+  -- MENTAT_TEST.exec{flight = {kind = "jet" | "chute" | "lift", seed, dist (600), min (120), tries}}. The turn only flies, and ends.
+  --   jet: to a spot of the land `min` to `dist` units away that a plan reaches.
+  --   lift: the jetpack straight up `up` ticks, then the Parachute, glided to a spot in its reach (a jet and a canopy, as a person does).
+  --   chute: the worm falls from a ledge ... (not yet: use lift)
+  local function candidates(T, env, r, w, lo, hi, count)
+    local out = {}
+    for _ = 1, count do
+      local a, d = r() * 2 * math.pi, lo + r() * (hi - lo)
+      local x, z = w.pos.x + sin(a) * d, w.pos.z + cos(a) * d
+      local gy = env.ground(x, w.pos.y + 150, z)
+      if gy and gy > env.water + 14 then
+        local flatOk = FLIGHT.flatSpot(env, x, gy, z)
+        if flatOk then out[#out + 1] = {x = x, y = gy, z = z, a = a, d = d} end
+      end
+    end
+    return out
+  end
+
+  local function wait(T)
+    local t0 = ms()
+    while not wum.pilot.available() do
+      if not T.readied and ms() - t0 >= 600 then T.readied = wum.pilot.ready() end
+      EXEC.sleep(20)
+    end
+    T.start = ms()
+  end
+
+  local function finish(T, row)
+    row.did = T.did
+    U.log("info", "flight: " .. wum.json.encode(row))
+    EXEC.call(T, "skip", "skip")
+  end
+
+  function EXEC.flightTurn(T, s)
+    wait(T)
+    local kind = s.kind or "jet"
+    local row = {turn = T.index, team = T.team, worm = T.worm, level = T.level, kind = kind, seed = s.seed}
+    local r = RAND.new(RAND.seed(s.seed or 1, T.team, T.index, "flight"))
+    local w = me(T)
+    row.hp0, row.pos0 = w.health, {x = w.pos.x, y = w.pos.y, z = w.pos.z}
+    local world = WORLD.capture()
+    local env = FLIGHT.env(world)
+    if kind == "jet" then
+      local list = candidates(T, env, r, w, s.min or 120, s.dist or 600, 90)
+      local base = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = K.fuelFull - 250}
+      local pause = pauser()
+      local pick
+      for _, c in ipairs(list) do
+        local plan = FLIGHT.jetPlan({x = base.x, y = base.y, z = base.z, yaw = atan(c.x - base.x, c.z - base.z), fuel = base.fuel}, c, env, {pause = pause, ups = {0, 30, 70}, tol = 4})
+        if plan and plan.miss <= 4 and plan.land.y > env.water + 8 then pick = c break end
+      end
+      if not pick then
+        row.ok, row.why = false, "no destination"
+        return finish(T, row)
+      end
+      row.target = {x = pick.x, y = pick.y, z = pick.z}
+      row.dist = pick.d
+      local sigma = T.lv.error.flight * SKILL.ANGLE
+      local err = SKILL.normal(T.hand) * sigma
+      row.err = err
+      local ok, info = FLIGHT.jet(T, pick, {err = err, world = world})
+      row.ok = ok and true or false
+      if ok then for k, v in pairs(info) do row[k] = v end else row.why = info end
+      return finish(T, row)
+    elseif kind == "lift" then
+      local ok, info = EXEC.flightLift(T, s, r, w, env, world)
+      row.ok = ok and true or false
+      if ok then for k, v in pairs(info) do row[k] = v end else row.why = info end
+      return finish(T, row)
+    end
+    row.ok, row.why = false, "unknown kind"
+    return finish(T, row)
+  end
+
+  -- Straight up with the jetpack `up` ticks, the Parachute, a glide to a place that is in reach.
+  function EXEC.flightLift(T, s, r, w, env, world)
+    if (ammoOf(T, "kUtilityJetpack") or 0) == 0 or (ammoOf(T, "kUtilityParachute") or 0) == 0 then return nil, "no-ammo" end
+    local ok, why = EXEC.take(T, "kUtilityJetpack")
+    if not ok then return nil, why end
+    EXEC.wait(1200, function() local u = utility() return u and u.kind == "jetpack" end)
+    local fuel = fuelBound(utility())
+    local base = {x = w.pos.x, y = w.pos.y, z = w.pos.z, yaw = 0, fuel = fuel, off = 0}
+    local gy = env.ground(w.pos.x, w.pos.y + 4, w.pos.z)
+    base.off = gy and max(-1, min(4, w.pos.y - gy)) or 0
+    local up = s.up or (50 + floor(r() * 30))
+    -- where the climb ends: the model's state when the thrust has stopped, and a few ticks more (the pick-up of the canopy)
+    local climb = {}
+    local fl = FLIGHT.jetFly(base, {up = up, fwd = 0, coast = 0}, env, {max = up + 120, path = climb})
+    local apex = fl
+    -- a roof or a ledge above the worm stops the climb: nothing is flown from there
+    local up30 = {}
+    for k = 1, min(#climb, up + 40) do up30[k] = climb[k] end
+    if FLIGHT.castPath(up30, env, pauser(), 2) then return nil, "blocked climb" end
+    -- the glide's reach from there, for a target: tried over places in all directions
+    local best
+    for _ = 1, s.tries or 400 do
+      local a, d = r() * 2 * math.pi, (s.min or 120) + r() * ((s.dist or 600) - (s.min or 120))
+      local t = {x = w.pos.x + sin(a) * d, z = w.pos.z + cos(a) * d}
+      t.y = env.ground(t.x, w.pos.y + 150, t.z)
+      if t.y and t.y > env.water + 14 and abs(t.y - w.pos.y) < 60 then
+        -- from the state some ticks after the thrust (the pick-up takes about 30 ticks)
+        -- the live press waits for a fall of 0.09 units/ms (descend): the plan starts from the same state (s27: planned 15 to 50
+        -- ticks of fall, lived 0 to 10, and a press that cannot come earlier than the lag opens late and lands 30 to 60 short)
+        local j = up + 30
+        for k = up + 2, #climb do
+          if (climb[k][2] - climb[k - 1][2]) / K.tick < K.lookVy then j = k break end
+        end
+        j = min(#climb, j + (K.selectLag or 10))   -- the Parachute is taken in the fall (select + wait): s29 pressed at 0.19 units/ms
+        local st = climb[j]
+        local vy = (climb[j][2] - climb[j - 1][2]) / K.tick
+        local plan = FLIGHT.chuteOpen({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, atan(t.x - w.pos.x, t.z - w.pos.z), t, env, {rounds = 3, latest = 150, pause = pauser()})
+        if plan and plan.miss <= 9 and plan.land.how == "land" and plan.open >= 9 and plan.open <= 60 and FLIGHT.flatSpot(env, t.x, t.y, t.z) then
+          local gp = {}
+          FLIGHT.chuteFly({x = st[1], y = st[2], z = st[3], vx = 0, vy = vy, vz = 0}, plan.yaw, plan.open, env, {max = 1200, path = gp})
+          if not FLIGHT.castPath(gp, env, pauser(), 2, true) then
+            best = {t = t, plan = plan, d = d}
+            break
+          end
+        end
+      end
+    end
+    if not best then return nil, "no destination" end
+    local info = {target = {x = best.t.x, y = best.t.y, z = best.t.z}, up = up, wantYaw = best.plan.yaw, dist = best.d,
+      planned = {open = best.plan.open, miss = best.plan.miss}}
+    local sigma = T.lv.error.flight * SKILL.ANGLE
+    local err = SKILL.normal(T.hand) * sigma
+    ok, why = EXEC.call(T, string.format("face %.4f", best.plan.yaw + err), "face", {yaw = best.plan.yaw + err, tol = 0.004})
+    if not ok then return nil, why end
+    EXEC.wait(2000, function() return EXEC.still(T) end)
+    local hp0 = me(T).health
+    local id, sw = post(T, "sequence", {{"FireUtil", at = 0, ticks = up}})
+    if not id then return nil, sw end
+    local t0 = tick()
+    EXEC.wait(2000, function() return res[id] end)
+    res[id] = nil
+    local ok2, d = FLIGHT.descend(T, best.t, {world = world})
+    if not ok2 then return nil, d end
+    for k, v in pairs(d) do info[k] = v end
+    info.hp0 = hp0
+    info.fall = hp0 - (info.hp or hp0)
+    info.t0 = t0
+    -- the climb stopped short (a roof the casts missed): the live plan from the real state could not reach the target. The worm
+    -- still lands on the canopy; the flight is reported as not made, so the caller flies on from where it is.
+    local lp = info.press and info.press.plan
+    if lp and lp.miss > 25 then return nil, string.format("climb stopped short (live plan miss %.0f, landed %.0f off)", lp.miss, info.miss or -1) end
+    return true, info
+  end
+
+
+  -- ------------------------------------------------------------ the planner's part
+  -- Where a flight could end, besides the places a walk reaches: a crate, and a spot beside an enemy (in the open, in sight of it).
+  local RANGE, NEARMIN = 800, 90           -- units a flight goes at most; at least (a shorter one is a walk)
+  local EYE = 15
+  local function dist3(a, b) return sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- A cheap look whether a flight from the worm's place reaches a point: the plan, or nil.
+  local function reach(me, dest, env, fuel, pause)
+    local s = {x = me.pos.x, y = me.pos.y, z = me.pos.z, yaw = atan(dest.x - me.pos.x, dest.z - me.pos.z), fuel = fuel or K.fuelFull - 250, off = 0}
+    local plan = FLIGHT.jetPlan(s, dest, env, {ups = {0, 30, 70}, tol = 6, max = 420, pause = pause})
+    if plan and plan.miss <= 8 and plan.land.how == "land" and not plan.land.crash then return plan end
+  end
+
+  local function spots(world, me, env, e)
+    local out = {}
+    for k = 0, 7 do
+      local a = k * math.pi / 4
+      local x, z = e.pos.x + sin(a) * 90, e.pos.z + cos(a) * 90
+      local gy = env.ground(x, e.pos.y + 120, z)
+      if gy and gy > env.water + 14 and abs(gy - e.pos.y) < 70 then
+        local p = {x = x, y = gy, z = z}
+        local t = world.ray(p.x, p.y + EYE, p.z, e.pos.x, e.pos.y + 10, e.pos.z)
+        if not t then       -- nothing between: the enemy is in sight from there
+          out[#out + 1] = {pos = p, up = gy - e.pos.y, near = dist3(p, me.pos)}
+        end
+      end
+    end
+    table.sort(out, function(a, b)
+      if abs(a.up - b.up) > 4 then return a.up > b.up end
+      return a.near < b.near
+    end)
+    return out
+  end
+
+  -- The cost of a flight to a level, in points: a flight is a thing a good player does when it clearly pays.
+  function FLIGHT.cost(lv) return max(2, 14 - 2 * (lv.movement.flightLookAhead or 0)) end
+
+  MOVE.extra(function(world, lv, out)
+    local me = world.me
+    local ammo = world.ammo and world.ammo.kUtilityJetpack
+    if not ammo or ammo == 0 or lv.search.stances <= 0 or me.anchored or world.flightOff then return end
+    local env = FLIGHT.env(world, nil, true)
+    local fuel = K.fuelFull - 250
+    local have = {}
+    local pcallOk, err = pcall(function()
+    for _, s in ipairs(out) do if s.crate then have[s.crate] = true end end
+    local list = {}
+    for ci, c in ipairs(world.crates) do
+      local d = flat(c.pos, me.pos)
+      if not have[ci] and d >= NEARMIN and d <= RANGE then list[#list + 1] = {pos = c.pos, crate = ci, d = d} end
+    end
+    table.sort(list, function(a, b) return a.d < b.d end)
+    local made = 0
+    for i = 1, min(#list, 2) do
+      local c = list[i]
+      local plan = reach(me, c.pos, env, fuel, world.pause)
+      if plan then
+        out[#out + 1] = {id = "fc" .. c.crate, kind = "fly", pos = PHYS.v(c.pos.x, c.pos.y, c.pos.z), crate = c.crate, cratePos = c.pos,
+          ms = 1500 + plan.ticks * K.tick, dist = c.d, taste = -FLIGHT.cost(lv), plan = plan}
+        made = made + 1
+      end
+    end
+    local near = {}
+    for _, e in ipairs(world.enemies) do
+      local d = flat(e.pos, me.pos)
+      if d >= NEARMIN + 60 and d <= RANGE then near[#near + 1] = {e = e, d = d} end
+    end
+    table.sort(near, function(a, b)
+      if a.d ~= b.d then return a.d < b.d end
+      return a.e.slot < b.e.slot
+    end)
+    for i = 1, min(#near, 2) do
+      local e = near[i].e
+      for _, sp in ipairs(spots(world, me, env, e)) do
+        local plan = reach(me, sp.pos, env, fuel, world.pause)
+        if plan then
+          out[#out + 1] = {id = "fe" .. e.slot, kind = "fly", pos = PHYS.v(sp.pos.x, sp.pos.y, sp.pos.z), ms = 1500 + plan.ticks * K.tick,
+            dist = near[i].d, taste = -FLIGHT.cost(lv), plan = plan}
+          made = made + 1
+          break
+        end
+      end
+    end
+    world.pause(2)
+    end)
+    if not pcallOk and err ~= PHYS.SPENT then error(err, 0) end
+  end)
+
+  -- ------------------------------------------------------------ the items as a family
+  -- Jetpack: worth a crate the legs cannot reach (half of its worth: there is a flight to make), and a way out from under
+  -- Sandtide's line. Parachute: worth nothing to use alone; only a test forces it (and the fall guard below plays it).
+  local function forced(ctx, item) return ctx.force.weapon ~= nil and (ctx.force.weapon == item.name or ctx.force.weapon == item.k.key) end
+  local FORCED = 10000
+
+  local function selfTarget(ctx) return {{id = "self", slot = ctx.me.slot, pos = ctx.me.pos}} end
+
+  local function jetOptions(ctx, item, query)
+    local world, me = ctx.world, ctx.me
+    local env = FLIGHT.env(world, nil, true)
+    local best, bestV = nil, nil
+    local have = {}
+    for _, s in ipairs(ctx.stances or {}) do if s.crate and s.kind ~= "fly" then have[s.crate] = true end end
+    for ci, c in ipairs(world.crates) do
+      local d = flat(c.pos, me.pos)
+      if not have[ci] and d >= NEARMIN and d <= RANGE then
+        local v = 0.5 * SCORE.crate(ctx, c)
+        if (not bestV or v > bestV) and v > 0 and (not query or reach(me, c.pos, env, nil, world.pause)) then best, bestV = {pos = c.pos, crate = ci}, v end
+      end
+    end
+    if not best and forced(ctx, item) and query then
+      -- anywhere dry, 150 to 450 units off, on the best-placed ring spot
+      for _, d in ipairs{300, 200, 400, 150} do
+        for k = 0, 11 do
+          local a = k * math.pi / 6 + 0.3
+          local x, z = me.pos.x + sin(a) * d, me.pos.z + cos(a) * d
+          local gy = env.ground(x, me.pos.y + 150, z)
+          if gy and gy > env.water + 14 and abs(gy - me.pos.y) < 80 and reach(me, {x = x, y = gy, z = z}, env, nil, world.pause) then
+            best, bestV = {pos = {x = x, y = gy, z = z}}, 0
+            break
+          end
+        end
+        if best then break end
+      end
+    end
+    return best, bestV
+  end
+
+  FAMILY.register("flight", {
+    targets = selfTarget,
+    estimate = function(ctx, item)
+      if item.k.key ~= "Jetpack" then return forced(ctx, item) and FORCED or nil end
+      local best, v = jetOptions(ctx, item, false)           -- no land query here: solve looks whether the flight can be made
+      if best or forced(ctx, item) then return (v or 0) + (forced(ctx, item) and FORCED or 0) end
+      return nil
+    end,
+    solve = function(ctx, stance, item)
+      if stance.kind ~= "here" then return {} end
+      if item.k.key == "Jetpack" then
+        local best, v = jetOptions(ctx, item, true)
+        if not best then return {} end
+        return {{how = "fly", dest = best.pos, crate = best.crate, rows = {}, flat = (v or 0) + (forced(ctx, item) and FORCED or 0), continues = true}}
+      end
+      if not forced(ctx, item) then return {} end
+      return {{how = "chute", rows = {}, flat = FORCED, continues = true}}
+    end,
+    exec = function(T, plan)
+      local o = plan.option
+      if o.how == "fly" then
+        local sigma = T.lv.error.flight * SKILL.ANGLE
+        T.fly = T.fly or RAND.new(RAND.seed((T.player or {}).seed or 0, T.team or 0, T.index or 0, "fly"))
+        local err = SKILL.normal(T.fly) * sigma
+        local ok, info = FLIGHT.jet(T, o.dest, {err = err})
+        if not ok then return nil, info end
+        log(T, "jet item", {miss = info.miss, model = info.model, ticks = info.ticks, hp = info.hp, err = err, crate = o.crate})
+        return nil, "continue"
+      end
+      local r = RAND.new(RAND.seed((T.player or {}).seed or 0, T.team or 0, T.index or 0, "lift"))
+      local w = me(T)
+      local ok, info = EXEC.flightLift(T, {min = 120, dist = 450}, r, w, FLIGHT.env(nil, nil, true), nil)
+      if not ok then return nil, info end
+      log(T, "chute item", {miss = info.miss, hp = info.hp, fall = info.fall, open = info.openedAt})
+      return nil, "continue"
+    end,
+  })
+
+  -- ------------------------------------------------------------ a fall that would hurt
+  -- A worm that falls far (a drop of FALL units or more) with the Parachute in the panel takes it and opens it, at the levels that
+  -- look ahead (flightLookAhead 3 or more). The canopy opens by itself below -0.2251 units/ms, so this makes it a little sooner.
+  local FALL = 150
+  local guard = {}
+  local function reset() guard = {} end
+  U.on("melange.match.start", reset)
+  U.on("melange.match.end", reset)
+  U.on("melange.frame", function()
+    local cur = EXEC.current and EXEC.current()
+    if not cur then return end
+    local t = wum.game.turn()
+    if not t or (t.phase ~= "play") then return end
+    local slot = wum.game.activeWorm and wum.game.activeWorm()
+    local w
+    for _, r in ipairs(wum.game.worms() or {}) do
+      if r.slot == slot then w = r break end
+    end
+    if not w or not w.alive or w.state ~= "falling" or (w.vel and w.vel.y or 0) > -60 then return end
+    local g = guard[cur.index]
+    if g and g.done then return end
+    local pl = PERSONAS.player and PERSONAS.player(cur.team, slot)
+    local lv = pl and LEVELS.get(EXEC.switches().level or pl.level)
+    if not lv or (lv.movement.flightLookAhead or 0) < 3 then return end
+    if (ammoOf({team = cur.team}, "kUtilityParachute") or 0) == 0 then return end
+    local t0, why = nil, nil
+    local ray = function(x0, y0, z0, x1, y1, z1) return wum.game.landRay(x0, y0, z0, x1, y1, z1) end
+    local low = (wum.game.match() or {}).waterLevel or 0
+    local tt = ray(w.pos.x, w.pos.y, w.pos.z, w.pos.x, low - 100, w.pos.z)
+    local h = type(tt) == "number" and tt * (w.pos.y - low + 100) or nil
+    if not h or h < FALL then return end
+    local damage = EXEC.dropDamage and EXEC.dropDamage(h) or 1
+    if damage <= 0 then return end
+    g = g or {}
+    guard[cur.index] = g
+    if not g.select then
+      local id, why2 = wum.pilot.select("kUtilityParachute")
+      g.select = id and tick() or false
+      U.log("info", string.format("flight: turn %d team %d a fall of %.0f units (%d HP): parachute %s", cur.index, cur.team, h, damage, id and "taken" or tostring(why2)))
+      if not id then g.done = true end
+      return
+    end
+    local u = utility()
+    if u and u.kind == "parachute" then
+      if u.active then
+        g.done = true
+      elseif not g.pressed then
+        local id = wum.pilot.hold("FireUtil", 2)
+        g.pressed = id and true or false
+        U.log("info", string.format("flight: turn %d team %d parachute opened at %.0f units up", cur.index, cur.team, h))
+      end
+    end
+  end)
+
+  FLIGHT.fuelBound = fuelBound
+end
+
+-- ==== src/78_rope.lua ====
+-- ROPE: the Ninja Rope as movement (docs/re/hands-rope.md in Melange; plugins/mentat/docs/rope.md here).
+--
+-- A worm that wants a place it cannot walk to fires the hook along a line, hangs, pumps the swing, lets go at the tick that sends
+-- it to the place, and lands. Everything but the landing is a closed formula (VERIFIED to 0.003 units on swings of the real game),
+-- so a plan is a search over the formula: which line to fire, how long to pump, which tick to let go.
+--
+--   Model     ROPE.hook (the state a hook gives), ROPE.step, ROPE.where, ROPE.letgo, ROPE.fly, ROPE.search
+--   Planning  ROPE.stances(world, lv, out): rope stances, for MOVE.extra   {kind = "rope", pos = where it lands, ms, rope = {...}}
+--   Playing   ROPE.go(T, stance, untilMs): EXEC.go for a rope stance; the family model of the item ("rope"), for a forced use
+--   Tests     MENTAT_TEST.exec{rope = {seed, min, max}}: a turn that only ropes to one of the places the level could (EXEC.ropeTurn)
+--
+-- State s = {ax, ay, az (the anchor), yaw, L (length), th (angle from straight down), om (its change a tick)}: the game's own
+-- numbers (wum.game.utility() reads them). One tick is 20 ms. u is the swing input (+1 = RopeForward, the way the worm faces).
+do
+  local K = {
+    pump = -0.06,         -- om += pump * u / (0.001 r^2 + r)
+    damp = 0.99,          -- om *= damp while no swing key is held
+    grav = -0.1,          -- om += grav * sin(th) / L at gravity -0.00025 (it follows the world's gravity)
+    short = 4,            -- units of length a tick of RopeShorten or RopeLengthen
+    minLen = 10, maxLen = 450,
+    range = 450,          -- the hook dies this far from the feet
+    eye = 15,             -- the hook starts this far over the feet
+    tick = 20,            -- ms
+    lag = 3,              -- ticks from a sequence's call to the first step that takes its input (calibrated in game)
+    shots = 5,
+    aimMin = -0.5236, aimMax = 1.5708,
+    g = -0.00025,
+    robust = 2,           -- ticks either side of the let-go that must also land close
+    timeCost = 0.015,     -- units of landing error a tick of waiting is worth (a second is about 1 unit)
+    releaseJitter = 12,   -- ticks of error in the let-go for each unit of the level's rope error
+    near = 50,            -- a let-go this many ticks ahead is sent with its keys; a later one waits for the next plan
+    maxPlanMiss = 12,     -- a plan whose landing (by the game's sweep) is further from the goal than this is not played
+    minRelease = 40,      -- no let-go from a rope shorter than this: it whips, and a tick off turns the flight a lot
+  }
+  ROPE.K = K
+
+  local sin, cos, sqrt, atan = math.sin, math.cos, math.sqrt, math.atan
+
+  function ROPE.copy(s)
+    return {ax = s.ax, ay = s.ay, az = s.az, yaw = s.yaw, L = s.L, th = s.th, om = s.om}
+  end
+
+  -- The worm's place with the state after a step (th + om, as the game does).
+  function ROPE.where(s)
+    local f = s.th + s.om
+    local h = -s.L * sin(f)
+    return {x = s.ax + h * sin(s.yaw), y = s.ay - s.L * cos(f), z = s.az + h * cos(s.yaw)}
+  end
+
+  local function kgOf(g) return K.grav * (g or K.g) / K.g end
+  ROPE.kg = kgOf
+
+  -- One tick: a length change dl (-1 shorter, +1 longer; refused ones are not modelled), then the swing. Changes s.
+  function ROPE.step(s, u, dl, kg)
+    s.th = s.th + s.om
+    if s.th > math.pi then s.th = s.th - 2 * math.pi elseif s.th < -math.pi then s.th = s.th + 2 * math.pi end
+    local L = s.L
+    if dl ~= 0 then
+      local L2 = math.max(K.minLen, math.min(K.maxLen, L + dl * K.short))
+      s.om = s.om * L / L2
+      s.L, L = L2, L2
+    end
+    s.om = s.om + K.pump * u / (0.001 * L * L + L)
+    if u == 0 then s.om = s.om * K.damp end
+    s.om = s.om + kg * sin(s.th) / L
+  end
+
+  local function dir(yaw, pitch)
+    local c = cos(pitch)
+    return c * sin(yaw), sin(pitch), c * cos(yaw)
+  end
+
+  -- The state of a hook fired from feet along yaw and pitch (the aim), or nil and why. world.ray is the land query.
+  function ROPE.hook(world, feet, yaw, pitch)
+    if pitch < K.aimMin - 1e-6 or pitch > K.aimMax + 1e-6 then return nil, "aim" end
+    local dx, dy, dz = dir(yaw, pitch)
+    local sx, sy, sz = feet.x, feet.y + K.eye, feet.z
+    local t = world.ray(sx, sy, sz, sx + dx * K.range, sy + dy * K.range, sz + dz * K.range)
+    if not t then return nil, "no land" end
+    local ax, ay, az = sx + dx * K.range * t, sy + dy * K.range * t, sz + dz * K.range * t
+    local L = sqrt((ax - feet.x) ^ 2 + (ay - feet.y) ^ 2 + (az - feet.z) ^ 2)
+    if L > K.range or L < 30 then return nil, "range" end
+    local h = sqrt((ax - sx) ^ 2 + (az - sz) ^ 2)
+    return {ax = ax, ay = ay, az = az, yaw = yaw, L = L, th = atan(h, ay - sy), om = 0}
+  end
+
+  -- Letting go with the state s and the keys u, dl held: where the worm is, and its speed (units per ms): one more swing step.
+  function ROPE.letgo(s, u, dl, kg)
+    local p0 = ROPE.where(s)
+    local c = ROPE.copy(s)
+    ROPE.step(c, u or 0, dl or 0, kg)
+    local p1 = ROPE.where(c)
+    return p1, {x = (p1.x - p0.x) / K.tick, y = (p1.y - p0.y) / K.tick, z = (p1.z - p0.z) / K.tick}, p0
+  end
+
+  -- Where a free flight from p with v (units per ms) is at ms.
+  function ROPE.fly(p, v, g, ms)
+    return {x = p.x + v.x * ms, y = p.y + v.y * ms + g * ms * ms / 2, z = p.z + v.z * ms}
+  end
+
+  -- The time (ms) a flight is down at height y again (the later crossing), and the point; nil when it never gets there.
+  function ROPE.cross(p, v, g, y)
+    local disc = v.y * v.y - 2 * g * (p.y - y)
+    if disc < 0 then return nil end
+    local t = (v.y + sqrt(disc)) / -g
+    if t < 0 then return nil end
+    return t, p.x + v.x * t, p.z + v.z * t
+  end
+
+  -- ---------------------------------------------------------------- the search
+  -- Pump rule: push with the motion. u = +1 when the worm moves forward (om < 0).
+  local function pumpDir(s)
+    if s.om < -1e-7 then return 1 elseif s.om > 1e-7 then return -1 end
+    return s.th > 0 and 1 or -1
+  end
+
+  -- The policies tried: shorten the rope for `short` ticks (a worm hangs off the ground only after that: it is pulled up the line to
+  -- the anchor), then pump with the motion for n ticks from `from`.
+  ROPE.POLICIES = {}
+  for _, short in ipairs{0, 20, 40, 60, 90} do
+    for _, n in ipairs{0, 60, 120, 180, 240} do
+      ROPE.POLICIES[#ROPE.POLICIES + 1] = {n = n, from = short, short = short > 0 and short or nil}
+    end
+  end
+  -- (the policies of every pump length at the first lift or none)
+  ROPE.COARSE = {}
+  for _, short in ipairs{0, 40, 90} do
+    for _, n in ipairs{0, 120} do ROPE.COARSE[#ROPE.COARSE + 1] = {n = n, from = short, short = short > 0 and short or nil} end
+  end
+
+  -- The policies worth trying from a state: all of ROPE.POLICIES, or with noShort (the land refused the last shorten) those without
+  -- one. (A let-go from a rope under K.minRelease is never offered: ROPE.search skips those ticks.)
+  function ROPE.policiesFor(s, noShort)
+    if not noShort then return ROPE.POLICIES end
+    local list = {}
+    for _, pol in ipairs(ROPE.POLICIES) do
+      if not pol.short then list[#list + 1] = pol end
+    end
+    return list
+  end
+
+  -- The inputs of a policy at tick t of state s: u, dl.
+  local function inputs(pol, t, s)
+    local u, dl = 0, 0
+    local from = pol.from or 0
+    if t >= from and t < from + pol.n then u = pumpDir(s) end
+    if pol.short and t < pol.short then dl = -1 end
+    return u, dl
+  end
+  ROPE.inputs = inputs
+
+  -- Plays the policy from s0 and offers every tick as a release: visit(t, s, u, dl) before that tick's step. Stops when visit
+  -- returns true. pause(n) is for the work budget. Returns the state at the end.
+  function ROPE.run(s0, pol, kg, maxT, visit, pause)
+    local s = ROPE.copy(s0)
+    for t = 0, maxT do
+      local u, dl = inputs(pol, t, s)
+      if visit(t, s, u, dl) then break end
+      ROPE.step(s, u, dl, kg)
+      if pause and t % 25 == 24 then pause(8) end      -- a tick of this is up to 500 instructions: a unit of work is 2000
+    end
+    return s
+  end
+
+  -- A state advanced by n free ticks (no key held).
+  function ROPE.free(s0, n, kg)
+    local s = ROPE.copy(s0)
+    for _ = 1, n do ROPE.step(s, 0, 0, kg) end
+    return s
+  end
+
+  -- The best releases to reach goal {x, y, z} from the state s0 (inputs take effect from its first tick): a list of {pol, t, err
+  -- (units, flat, at the goal's height), p, v, tland}, best first, at most `keep`. o: kg, g, maxT, pols, pause, keep, safe (the
+  -- highest landing speed along y, units per ms), minT (earliest release tick).
+  function ROPE.search(s0, goal, o)
+    local out = {}
+    local g, kg = o.g or K.g, o.kg or kgOf(o.g)
+    local keep = o.keep or 3
+    local gx, gy, gz = goal.x, goal.y, goal.z
+    local yaw = s0.yaw
+    local ux, uz = sin(yaw), cos(yaw)
+    for pi, pol in ipairs(o.pols or ROPE.POLICIES) do
+      local best
+      local ent = {}
+      local maxT = o.maxT or 700
+      if o.limits then maxT = math.min(maxT, o.limits[pol] or -1) end
+      ROPE.run(s0, pol, kg, maxT, function(t, s, u, dl)
+        if t < (o.minT or 1) then return false end
+        if s.L < K.minRelease and s.L < s0.L then return false end
+        local p, v = ROPE.letgo(s, 0, 0, kg)        -- the keys end at the tick of the let-go
+        local tl, lx, lz = ROPE.cross(p, v, g, gy)
+        if tl then
+          local vy = v.y + g * tl
+          if vy > -(o.safe or 0.27) then
+            ent[t] = {pol = pol, t = t, err = sqrt((lx - gx) ^ 2 + (lz - gz) ^ 2), p = p, v = v, tland = tl, vy = vy, u = u, dl = dl, lx = lx, lz = lz}
+          end
+        end
+        return false
+      end, o.pause)
+      -- a release is only as good as its neighbours: the let-go may be a tick or two off (the rope whips fast at a short length)
+      local R = o.robust or K.robust
+      local cands = {}
+      for t, c in pairs(ent) do
+        local rob = c.err
+        for d = -R, R do
+          local n = ent[t + d]
+          if not n then rob = nil break end
+          if n.err > rob then rob = n.err end
+        end
+        if rob then
+          c.rob = rob
+          cands[#cands + 1] = c
+        end
+      end
+      for _, c in ipairs(cands) do c.err0, c.err = c.err, c.rob end
+      table.sort(cands, function(a, b)
+        local ca, cb = a.err + K.timeCost * a.t, b.err + K.timeCost * b.t
+        if ca ~= cb then return ca < cb end
+        return a.t < b.t
+      end)
+      -- the best `per` releases of the policy, at least 8 ticks apart (other passes of the swing)
+      local took = {}
+      for _, c in ipairs(cands) do
+        if #took >= (o.per or 1) then break end
+        local near = false
+        for _, x in ipairs(took) do if math.abs(x.t - c.t) < 8 then near = true break end end
+        if not near then
+          took[#took + 1] = c
+          out[#out + 1] = c
+        end
+      end
+    end
+    table.sort(out, function(a, b)
+      local ca, cb = a.err + K.timeCost * a.t, b.err + K.timeCost * b.t
+      if math.abs(ca - cb) > 0.5 then return ca < cb end
+      return a.t < b.t
+    end)
+    for i = #out, keep + 1, -1 do out[i] = nil end
+    return out
+  end
+
+  -- The keys of a policy and a release as steps for wum.pilot.sequence: {input, at = tick, ticks = n}. Tick 0 is the call.
+  -- noRelease: only the keys of ticks 0 .. t - 1 (a first part of the plan).
+  function ROPE.script(s0, pol, kg, t, noRelease)
+    local open, out = {}, {}
+    local function key(name, i)
+      local c = open[name]
+      if c and c.at + c.ticks == i then
+        c.ticks = c.ticks + 1
+      else
+        c = {name, at = i, ticks = 1}
+        open[name] = c
+        out[#out + 1] = c
+      end
+    end
+    local s = ROPE.copy(s0)
+    for i = 0, t - 1 do
+      local u, dl = inputs(pol, i, s)
+      if u > 0 then key("RopeForward", i) elseif u < 0 then key("RopeBackward", i) end
+      if dl < 0 then key("RopeShorten", i) end
+      ROPE.step(s, u, dl, kg)
+    end
+    if not noRelease then out[#out + 1] = {"FireUtil", at = t, ticks = 3} end
+    return out
+  end
+
+  -- ---------------------------------------------------------------- checks against the land (queries)
+  -- Where a release lands, by the game's own sweep: {x, y, z, t (ms), vn (speed into the land, units per ms), vy}; nil when the flight
+  -- meets no land (the sea).
+  function ROPE.land(world, p, v, g)
+    local hit = world.sweep(p, v, {x = 0, y = g, z = 0}, 10000)
+    if not hit then return nil end
+    local vy = v.y + g * hit.t
+    local nx, ny, nz = 0, 1, 0
+    local t, ax, ay, az = world.ray(hit.x, hit.y + 12, hit.z, hit.x, hit.y - 12, hit.z)
+    if t and ay and ay > 0.2 then nx, ny, nz = ax, ay, az end
+    local vn = -(v.x * nx + vy * ny + v.z * nz)
+    return {x = hit.x, y = hit.y, z = hit.z, t = hit.t, vn = vn, vy = vy, ny = ny}
+  end
+
+  -- Whether the swing of a plan is free of land: the worm's way (a ray between places every `every` ticks, 9 units over the feet)
+  -- and the rope's line. Returns true, or false, the tick it is blocked at and what blocks it ("way", "ground" or "rope").
+  function ROPE.clear(world, s0, pol, kg, t, every)
+    every = every or 6
+    local s = ROPE.copy(s0)
+    local last = ROPE.where(s)
+    for i = 0, t do
+      local u, dl = inputs(pol, i, s)
+      if i > 0 and (i % every == 0 or i == t) then
+        local p = ROPE.where(s)
+        if world.ray(last.x, last.y + 9, last.z, p.x, p.y + 9, p.z) then return false, i, "way" end
+        -- a worm on the ground is not hanging: the pump does nothing and the swing the model plans never happens
+        if i >= 12 and not pol.short and world.ray(p.x, p.y + 9, p.z, p.x, p.y - 8, p.z) then return false, i, "ground" end
+        if (i // every) % 2 == 0 then      -- the rope: from the worm to the anchor; land in its last units is the anchor's own
+          local dx, dy, dz = s.ax - p.x, s.ay - p.y - 9, s.az - p.z
+          local l = sqrt(dx * dx + dy * dy + dz * dz)
+          if l > 20 then
+            local h = world.ray(p.x, p.y + 9, p.z, s.ax, s.ay, s.az)
+            if h and h * l < l - 12 then return false, i, "rope" end
+          end
+        end
+        last = p
+      end
+      ROPE.step(s, u, dl, kg)
+    end
+    return true
+  end
+
+  -- How far the swing of a policy stays clear of land (ROPE.clear's tests, every `every` ticks, up to maxT): the last tick that is
+  -- known clear, and what blocks it after that (nil when nothing does).
+  function ROPE.reach(world, s0, pol, kg, maxT, every)
+    every = every or 6
+    local s = ROPE.copy(s0)
+    local last = ROPE.where(s)
+    local good = 0
+    for i = 0, maxT do
+      local u, dl = inputs(pol, i, s)
+      if i > 0 and i % every == 0 then
+        local p = ROPE.where(s)
+        if world.ray(last.x, last.y + 9, last.z, p.x, p.y + 9, p.z) then return good, "way" end
+        if i >= 12 and not pol.short and world.ray(p.x, p.y + 9, p.z, p.x, p.y - 8, p.z) then return good, "ground" end
+        if (i // every) % 2 == 0 then
+          local dx, dy, dz = s.ax - p.x, s.ay - p.y - 9, s.az - p.z
+          local l = sqrt(dx * dx + dy * dy + dz * dz)
+          if l > 20 then
+            local h = world.ray(p.x, p.y + 9, p.z, s.ax, s.ay, s.az)
+            if h and h * l < l - 12 then return good, "rope" end
+          end
+        end
+        last = p
+        good = i
+      end
+      ROPE.step(s, u, dl, kg)
+    end
+    return maxT
+  end
+
+  -- ---------------------------------------------------------------- planning a rope to a place
+  local COARSE = ROPE.COARSE
+  local function yawTo(a, b) return atan(b.x - a.x, b.z - a.z) end
+
+  -- The hooks along the bearing to goal that can get a worm there, best first: {pitch, yaw, err, t, pol, p, v, s0}. o: pitches (a
+  -- list; else a scan of the whole aim), pols, maxT, safe, dyaw (a turn off the bearing), extra (more free ticks before the
+  -- first key: the plan's own delay), keep.
+  function ROPE.plan(world, feet, goal, o)
+    o = o or {}
+    local g = world.gravity or K.g
+    local kg = kgOf(g)
+    local yaw = (o.yaw or yawTo(feet, goal)) + (o.dyaw or 0)
+    local pitches = o.pitches
+    if not pitches then
+      pitches = {}
+      for p = 0.05, 1.5, 0.07 do pitches[#pitches + 1] = p end
+    end
+    local list = {}
+    for _, pitch in ipairs(pitches) do
+      local s = ROPE.hook(world, feet, yaw, pitch)
+      if s then
+        local f = ROPE.free(s, K.lag + (o.extra or 0), kg)
+        for _, c in ipairs(ROPE.search(f, goal, {kg = kg, g = g, maxT = o.maxT or 500, pols = o.pols or COARSE, pause = world.pause,
+          keep = 1, safe = o.safe, minT = o.minT})) do
+          c.pitch, c.yaw, c.s0, c.hook = pitch, yaw, f, s
+          list[#list + 1] = c
+        end
+      end
+    end
+    table.sort(list, function(a, b)
+      if math.abs(a.err - b.err) > 0.5 then return a.err < b.err end
+      return a.pitch < b.pitch
+    end)
+    return list
+  end
+
+  -- The plan for goal made precise: the best coarse hooks again with every policy and a finer aim, then the land checks (the
+  -- landing by the game's sweep, the swing clear of land). Returns the best that passes, with .land, or nil and why.
+  function ROPE.best(world, feet, goal, o)
+    o = o or {}
+    local g = world.gravity or K.g
+    local kg = kgOf(g)
+    local safe = o.safe or 0.27
+    local coarse = o.coarse or ROPE.plan(world, feet, goal, {pols = COARSE, safe = safe, extra = o.extra, pitches = o.pitches, yaw = o.yaw,
+      dyaw = o.dyaw, maxT = o.maxT})
+    if #coarse == 0 then return nil, "no swing" end
+    local seen, picks = {}, {}
+    for _, c in ipairs(coarse) do
+      local key = math.floor(c.pitch / 0.14)
+      if not seen[key] and #picks < (o.top or 3) then
+        seen[key] = true
+        picks[#picks + 1] = c.pitch
+      end
+    end
+    local fine = {}
+    for _, pitch in ipairs(picks) do
+      local list = {}
+      for d = -0.04, 0.04, 0.02 do list[#list + 1] = pitch + d end
+      for _, c in ipairs(ROPE.plan(world, feet, goal, {pitches = list, pols = ROPE.POLICIES, safe = safe, extra = o.extra, yaw = o.yaw,
+        dyaw = o.dyaw, maxT = o.maxT or 600})) do
+        fine[#fine + 1] = c
+      end
+    end
+    table.sort(fine, function(a, b) return a.err < b.err end)
+    local why = "no landing"
+    for i = 1, math.min(#fine, o.tries or 6) do
+      local c = fine[i]
+      local land = ROPE.land(world, c.p, c.v, g)
+      if land and land.vn <= safe + 0.03 and land.y > (world.water or -1e9) + 20 then
+        local ok, at = ROPE.clear(world, c.s0, c.pol, kg, c.t, o.every)
+        if ok then
+          c.land = land
+          c.miss = sqrt((land.x - goal.x) ^ 2 + (land.z - goal.z) ^ 2)
+          if c.miss < (o.tol or 40) then return c end
+          why = "sweep lands " .. string.format("%.0f", c.miss) .. " from the goal"
+        else
+          why = "swing blocked at tick " .. tostring(at)
+        end
+      elseif land then
+        why = "landing too hard or low"
+      end
+    end
+    return nil, why
+  end
+
+  -- ---------------------------------------------------------------- stances (the planner's part)
+  local BANDS = {110, 190, 270}
+  local PUMPS = ROPE.COARSE
+
+  -- Whether this worm may be offered the rope.
+  local function available(world)
+    return world.nav ~= nil and (world.ammo.kUtilityNinjaRope or 0) ~= 0 and not world.me.anchored
+  end
+  ROPE.available = available
+
+  -- The rope's places for the planner: appended to `out` (MOVE.extra). Each is a stance {kind = "rope", pos, ms, dist, node, rope}.
+  function ROPE.stances(world, lv, out)
+    ROPE.last = {avail = available(world) and true or false, rope = world.ammo.kUtilityNinjaRope, nav = world.nav ~= nil}
+    if not available(world) then return end
+    local maxMs = world.turnMs - lv.movement.reserveSec * 1000
+    if world.clock then maxMs = math.min(maxMs, world.clock / 3) end
+    if maxMs < 9000 then return end
+    local want = math.max(1, lv.search.stances // 3)
+    -- The queries here are not the shots' (the work budget is for those): they are not counted, and are few (about 300).
+    local limit, work = world.limit, world.work
+    world.limit = nil
+    local ok, err = pcall(ROPE.offer, world, lv, out, want, maxMs)
+    world.limit, world.work = limit, work
+    if not ok then error(err, 0) end
+  end
+
+  function ROPE.offer(world, lv, out, want, maxMs)
+    local g = world.gravity or K.g
+    local kg = kgOf(g)
+    local feet = world.me.pos
+    local safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5
+    -- 1. what each hook could carry the worm to, without a land query beyond the hook's own: the first tick that gets a band
+    local found = {}
+    local stat = ROPE.last
+    stat.hooks, stat.ms = 0, maxMs
+    for yi = 0, 23 do
+      local yaw = yi * math.pi / 12
+      local ux, uz = sin(yaw), cos(yaw)
+      for _, pitch in ipairs{0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4} do
+        local s = ROPE.hook(world, feet, yaw, pitch)
+        if s then
+          stat.hooks = stat.hooks + 1
+          local f = ROPE.free(s, K.lag, kg)
+          for _, pol in ipairs(PUMPS) do
+            local got = {}
+            ROPE.run(f, pol, kg, 450, function(t, st, u, dl)
+              if t < 20 then return false end
+              local p, v = ROPE.letgo(st, 0, 0, kg)
+              local tl, lx, lz = ROPE.cross(p, v, g, feet.y)
+              if tl and v.y + g * tl > -safe then
+                local d = (lx - feet.x) * ux + (lz - feet.z) * uz
+                for bi, b in ipairs(BANDS) do
+                  if not got[bi] and d >= b and d < b + 50 then
+                    got[bi] = true
+                    found[#found + 1] = {yaw = yaw, pitch = pitch, pol = pol, t = t, d = d, f = f, p = p, v = v, key = math.abs(d - 190)}
+                  end
+                end
+              end
+              return false
+            end, world.pause)
+          end
+        end
+      end
+    end
+    -- 2. the nearest to the middle band of each bearing first, then the checks with the land
+    table.sort(found, function(a, b)
+      if a.key ~= b.key then return a.key < b.key end
+      if a.yaw ~= b.yaw then return a.yaw < b.yaw end
+      return a.pitch < b.pitch
+    end)
+    local took, usedYaw, tries = 0, {}, 0
+    stat.found = #found
+    local cell = world.nav.cell
+    local cut = {}                     -- hook and policy -> the tick its swing was found blocked at
+    local function pass(c)
+      if usedYaw[c.yaw] then return false end
+      local key = c.yaw .. ":" .. c.pitch .. ":" .. (c.pol.short or 0) .. ":" .. c.pol.n
+      if cut[key] and c.t >= cut[key] then return false, true end
+      local land = ROPE.land(world, c.p, c.v, g)
+      if not land then stat.noland = (stat.noland or 0) + 1 return false end
+      if land.vn > safe + 0.03 or land.y <= world.water + 20 then stat.hard = (stat.hard or 0) + 1 return false end
+      local pos = PHYS.v(land.x, land.y, land.z)
+      for _, st in ipairs(out) do
+        if PHYS.dist(st.pos, pos) < 1.5 * cell then return false end
+      end
+      local okc, at = ROPE.clear(world, c.f, c.pol, kg, c.t, 6)
+      if not okc then
+        stat.blocked = (stat.blocked or 0) + 1
+        cut[key] = math.max(0, (at or 0) - 6)
+        return false
+      end
+      local node = NAV.nearest(world.nav, pos, world.pause)
+      if not node then stat.nonode = (stat.nonode or 0) + 1 return false end
+      local ms = 700 + (10 + K.lag + c.t) * K.tick + land.t + 1200
+      if ms > maxMs then return false end
+      usedYaw[c.yaw] = true
+      out[#out + 1] = {id = string.format("rope%d_%d", math.floor(c.yaw * 12 / math.pi + 0.5), math.floor(c.pitch * 100)), kind = "rope",
+        pos = pos, ms = ms, dist = math.sqrt((pos.x - feet.x) ^ 2 + (pos.z - feet.z) ^ 2), node = node, from = nil,
+        rope = {yaw = c.yaw, pitch = c.pitch, pol = c.pol, t = c.t, miss = c.d, land = land}}
+      return true
+    end
+    for _, c in ipairs(found) do
+      if took >= want or tries >= 10 * want then break end
+      if not usedYaw[c.yaw] then
+        local ok, skipped = pass(c)
+        if ok then took = took + 1 end
+        if not skipped then tries = tries + 1 end
+      end
+    end
+  end
+
+  -- ---------------------------------------------------------------- playing it
+  local ITEM = "kUtilityNinjaRope"
+  local pending                  -- the ropers whose health is read at the next turn (a fall's damage comes at the turn's end)
+  -- a number that is not one (nan, inf) is written as text: the encoder takes none
+  local function clean(v)
+    if type(v) == "number" then
+      if v ~= v then return "nan" elseif v == math.huge then return "inf" elseif v == -math.huge then return "-inf" end
+    elseif type(v) == "table" then
+      local o = {}
+      for k, x in pairs(v) do o[k] = clean(x) end
+      return o
+    end
+    return v
+  end
+  local function jline(tag, t) U.log("info", tag .. ": " .. tostring(wum.json.encode(clean(t)))) end
+  local function fixed(x, n) return x and tonumber(string.format("%." .. (n or 1) .. "f", x)) or nil end
+
+  local function utility()
+    local u = wum.game.utility and wum.game.utility()
+    if u and u.kind == "rope" then return u end
+  end
+  local function hanging()
+    local u = utility()
+    if u and (u.hook == "land" or u.hook == "object") then return u end
+  end
+  local function stateOf(u, yaw)
+    return {ax = u.anchor.x, ay = u.anchor.y, az = u.anchor.z, yaw = yaw, L = u.length, th = u.angle, om = u.spin}
+  end
+
+  -- Lets go now. A worm that has only just attached is as good as on the ground.
+  local function dropNow(T)
+    local ok, why = EXEC.call(T, "let go", "hold", {"FireUtil"}, 3)
+    EXEC.wait(6000, function() return EXEC.still(T) end)
+    return ok, why
+  end
+
+  function ROPE.go(T, stance, untilMs)
+    T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0, reroutes = 0}
+    T.did = T.did or {}
+    local lv = T.lv
+    local rec = {turn = T.index, team = T.team, level = T.level, worm = T.worm, stance = stance.id, goal = {x = fixed(stance.pos.x), y = fixed(stance.pos.y),
+      z = fixed(stance.pos.z)}, shots = 0}
+    local me0 = EXEC.me(T)
+    rec.from = {x = fixed(me0.pos.x), y = fixed(me0.pos.y), z = fixed(me0.pos.z)}
+    rec.hp0, rec.t0 = me0.health, EXEC.ms()
+    local function out(ok, why)
+      rec.ok, rec.why = ok and true or false, why
+      rec.ms = EXEC.ms() - rec.t0
+      jline("rope", rec)
+      return ok, why
+    end
+    local ok, why = EXEC.take(T, ITEM)
+    if not ok then return out(false, why) end
+    local attached
+    for attempt = 1, 2 do
+      local world = PHYS.world()
+      if not world then return out(false, "no world") end
+      local me = EXEC.me(T)
+      local r = stance.rope or {}
+      local c
+      if r.yaw and r.pitch and attempt == 1 and PHYS.dist(me.pos, me0.pos) < 2 then
+        -- the stance's own hook: its swing was checked against the land when it was offered (the swing itself is planned again
+        -- once it hangs)
+        c = {yaw = r.yaw, pitch = r.pitch}
+        rec.plan = {yaw = fixed(c.yaw, 4), pitch = fixed(c.pitch, 4), t = r.t, pol = r.pol and r.pol.n, short = r.pol and r.pol.short, from = "stance"}
+      else
+        local why2
+        c, why2 = ROPE.best(world, me.pos, stance.pos, {tol = 60, safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5})
+        if not c then return out(false, "no plan: " .. tostring(why2)) end
+        rec.plan = {yaw = fixed(c.yaw, 4), pitch = fixed(c.pitch, 4), t = c.t, err = fixed(c.err), pol = c.pol.n, short = c.pol.short, miss = fixed(c.miss),
+          vn = fixed(c.land.vn, 3), land = {x = fixed(c.land.x), y = fixed(c.land.y), z = fixed(c.land.z)}}
+      end
+      -- the level's hand: an error in the aim of the hook
+      local sigma = lv.error.rope * SKILL.ANGLE
+      local yaw, pitch = c.yaw, c.pitch
+      if sigma > 0 and not (EXEC.switches().exact) then
+        yaw = yaw + SKILL.normal(T.hand) * sigma
+        pitch = math.max(K.aimMin, math.min(K.aimMax, pitch + SKILL.normal(T.hand) * sigma))
+      end
+      ok, why = EXEC.call(T, string.format("rope aim %.4f %.4f", yaw, pitch), "aim", {yaw = yaw, pitch = pitch, tol = 0.001})
+      if not ok then return out(false, why) end
+      EXEC.wait(2000, function() return EXEC.still(T) end)
+      EXEC.sleep(SKILL.beforeFire(lv, T.pace))
+      me = EXEC.me(T)
+      rec.aimed = {yaw = fixed(me.yaw, 4), pitch = fixed(me.aim, 4)}
+      ok, why = EXEC.call(T, "hook", "hold", {"FireUtil"}, 3)
+      if not ok then return out(false, why) end
+      rec.shots = rec.shots + 1
+      local t0 = EXEC.ms()
+      EXEC.wait(1500, function()
+        local u = utility()
+        return u and (u.hook == "land" or u.hook == "object" or (u.hook == "idle" and EXEC.ms() - t0 > 200))
+      end)
+      attached = hanging()
+      if attached then
+        rec.hookYaw, rec.attachAt = me.yaw, EXEC.ms() - t0
+        local m = ROPE.hook(world, me.pos, me.yaw, me.aim)
+        if m and attached.anchor then
+          rec.anchor = {dx = fixed(attached.anchor.x - m.ax, 2), dy = fixed(attached.anchor.y - m.ay, 2), dz = fixed(attached.anchor.z - m.az, 2),
+            dL = fixed(attached.length - m.L, 2), dth = fixed(attached.angle - m.th, 4)}
+        end
+        break
+      end
+      T.did[#T.did + 1] = "hook missed"
+    end
+    if not attached then return out(false, "no-attach") end
+    if attached.hook == "object" then
+      dropNow(T)
+      return out(false, "object")
+    end
+    T.moves.rope = (T.moves.rope or 0) + 1
+    return ROPE.swing(T, stance, untilMs, rec, out)
+  end
+
+  local FREE = {n = 0, from = 0}
+
+  -- Hanging at the anchor: the swing, the let-go, the landing. `out` closes the record.
+  --
+  -- A closed loop (receding horizon): the formula is exact only while the worm touches nothing, and a worm that has just
+  -- attached stands on the land (a shorten can be refused, a pump does nothing, the hull bounces). So the plan is made from the
+  -- state the game shows, only its first part is played (the lift, or up to a second of pumping), and the plan is made again from
+  -- the state that part left. Only a let-go that is near (ROPE.K.near ticks) is sent with the keys before it.
+  function ROPE.swing(T, stance, untilMs, rec, out)
+    local lv = T.lv
+    local goal = stance.pos
+    local world = PHYS.world()
+    if not world then return out(false, "no world") end
+    local g = world.gravity or K.g
+    local kg = kgOf(g)
+    local safe = lv.movement.fallRisk <= 0 and 0.4 or 0.5
+    local u0 = hanging()
+    if not u0 then return out(false, "gone") end
+    local yaw = rec.hookYaw
+    local s0 = stateOf(u0, yaw)
+    local me = EXEC.me(T)
+    local snap = PHYS.dist(ROPE.where(s0), me.pos)
+    rec.snap, rec.state0 = fixed(snap), {th = fixed(s0.th, 5), om = fixed(s0.om, 7), L = fixed(s0.L, 3)}
+    if snap > 25 then
+      dropNow(T)
+      return out(false, "state mismatch")
+    end
+    local diag = {}
+    rec.diag, rec.parts = diag, {}
+    local noShort = false
+    local planTicks = 45              -- ticks a plan takes to make (measured, for the next)
+    local tr = EXEC.switches().trace and {} or nil
+    local trSteps = {}
+    if tr then
+      EXEC.tap = function()
+        local w = EXEC.me(T)
+        local uu = utility()
+        tr[#tr + 1] = {wum.game.tick(), uu and fixed(uu.angle, 6) or 0, uu and fixed(uu.spin, 8) or 0, uu and fixed(uu.length, 3) or 0,
+          fixed(w.pos.x, 3), fixed(w.pos.y, 3), fixed(w.pos.z, 3), w.physicsState or 0}
+      end
+    end
+    local function closeTrace()
+      EXEC.tap = nil
+      if tr then jline("rope-trace", {turn = T.index, steps = trSteps, rows = tr}) end
+    end
+    local function ticksLeft() return (untilMs - EXEC.ms()) // K.tick - 60 end
+
+    -- The plan from state f (inputs from its first tick): the best of the policies by the formula, landed by the game's sweep, its
+    -- swing clear of land; the aim moves by the sweep's miss (up to 3 rounds). Returns the plan with .land, .miss, .aim or nil, why.
+    local function planFrom(f)
+      local maxT = math.min(700, ticksLeft())
+      if maxT < 20 then return nil, "no time" end
+      local pols = ROPE.policiesFor(f, noShort)
+      -- each policy only as far as its swing stays clear of land: the releases searched are all on a free swing
+      local limits = {}
+      for _, pol in ipairs(pols) do
+        local r, kind = ROPE.reach(world, f, pol, kg, maxT, 6)
+        limits[pol] = r - K.robust
+        if kind then diag[kind] = (diag[kind] or 0) + 1 end
+      end
+      local chosen, aim, any = nil, goal, false
+      -- the landing of a let-go at tick t of the policy, by the game's sweep (nil: the sea)
+      local function landAt(pol, t)
+        local x = ROPE.copy(f)
+        for i = 0, t - 1 do
+          local u, dl = ROPE.inputs(pol, i, x)
+          ROPE.step(x, u, dl, kg)
+        end
+        local p, v = ROPE.letgo(x, 0, 0, kg)
+        return ROPE.land(world, p, v, g)
+      end
+      for round = 1, 3 do
+        -- several passes of each policy's swing, ranked by the formula at the goal's height; then the best 40 landed by the sweep
+        local list = ROPE.search(f, aim, {kg = kg, g = g, maxT = maxT, pols = pols, pause = world.pause, keep = 40, per = 4, safe = safe,
+          limits = limits})
+        diag.found = (diag.found or 0) + #list
+        if #list > 0 then any = true end
+        local rbest
+        local landed = {}
+        for _, c in ipairs(list) do
+          local land = ROPE.land(world, c.p, c.v, g)
+          if not land then
+            diag.noland = (diag.noland or 0) + 1
+          elseif land.vn > safe + 0.03 or land.y <= (world.water or -1e9) + 20 then
+            diag.hard = (diag.hard or 0) + 1
+            diag.vn = fixed(land.vn, 3)
+          else
+            local ok, at, kind = ROPE.clear(world, f, c.pol, kg, c.t, 6)
+            if not ok then
+              diag.blocked = (diag.blocked or 0) + 1
+              diag.at = at
+              diag[kind or "?"] = (diag[kind or "?"] or 0) + 1
+            else
+              c.land = land
+              c.miss = sqrt((land.x - goal.x) ^ 2 + (land.z - goal.z) ^ 2)
+              c.aim = aim
+              c.limit = limits[c.pol]
+              landed[#landed + 1] = c
+            end
+          end
+        end
+        -- the best few by the sweep, each as good as its neighbours a tick either side (by the sweep too)
+        table.sort(landed, function(a, b) return a.miss + K.timeCost * a.t < b.miss + K.timeCost * b.t end)
+        for i = 1, math.min(5, #landed) do
+          local c = landed[i]
+          local worst = c.miss
+          for _, d in ipairs{-1, 1} do
+            local l2 = c.t + d >= 1 and landAt(c.pol, c.t + d)
+            local m2 = l2 and sqrt((l2.x - goal.x) ^ 2 + (l2.z - goal.z) ^ 2) or 1e9
+            if m2 > worst then worst = m2 end
+          end
+          c.robMiss = worst
+          if not rbest or worst + K.timeCost * c.t < rbest.robMiss + K.timeCost * rbest.t then rbest = c end
+        end
+        if rbest and (not chosen or rbest.robMiss < chosen.robMiss) then chosen = rbest end
+        if not rbest or chosen.robMiss < 6 then break end
+        aim = {x = aim.x + (goal.x - rbest.land.x), y = aim.y, z = aim.z + (goal.z - rbest.land.z)}
+      end
+      if chosen and (chosen.miss >= K.maxPlanMiss or chosen.robMiss >= 3 * K.maxPlanMiss) then
+        diag.far = fixed(chosen.miss)
+        chosen = nil
+      end
+      if not chosen and not diag.own and stance.rope and stance.rope.pol then
+        -- what the stance's own policy does from here (for the log)
+        local c = ROPE.search(f, goal, {kg = kg, g = g, maxT = maxT, pols = {stance.rope.pol}, keep = 1, safe = safe, robust = 0})[1]
+        if c then
+          local land = ROPE.land(world, c.p, c.v, g)
+          local ok, at, kind = ROPE.clear(world, f, c.pol, kg, c.t, 6)
+          diag.own = {t = c.t, want = stance.rope.t, err = fixed(c.err), ok = ok, at = at, kind = kind, vn = land and fixed(land.vn, 3),
+            miss = land and fixed(sqrt((land.x - goal.x) ^ 2 + (land.z - goal.z) ^ 2))}
+        else
+          diag.own = {none = true}
+        end
+      end
+      if not chosen then return nil, any and "no safe landing" or "no swing" end
+      return chosen
+    end
+
+    local sent, why0 = false, nil
+    for part = 1, 10 do
+      if ticksLeft() < 30 then why0 = "no time" break end
+      local u = hanging()
+      if not u then why0 = "gone" break end
+      -- 1. the plan, from where the state will be when the search is done (it takes a few frames; the start is refreshed below)
+      -- the plan is for the state D ticks ahead (the search takes about that long; no key is held meanwhile, so the formula knows
+      -- that state), and it is sent at exactly that tick when the search is done in time
+      local tickPlan = wum.game.tick()
+      local sNow = stateOf(u, yaw)
+      local D = planTicks
+      -- only while the free swing is clear of land: a worm that touches it (as one does when it has just hooked) bounces, and the
+      -- formula does not know where it is after that
+      local contact = ROPE.reach(world, sNow, FREE, kg, K.lag + D, 3) < K.lag + D
+      if contact then D = 3 end
+      local fP = ROPE.free(sNow, K.lag + D, kg)
+      local chosen, why = planFrom(fP)
+      if not chosen then why0 = why break end
+      local took = wum.game.tick() - tickPlan
+      planTicks = math.max(6, math.min(150, math.floor(took * 1.3) + 4))
+      while wum.game.tick() < tickPlan + D do EXEC.frame() end
+      -- 2. read the state afresh and send in the same frame, so that the keys start at a known tick
+      local done
+      for try = 1, 3 do
+        u = hanging()
+        if not u then break end
+        local tick = wum.game.tick()
+        local f2 = ROPE.free(stateOf(u, yaw), K.lag, kg)
+        local best
+        if tick == tickPlan + D and math.abs(f2.th - fP.th) < 2e-3 and math.abs(f2.om - fP.om) < 2e-4 and math.abs(f2.L - fP.L) < 0.5 then
+          best, f2 = chosen, fP            -- on time: the plan as it was made
+        else
+          -- late: the same pass of the swing as the plan's (its let-go tick less the ticks gone since; a worm held by the land, as one
+          -- that has just hooked, has not moved on meanwhile)
+          local expect = contact and chosen.t or chosen.t - (tick - tickPlan - D)
+          best = expect >= 1 and ROPE.search(f2, chosen.aim or goal, {kg = kg, g = g, maxT = math.min(expect + 8, ticksLeft()), minT = math.max(1, expect - 8),
+            pols = {chosen.pol}, keep = 1, safe = safe})[1]
+        end
+        local bland = best and ROPE.land(world, best.p, best.v, g)
+        if bland and sqrt((bland.x - goal.x) ^ 2 + (bland.z - goal.z) ^ 2) > chosen.miss + 12 then best = nil end
+        if best and best.err <= math.max(chosen.err + 10, 14) then
+          local pr = {part = part, tick = tick, late = tick - tickPlan - D, took = took, contact = contact, t = best.t, pol = best.pol.n, short = best.pol.short, err = fixed(best.err), miss = fixed(chosen.miss),
+            L = fixed(f2.L, 1), th = fixed(f2.th, 4), om = fixed(f2.om, 6)}
+          rec.parts[#rec.parts + 1] = pr
+          local steps, chunk
+          if best.t <= K.near then
+            local t = best.t
+            local sigma = lv.error.rope * K.releaseJitter
+            if sigma > 0 and not EXEC.switches().exact then t = math.max(1, math.floor(t + SKILL.normal(T.hand) * sigma + 0.5)) end
+            pr.jit = t - best.t
+            steps = ROPE.script(f2, best.pol, kg, t)
+            rec.swing = {pol = best.pol.n, short = best.pol.short, t = best.t, err = fixed(best.err), miss = fixed(chosen.miss), vn = fixed(chosen.land.vn, 3),
+              land = {x = fixed(chosen.land.x), y = fixed(chosen.land.y), z = fixed(chosen.land.z)}, parts = part}
+            rec.sent = {tick = tick, t = best.t, jit = pr.jit, pol = best.pol.n, err = fixed(best.err), steps = #steps, try = try, part = part}
+          else
+            -- only the first part: the lift (a shorten is often refused or slowed by the land), or up to 60 ticks of the rest
+            chunk = best.pol.short and math.min(best.pol.short, best.t - 20) or math.min(60, best.t - K.near + 15)
+            steps = ROPE.script(f2, best.pol, kg, chunk, true)
+            pr.chunk = chunk
+          end
+          for _, st in ipairs(steps) do trSteps[#trSteps + 1] = st[1] .. "@" .. (tick + st.at) .. "+" .. st.ticks end
+          local L0 = u.length
+          if #steps == 0 then
+            EXEC.sleep(chunk * K.tick)
+          else
+            local ok, why = EXEC.call(T, "swing " .. #steps, "sequence", steps)
+            pr.call = ok and "ok" or tostring(why)
+            if not ok then
+              if why == "turn-ended" or why == "time" then closeTrace() return out(false, why) end
+              break
+            end
+          end
+          if chunk then
+            local u2 = hanging()
+            if u2 and best.pol.short then
+              local want = math.min(best.pol.short, chunk) * K.short
+              pr.lifted = fixed(L0 - u2.length, 1)
+              if L0 - u2.length < want / 2 then noShort = true end
+            end
+            done = "part"
+          else
+            done = "sent"
+          end
+          break
+        end
+        EXEC.frame()
+      end
+      if done == "sent" then sent = true break end
+      if not done then why0 = why0 or "no start" break end
+    end
+    if not sent then
+      closeTrace()
+      if hanging() then dropNow(T) end
+      return out(false, why0 or "no let-go")
+    end
+    local okw, err = pcall(EXEC.wait, 20000, function() return EXEC.still(T) end)
+    closeTrace()
+    if not okw then
+      rec.dead = true
+      out(false, "dead")
+      error(err, 0)
+    end
+    local w = EXEC.me(T)
+    rec.land = {x = fixed(w.pos.x), y = fixed(w.pos.y), z = fixed(w.pos.z)}
+    rec.miss, rec.miss3 = fixed(sqrt((w.pos.x - goal.x) ^ 2 + (w.pos.z - goal.z) ^ 2)), fixed(PHYS.dist(w.pos, goal))
+    if rec.swing then
+      rec.sweepMiss = fixed(sqrt((w.pos.x - rec.swing.land.x) ^ 2 + (w.pos.z - rec.swing.land.z) ^ 2))
+    end
+    rec.hp1 = w.health
+    pending = pending or {}
+    pending[#pending + 1] = {slot = T.worm, hp = rec.hp0, team = T.team, turn = T.index, level = T.level}
+    if stance.cratePos and EXEC.fetch then EXEC.fetch(T, stance.cratePos, untilMs) end
+    return out(true)
+  end
+
+  -- At the next turn: what a rope trip cost (a fall's damage comes at the turn's end).
+  U.on("melange.turn", function()
+    local list = pending
+    pending = nil
+    if not list then return end
+    local now = {}
+    for _, w in ipairs(wum.game.worms() or {}) do now[w.slot] = w end
+    for _, h in ipairs(list) do
+      local w = now[h.slot]
+      jline("rope-after", {team = h.team, turn = h.turn, level = h.level, worm = h.slot, hpBefore = h.hp, hpNow = w and w.health, alive = w and w.alive})
+    end
+  end)
+  U.on("melange.match.start", function() pending = nil end)
+  U.on("melange.match.end", function() pending = nil end)
+
+  -- ---------------------------------------------------------------- the item as a family model (a forced use)
+  local FORCED = 10000
+  local function forced(ctx, item) return ctx.force.weapon ~= nil and (ctx.force.weapon == item.name or ctx.force.weapon == item.k.key) end
+  local function bestStance(ctx)
+    local best
+    for _, s in ipairs(ctx.stances) do
+      if s.kind == "rope" and (not best or s.worth > best.worth) then best = s end
+    end
+    return best
+  end
+  ROPE.model = {
+    targets = function(ctx) return {{id = "self", slot = ctx.me.slot, pos = ctx.me.pos}} end,
+    estimate = function(ctx, item) return forced(ctx, item) and bestStance(ctx) and FORCED or nil end,
+    solve = function(ctx, stance, item)
+      local dest = stance.kind == "here" and forced(ctx, item) and bestStance(ctx)
+      if not dest then return {} end
+      return {{how = "rope", dest = dest, pos = dest.pos, rows = {}, flat = FORCED, continues = true}}
+    end,
+    exec = function(T, plan)
+      local left = (wum.game.match() or {}).turnMsLeft or 0
+      local ok, why = ROPE.go(T, plan.option.dest, EXEC.ms() + math.max(0, left - 1500))
+      if not ok then return nil, why end
+      return nil, "continue"
+    end,
+  }
+  FAMILY.register("rope", ROPE.model)
+
+  -- ---------------------------------------------------------------- joining the rest
+  MOVE.extra(function(world, lv, out)
+    ROPE.stances(world, lv, out)
+  end)
+  local walkGo = EXEC.go
+  function EXEC.go(T, stance, untilMs)
+    if stance.kind == "rope" then return ROPE.go(T, stance, untilMs) end
+    return walkGo(T, stance, untilMs)
+  end
+
+  -- A test turn that only goes to one of the places the level could rope to: MENTAT_TEST.exec{rope = {seed = n, min = 100,
+  -- max = 300, count = 24}}. One line "rope: {json}" for each (ROPE.go's), "rope-after: {json}" at the next turn.
+  function EXEC.ropeTurn(T, s)
+    local t0 = EXEC.ms()
+    while not wum.pilot.available() do
+      if not T.readied and EXEC.ms() - t0 >= 600 then T.readied = wum.pilot.ready() end
+      EXEC.sleep(20)
+    end
+    T.start = EXEC.ms()
+    for _ = 1, 600 do
+      if NAV.graph then break end
+      NAV.step()
+      EXEC.sleep(20)
+    end
+    local world = WORLD.capture()
+    local function finish(why)
+      if why then jline("rope", {turn = T.index, team = T.team, level = T.level, ok = false, why = why, stat = ROPE.last}) end
+      EXEC.call(T, "skip", "skip")
+    end
+    if not world or not world.nav then return finish("no graph") end
+    local lvx = {movement = setmetatable({reserveSec = 5}, {__index = T.lv.movement}),
+      search = setmetatable({stances = s.count or 24}, {__index = T.lv.search}), weights = T.lv.weights}
+    local list = {}
+    ROPE.stances(world, lvx, list)
+    local pool = {}
+    for _, st in ipairs(list) do
+      if st.dist >= (s.min or 100) and st.dist <= (s.max or 300) then pool[#pool + 1] = st end
+    end
+    if #pool == 0 then return finish("no rope place (" .. #list .. " found)") end
+    local r = RAND.new(RAND.seed(s.seed or 1, T.team, T.index, "ropeturn"))
+    local st = pool[1 + math.floor(r() * #pool)]
+    local left = (wum.game.match() or {}).turnMsLeft or 30000
+    EXEC.go(T, st, EXEC.ms() + left - 2000)
+    EXEC.wait(5000, function() return EXEC.still(T) end)
+    finish(nil)
+  end
+end
+
+-- ==== src/79_audit.lua ====
+-- AUDIT: the honesty audit's runtime half (DESIGN 3.6.5). A test run ([Testing] Enabled=1) may count every wum.* call this mod makes
+-- and every refusal a call got (a second result that is a text: "not-allied", "not-local", "unavailable"...). tools/audit_census.py
+-- checks the census against tools/wum_allowlist.json: a name not on it, or a refusal of a read of hidden information, fails the audit.
+-- Nothing here runs outside a test, and wrapping changes no result.
+--   MENTAT_TEST.census{on = true}   wrap the functions of wum.* (once) and count from now on; {reset = true} starts the counts over
+--   MENTAT_TEST.census()            -> {calls = {name = n}, refused = {"name why" = n}}
+do
+  local calls, refused, wrapped = {}, {}, false
+
+  local function wrap(path, f)
+    return function(...)
+      calls[path] = (calls[path] or 0) + 1
+      local r = table.pack(f(...))
+      if r[1] == nil and type(r[2]) == "string" then
+        local k = path .. " " .. r[2]
+        refused[k] = (refused[k] or 0) + 1
+      end
+      return table.unpack(r, 1, r.n)
+    end
+  end
+
+  -- The mod reads wum as a global each time, so a proxy put in its place sees every call: a table or userdata under it is wrapped as it is
+  -- reached, a function as it is taken. (Replacing the functions inside wum does not work: its namespaces are not plain tables.)
+  local function proxy(path, target)
+    return setmetatable({}, {
+      __index = function(_, k)
+        local v = target[k]
+        local p = path .. "." .. tostring(k)
+        local ty = type(v)
+        if ty == "function" then return wrap(p, v) end
+        if (ty == "table" or ty == "userdata") and k ~= "_mentatTest" then return proxy(p, v) end
+        return v
+      end,
+      __newindex = function(_, k, v) target[k] = v end,
+      __pairs = function() return pairs(target) end,
+    })
+  end
+
+  MENTAT_TEST = MENTAT_TEST or {}
+  function MENTAT_TEST.census(t)
+    if not U.testing() then return nil end
+    if t and t.on and not wrapped then
+      wrapped = true
+      wum = proxy("wum", wum)
+    end
+    if t and t.reset then calls, refused = {}, {} end
+    return {calls = calls, refused = refused, wrapped = wrapped}
+  end
 end
 
 -- ==== src/90_main.lua ====

@@ -91,6 +91,7 @@ do
         while not results[id] do
           frames = frames + 1
           if frames > 3000 then return nil, "no-result" end
+          if EXEC.tap then EXEC.tap() end
           frame()
         end
         local e = results[id]
@@ -142,6 +143,8 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
+      cand = plan.dump, prior = plan.dumpPrior, base = EXEC.shadowBase, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
       local s = {}
       for _, r in ipairs(plan.rows) do
@@ -156,7 +159,7 @@ do
   local function again(T, plan, any)
     local force = {weapon = plan.item, target = not any and plan.target and plan.target.slot or nil, stance = "here", order = T.phone,
       safe = (any and T.phone) or T.safe or nil}
-    local p = planned(T, think(T, {work = RESOLVE, force = force}))
+    local p = planned(T, think(T, {work = RESOLVE, force = force, places = T.phone and PLAN.here or nil}))
     if p.kind ~= "attack" then return nil end
     p.retreat = p.retreat or plan.retreat
     U.log("info", "again: " .. PLAN.text(p))
@@ -430,7 +433,7 @@ do
     T.hand = RAND.new(RAND.seed(p.seed, T.team, T.index, "hand"))
     T.spec = {level = T.level, persona = p.persona, style = p.style, mood = p.mood, seed = RAND.seed(p.seed, T.team, T.index, "plan"),
       recent = recent[T.team], force = {weapon = s.weaponBy and s.weaponBy[tostring(T.team)] or s.weapon
-      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}}
+      or (s.weapons and s.weapons[T.index // 2 % #s.weapons + 1]), target = s.target, stance = s.stance, ban = {}}, dump = s.dump}
     if s.quota then
       local left, all = {}, {}
       for i, name in ipairs(s.weapons or {}) do
@@ -504,7 +507,7 @@ do
     end
     for _, t in ipairs(tries) do
       if left() < LATE or phase() ~= "play" then break end
-      local p = planned(T, think(T, {force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
+      local p = planned(T, think(T, {places = PLAN.here, force = {weapon = T.want, target = t.target, stance = "here", order = true, safe = T.safe}}))
       if p.kind ~= "attack" then
         U.log("info", string.format("remote: no %sshot with %s at %s from here", T.safe and "safe " or "", T.want,
           t.target and ("w" .. t.target) or "anyone"))
@@ -646,6 +649,8 @@ do
     setup(T)
     if switches().route then return EXEC.routeTurn(T, switches().route) end
     if REMOTE.isPhone(T.player) then return phone(T) end
+    if switches().flight then return EXEC.flightTurn(T, switches().flight) end
+    if switches().rope then return EXEC.ropeTurn(T, switches().rope) end
     local job, t0 = think(T), ms()
     while not wum.pilot.available() do          -- in a match's first turn the phase alone would say "play" too early
       if not T.readied and ms() - t0 >= SETTLE then T.readied = wum.pilot.ready() end
@@ -653,6 +658,7 @@ do
     end
     T.start = ms()
     T.wait = SKILL.think(T.lv, T.pace, (wum.game.match() or {}).turnMs)
+    THINK.deadline(job, T.start + T.wait)
     EXEC.sleep(T.wait)
     local plan = planned(T, job)
     while T.order and T.order[1] and plan.kind ~= "attack" do
@@ -686,8 +692,14 @@ do
     local w, why = capture()
     local s = switches()
     if w and s.shadow and next(w.ammo) == nil then
+      EXEC.shadowBase = {}
       for _, r in ipairs(wum.rules.weapons() or {}) do
-        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then w.ammo[r.container] = r.base.ammo end
+        if r.container and r.cell and r.base and r.base.ammo ~= 0 and r.base.delay == 0 then
+          w.ammo[r.container] = r.base.ammo
+          EXEC.shadowBase[#EXEC.shadowBase + 1] = r.container
+        end
+        -- the calibration's decision fit: every panel item is a candidate; the fit keeps the ones the stock team really held
+        if s.shadowAll and r.container and r.cell and not w.ammo[r.container] then w.ammo[r.container] = 3 end
       end
       U.log("info", "shadow: this team's ammo cannot be read; the game style's is used")
     end
@@ -782,7 +794,8 @@ do
   --   MENTAT_TEST.exec{weapon = "kWeaponBazooka" (weaponBy = {["2"] = "kUtilitySurrender"}: by team, over weapon;
   --     or weapons = {names}: the turn's index picks one; with
   --     quota = n: the least used by the level so far that has a target, up to n times each), target = a slot, stance = "here", level = 1 to 6, silent = turns to post nothing
-  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), shadow = true (plan and log every computer turn, post nothing; a replay's too), exact = true (no aiming error),
+  --     in, route = {seed, dist, min, want, count} (a turn that only goes to a place: 77_route.lua), flight = {kind, seed, dist, min, up} (a turn that only flies: 78_flight.lua), rope = {seed, min, max, count} (the same by
+  --     rope: 78_rope.lua), trace = true (the rope's per-frame trace), shadow = true (plan and log every computer turn, post nothing; a replay's too), shadowAll = true (shadow: every panel item counts as held), dump = true (the decision's every candidate, one "dump:" line a turn: the calibration's decision fit), exact = true (no aiming error),
   --     assist = "AssistedShot.Pro" (the style's level, where wum.rules cannot say: offline, under local rules)}
   MENTAT_TEST = MENTAT_TEST or {}
   function MENTAT_TEST.exec(t)

@@ -11,7 +11,10 @@
 --     o.force.safe (with order): only a shot that keeps the worm's own side out of harm (the phone's unordered shot)
 --
 -- Runs in a coroutine: the search gives up the frame by itself (PHYS.queries). Its budget is work, not time: the same world,
--- level, persona and seed give the same plan at any frame rate.
+-- level, persona and seed give the same plan at any frame rate. One exception, the anytime rule: when the world has a deadline
+-- (world.deadline, in the ms of world.now(): the end of the think time the level drew), the search stops at it, once it has
+-- one plan it has checked precisely, and the best of what it has found stands. Only the owner's machine plans, and it plays
+-- the plan through replicated inputs, so the time it stopped at is not something the peers must agree on.
 --
 --   plan = {kind = "attack" | "move" | "skip" | "pass", level, persona, seed, work, stance, score, ...
 --     attack: item (weapon name), key (its rules name), family, target {id, slot, pos}, option (the family's own: yaw, pitch,
@@ -28,6 +31,7 @@ do
   local MAX_TARGETS, KNOCKS = 12, 6
   local SHOTS = 4                  -- shots kept of one aim
   local COVER, PROMISE = 0.15, 0.25     -- how fast the search learns from shots that came to less (luck)
+  local HOLD = 120                  -- ms left for the choice, the retreat and the frame it ends in, when a deadline stops the search
   local STOP = 0.35                 -- an idea worth less than this share of the best plan is not looked into
 
   -- ------------------------------------------------------------ the context of one decision
@@ -126,9 +130,9 @@ do
   local function weigh(ctx, stance, item, target, option, knocks, guess)
     local rows = item.model.effects and item.model.effects(ctx, option, item, knocks) or option.rows or {}
     rows = SCORE.merge(rows, SCORE.chain(ctx, item, option.pos))
-    local v, f, gain = SCORE.effect(ctx, item, rows, option.flat, guess)
+    local v, f, gain, harm = SCORE.effect(ctx, item, rows, option.flat, guess)
     return {kind = "attack", item = item, target = target, stance = stance, option = option, rows = rows, facts = f, gain = gain,
-      score = v + stance.worth}
+      harm = harm, score = v + stance.worth}
   end
 
   local function byScore(a, b)
@@ -203,8 +207,17 @@ do
     local world = ctx.world
     local limit, from = world.limit, world.work
     local q, known, best = queue(), {}, 0
+    -- the anytime rule: past the deadline (less a little time for the choice, and for God's answer) the search is over
+    local function late()
+      local d = world.deadline
+      if not d or #known == 0 then return false end      -- (an idea has to be known: the first shots are the least it can do)
+      local left = d - world.now()
+      return left <= 0 or left <= HOLD + (share < 1 and (1 - share) * (d - world.t0) or 0)
+    end
+    world.halt = function() return best > 0 and late() end
     local list = pairsOf(ctx)
     ctx.pairs = #list
+    ctx.stage.pairs = world.now and world.now()
     local here = ctx.stances[1]
     for _, p in ipairs(list) do q.push{item = p.item, target = p.target, est = p.est, v = p.est + here.worth} end
     world.pause(2)
@@ -273,7 +286,7 @@ do
       if not d.full then q.push{c = d, v = d.score} end
     end
 
-    while world.work - from < (limit - from) * share do
+    while world.work - from < (limit - from) * share and not late() do
       local e = q.pop()
       while e and e.stance do     -- an aim, at what is left of its promise by now
         local v = hope(e)
@@ -290,6 +303,27 @@ do
       if ctx.force.first and ctx.hit then break end
     end
 
+    world.halt = nil
+    if best <= 0 and late() then
+      -- the time is up and nothing is checked precisely: the best ideas are, one after the other, until one is
+      local top = {}
+      for _, c in ipairs(known) do
+        if c.gain > 0.5 and not c.full then top[#top + 1] = c end
+      end
+      table.sort(top, byScore)
+      world.limit = math.huge
+      for i = 1, math.min(4, #top) do
+        if best > 0 then break end
+        standing(ctx, top[i].stance, function()
+          local c = top[i]
+          for _ = 1, 2 do
+            if c.full or c.gain <= 0.5 then break end
+            further{c = c}
+            c = known[top[i].order]
+          end
+        end)
+      end
+    end
     local out = {}
     for _, c in ipairs(known) do
       if c.gain > 0.5 then out[#out + 1] = c end
@@ -486,7 +520,8 @@ do
     world.limit = o.work or ctx.lv.search.workUnits
     ctx.items = items(ctx)
     ctx.shell = PHYS.weapon("kWeaponBazooka")
-    ctx.stances = MOVE.provider(world, ctx.lv)
+    -- (the phone names its places itself: no rope or flight is looked for, which would spend the shot's work)
+    ctx.stances = o.places and o.places(world, ctx) or MOVE.provider(world, ctx.lv)
     for i = #ctx.stances, 1, -1 do
       if ctx.force.stance and ctx.stances[i].id ~= ctx.force.stance and #ctx.stances > 1 then table.remove(ctx.stances, i) end
     end
@@ -506,10 +541,17 @@ do
   end
 
   function PLAN.decide(world, o)
+    local stage = {start = o.now and o.now() or world.now and world.now()}
+    world.now, world.deadline = o.now or world.now, o.deadline or world.deadline
+    if world.now then world.t0 = world.t0 or world.now() end
     local ctx = prepare(world, o)
+    ctx.stage = stage
+    stage.prepared = world.now and world.now()
+    stage.workPrepared, stage.extraMs = world.work, world.extraMs
     local lv = ctx.lv
     local god = lv.search.threatCheck and ctx.shell ~= nil
     local found = search(ctx, god and GOD or 1)
+    stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
     local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
@@ -524,6 +566,8 @@ do
     else
       plan = fallback(ctx)
     end
+    stage.done = world.now and world.now()
+    plan.stage = stage
     plan.level, plan.persona, plan.seed = o.level, o.persona, o.seed
     plan.work, plan.tried, plan.pairs, plan.stances, plan.nav = world.work, ctx.tried, ctx.pairs, #ctx.stances, world.nav ~= nil
     plan.ranked = {}
@@ -531,6 +575,18 @@ do
       local x = list[i]
       plan.ranked[i] = {item = x.item and x.item.name, target = x.target and x.target.id, stance = x.stance.id, score = x.score,
         value = x.value}
+    end
+    if o.dump then      -- calibration (shadow replays): every candidate with what a fit needs to re-weigh it
+      plan.dump = {}
+      for i, x in ipairs(list) do
+        if i > 80 then break end
+        local it = x.item
+        plan.dump[i] = {key = it and it.k.share, name = it and it.name, family = it and it.k.family, model = it and it.family, tgt = x.target and (x.target.slot or x.target.id),
+          value = x.value, score = x.score, place = x.stance.worth, harm = x.harm, cost = it and it.cost, worth = it and it.worth, gain = x.gain,
+          try = x.try or nil, kind = x.kind}
+      end
+      plan.dumpPrior = {}
+      for _, it in ipairs(ctx.items) do plan.dumpPrior[it.k.share] = it.worth end
     end
     if o.keep then plan.ctx, plan.found = ctx, found end     -- the tests look inside
     return plan
@@ -552,12 +608,20 @@ do
     return out, items
   end
 
+  -- o.places for a search from where the worm stands, and nowhere else.
+  function PLAN.here(world)
+    local me = world.me
+    return {{id = "here", kind = "here", pos = me.pos, ms = 0, dist = 0,
+      node = world.nav and NAV.nearest(world.nav, me.pos, world.pause) or nil}}
+  end
+
   local function fromHere(world, o)
     world.slice = PLAN.SLICE
-    local work, forced = o.work, o.force
-    o.work, o.force = math.huge, {stance = "here"}
+    local work, forced, places = o.work, o.force, o.places
+    o.work, o.force, o.places = math.huge, {stance = "here"}, PLAN.here
     local ctx = prepare(world, o)
-    o.work, o.force = work, forced
+    o.work, o.force, o.places = work, forced, places
+    ctx.stage = {}
     return ctx
   end
 

@@ -17,7 +17,7 @@ do
     if W.class == "gun" then
       v = W.shots > 2 and e.direct or e.directFirst      -- a burst, or single shots
     elseif W.class == "payload" and (W.powered or W.basePower > 0.05) then
-      v = e.projectile
+      v = e.projectile * ((W.onExpiry and e.fuseScale) or 1)     -- a timed item (grenade, dynamite): its own scale, calibrated to stock's S1 fuse
     end
     return {angle = v * SKILL.ANGLE, power = W.powered and v * SKILL.POWER or 0}
   end

@@ -341,7 +341,7 @@ do
         local slot = e.here[1]
         local p = PW.run(function()
           return ns.PLAN.decide(again, {level = level, persona = "companion", seed = 1,
-            force = {weapon = e.name, target = slot, stance = "here", order = true}})
+            places = ns.PLAN.here, force = {weapon = e.name, target = slot, stance = "here", order = true}})
         end)
         check(p.kind == "attack" and p.item == e.name and p.target.slot == slot and p.stance.id == "here" and not (p.score > 500),
           "world " .. i .. " level " .. level .. ": the listed pair " .. e.name .. " at w" .. slot .. " is played: " .. ns.PLAN.text(p))
@@ -367,7 +367,7 @@ do
       again.ammo.kWeaponBazooka = -1
       local p = PW.run(function()
         return ns.PLAN.decide(again, {level = level, persona = "companion", seed = 1,
-          force = {weapon = "kWeaponBazooka", stance = "here", order = true, safe = true}})
+          places = ns.PLAN.here, force = {weapon = "kWeaponBazooka", stance = "here", order = true, safe = true}})
       end)
       tried = tried + 1
       if p.kind == "attack" then

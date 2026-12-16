@@ -7,7 +7,7 @@
 --            one's own times 1 + wormExchange; and a little for an item that runs out
 --   place    a crate picked up, Sandtide's line and clock, the walk; against it, how exposed the worm ends
 --
--- Weights that no term reads yet: move, teleport, retreatOffensive, strikeSecondary, distance,
+-- Weights that no term reads yet: teleport, retreatOffensive, strikeSecondary, distance,
 -- punchThroughLand, multipleUse, nearbyWorms, wormValue. They belong to the movement and family tasks.
 do
   local REF = {damage = 0.04, kill = 200}
@@ -198,9 +198,12 @@ do
   -- What ending the turn at a stance is worth.
   function SCORE.place(ctx, stance)
     local world, lv = ctx.world, ctx.lv
-    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1)
+    -- weights.move scales the cost of walking (10 = the cost above; calibrated: stock's S2 walk distance)
+    local s = -SCORE.exposure(ctx, stance.pos, lv.search.threatCheck) - stance.ms * C.walk * (PERSONAS.WALK[ctx.persona] or 1) * (lv.weights.move / 10)
     if stance.crate then s = s + SCORE.crate(ctx, world.crates[stance.crate]) end
     if stance.kind ~= "here" then s = s + lv.weights.moveIfNotMoved * C.moveFirst end
+    s = s + (stance.taste or 0)       -- a kind of move's own cost or liking (a flight's)
+    if stance.kind == "rope" then s = s + lv.movement.ropeTaste end    -- the rope: calibrated like the hops (stock never roped)
     if stance.kinds then      -- a level's taste for jumping and flipping (a calibration value: stock's S3 rates)
       local j, f = false, false
       for _, k in ipairs(stance.kinds) do j, f = j or k == "jump", f or k == "backflip" end
