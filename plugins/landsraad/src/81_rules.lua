@@ -1,10 +1,10 @@
--- rules: the Rules tab. The catalog's scheme fields in collapsible groups, two columns, scrolled with the wheel. A
+-- rules: the Rules view. The match's own settings first (83_mode draws those rows), then the catalog's scheme fields in collapsible groups, two columns, scrolled with the wheel. A
 -- row is a label with a control: a stepper with its unit ("30 s", "4:00", "150 hp"), a segmented choice for an
 -- enum, a toggle for a bool; Objects is two toggles (mines, oil drums). A value that differs from the mode's wears a
 -- gold edge and a light gold wash and says what it was ("was 100 hp"); a "reset" link puts it back, and its group's
--- header counts it. A value flashes when it changes, whoever changed it. The chosen segment of a choice wears a gold
--- outline. A field the mode pins shows a lock and cannot change; a field read before
--- the match starts is greyed with "not supported yet". The mode's featured fields come first under the mode's own
+-- header counts it. A value flashes when it changes, whoever changed it. The chosen one of a choice is raised and
+-- bright. A field the mode pins shows a lock and cannot change; a field read before
+-- the match starts is greyed with "can't be changed yet". The mode's featured fields come first under the mode's own
 -- labels. Hovering a row shows the field's help. A value the core refuses shows its message under the row in red.
 -- The pure part (rows, values, steps, clamping, writing) lives on ST so it is tested without a draw.
 do
@@ -12,8 +12,8 @@ do
   local FX = SHELL.fx
   local GROUPS = {"time", "worms", "suddendeath", "crates", "objects", "match", "special"}
   local GROUP_TITLE = {time = "Time", worms = "Worms", suddendeath = "Sudden death", crates = "Crates",
-    objects = "Objects", match = "Match", special = "Special", featured = "Featured"}
-  local NOT_YET = "not supported yet"
+    objects = "Mines, barrels and wind", match = "Match", special = "Special", featured = "Most used"}
+  local NOT_YET = "can't be changed yet"
   local OBJECT_BITS = {{bit = 1, label = "Mines"}, {bit = 2, label = "Oil drums"}}
   local HOLD_MS, REPEAT_MS = 450, 90
 
@@ -240,7 +240,7 @@ do
     end
     local out = {}
     if #featured > 0 then
-      out[#out + 1] = {id = "featured", title = mode and mode.title and ("Featured in " .. mode.title) or "Featured", rows = featured}
+      out[#out + 1] = {id = "featured", title = "Most used", rows = featured}
     end
     local seen = {}
     local function add(g)
@@ -262,10 +262,12 @@ do
 
   ---------------------------------------------------------------- drawing
 
+  local allGroups
   local collapsed = {}             -- group id -> true
   local scroll = 0
   local hold = {}                  -- region id -> {since, last, repeated}
   local ROW_H, HEAD_H, ERR_H, GAP = 46, 38, 20, 16
+  local OWN_H = 58                 -- a setting of the match itself has its help under its name
 
   local function now() return U.now() end
 
@@ -327,34 +329,34 @@ do
     return wheel
   end
 
+  local function choiceWidth(n, s) return math.min(104 * s * n, 330 * s) end
+
   local function drawChoice(row, st, x1, y0, h, enabled, rowId)
     local s = SKIN.s
     local f = row.f
     local opts = type(f.options) == "table" and f.options or {}
     local n = math.max(#opts, 1)
-    local w = math.min(104 * s, 330 * s / n)
-    local bx0 = x1 - w * n
     local by0, by1 = y0 + (h - 36 * s) / 2, y0 + (h + 36 * s) / 2
+    local items, cur = {}, nil
     for i, o in ipairs(opts) do
-      local on = o.value == st.value or (o.key ~= nil and o.key == st.value)
-      if W.button(rowId .. ".o" .. i, bx0 + (i - 1) * w, by0, bx0 + i * w, by1, o.label or tostring(o.value),
-        {size = 15 * s, enabled = enabled, on = on}) and not on then
-        ST.setField(row.name, f.type == "strenum" and (o.key or o.value) or o.value)
-      end
-      -- the chosen one wears a gold outline: a read-only row draws every segment alike
-      if on then FX.chosen(bx0 + (i - 1) * w, by0, bx0 + i * w, by1, enabled and C.title or C.gold) end
+      items[i] = {o.label or tostring(o.value), i}
+      if o.value == st.value or (o.key ~= nil and o.key == st.value) then cur = i end
     end
-    return wheelOf(rowId .. ".o1", rowId .. ".o2", rowId .. ".o3", rowId .. ".o4")
+    local pick = SHELL.kit.seg(rowId .. ".o", x1 - choiceWidth(n, s), by0, x1, by1, items, cur, {size = 15 * s, enabled = enabled})
+    if pick then
+      local o = opts[pick]
+      ST.setField(row.name, f.type == "strenum" and (o.key or o.value) or o.value)
+    end
+    return W.wheelPrefix(rowId .. ".o")
   end
 
+  local ON_OFF = {{"Off", false}, {"On", true}}
   local function drawToggle(row, on, x1, y0, h, enabled, rowId, set)
     local s = SKIN.s
-    local bw = 96 * s
     local by0, by1 = y0 + (h - 36 * s) / 2, y0 + (h + 36 * s) / 2
-    if W.button(rowId .. ".t", x1 - bw, by0, x1, by1, on and "On" or "Off", {size = 18 * s, enabled = enabled, on = on}) then
-      set(not on)
-    end
-    return wheelOf(rowId .. ".t")
+    local pick = SHELL.kit.seg(rowId .. ".t", x1 - 128 * s, by0, x1, by1, ON_OFF, on, {size = 16 * s, enabled = enabled})
+    if pick ~= nil then set(pick) end
+    return W.wheelPrefix(rowId .. ".t")
   end
 
   local function tipText(row, st)
@@ -365,10 +367,10 @@ do
     elseif f.help and f.help ~= "" then
       parts[1] = f.help
     end
-    if st.locked then parts[#parts + 1] = "Locked by this mode at " .. ST.formatField(f, st.value) .. "." end
-    if f.earlyRead then parts[#parts + 1] = "Not supported yet: the game reads this before the match starts."
-    elseif st.modified then parts[#parts + 1] = "The mode's value is " .. ST.formatField(f, st.base) .. "." end
-    return table.concat(parts, " ")
+    if st.locked then parts[#parts + 1] = "Fixed by " .. ST.matchName(ST.view()) .. " at " .. ST.formatField(f, st.value) .. "." end
+    if f.earlyRead then parts[#parts + 1] = "This can't be changed yet: the game reads it before the match starts."
+    elseif st.modified then parts[#parts + 1] = ST.matchName(ST.view()) .. " has " .. ST.formatField(f, st.base) .. "." end
+    return row.label .. ": " .. table.concat(parts, " ")
   end
 
   -- One row at x0..x1, y0. Returns its height and the wheel notches seen over its controls.
@@ -413,12 +415,12 @@ do
     local cx1 = x1 - 66 * s
     -- what the mode's own value is, between the label and the control when there is room
     if modified and not early and not st.locked then
-      local cw = 96 * s
+      local cw = 128 * s
       if row.kind == "stepper" then
         cw = 212 * s
       elseif row.kind == "choice" then
         local n = math.max(#(type(f.options) == "table" and f.options or {}), 1)
-        cw = n * math.min(104 * s, 330 * s / n)
+        cw = choiceWidth(n, s)
       end
       local lw = math.min(SKIN.measure(row.label, 19 * s, "body"), (x1 - x0) * 0.4)
       local wx = cx1 - cw - 12 * s
@@ -436,7 +438,8 @@ do
     if early then
       SKIN.text(cx1, y0, NOT_YET, 17 * s, C.offText, {align = "right", vcenter = h, maxWidth = (x1 - x0) * 0.46})
     elseif st.locked then
-      SKIN.text(cx1 - 24 * s, y0, ST.formatField(f, st.value), 19 * s, C.offText, {align = "right", vcenter = h})
+      SKIN.text(cx1 - 26 * s, y0, ST.formatField(f, st.value) .. ", fixed by " .. ST.matchName(ST.view()), 17 * s, C.offText,
+        {align = "right", vcenter = h, maxWidth = (x1 - x0) * 0.5})
       lockGlyph(cx1 - 20 * s, y0 + (h - 18 * s) / 2, 18 * s, C.gold)
     elseif row.kind == "stepper" then
       wheel = drawStepper(row, st, cx1, y0, h, enabled, rowId)
@@ -461,7 +464,7 @@ do
     wheel = wheel + W.wheel(rowId .. ".row") + (W.wheel(rowId .. ".reset"))
     if hover and not W.popoverOpen() and W.my and W.my >= by0 and W.my < by1 then
       local text = tipText(row, st)
-      if text ~= "" then SHELL.setTip(text, x0 + 26 * s, math.min(y0 + h, by1 - 24 * s)) end
+      if #text > #row.label + 2 then SHELL.setTip(text, x0 + 26 * s, math.min(y0 + h, by1 - 24 * s)) end
     end
     return rh, wheel
   end
@@ -479,12 +482,13 @@ do
     local n = t[g.id]
     if n == nil then
       n = 0
-      for _, r in ipairs(g.rows) do
+      for _, r in ipairs(g.own and {} or g.rows) do
         local st = ST.fieldState(r.name)
         local m = st.modified
         if m and r.kind == "bit" then m = (asInt(st.value) & r.bit) ~= (asInt(st.base) & r.bit) end
         if m then n = n + 1 end
       end
+      for _, r in ipairs(g.own and g.rows or {}) do if ST.MODE.differs(d, r) then n = n + 1 end end
       t[g.id] = n
     end
     return n
@@ -523,7 +527,13 @@ do
     if open then
       for i, r in ipairs(g.rows) do
         r.i = i
-        local rh, w = drawRow(r, x0, x1, y, by0, by1, ro, ctx)
+        local rh, w
+        if g.own then
+          rh, w = OWN_H * s, 0
+          if y + rh > by0 and y < by1 then w = ST.MODE.drawRow(r, x0, y, x1, y + rh, s, ro, d, i, by0, by1) end
+        else
+          rh, w = drawRow(r, x0, x1, y, by0, by1, ro, ctx)
+        end
         wheel = wheel + w
         y = y + rh
       end
@@ -535,7 +545,9 @@ do
   local function heightOf(g, open, hasErr)
     local s = SKIN.s
     local h = HEAD_H * s
-    if open then
+    if open and g.own then
+      h = h + #g.rows * OWN_H * s
+    elseif open then
       for _, r in ipairs(g.rows) do
         h = h + ROW_H * s + (hasErr(r) and ERR_H * s or 0)
       end
@@ -543,27 +555,37 @@ do
     return h
   end
 
+  -- The groups of the view: the match's own settings, the rules, then what other mods add to a match.
+  function allGroups(q)
+    local out = ST.ruleGroups(q)
+    local own = ST.MODE.matchRows(ST.view(), q)
+    for i, g in ipairs(own) do
+      if g.first then table.insert(out, 1, g) else out[#out + 1] = g end
+    end
+    return out
+  end
+
   local function drawBody(x0, y0, x1, y1, ctx)
     local s = SKIN.s
     local q = ctx.query
-    local groups = ST.ruleGroups(q)
+    local groups = allGroups(q)
     local pad = 16 * s
     W.region("rules.body", x0, y0, x1, y1, "arrow")
     local d = ST.view()
     if type(d) ~= "table" or not ST.registry() then
       if d then
-        FX.empty(x0, y0, x1, y1, nil, "The rules registry is not ready yet.", "")
+        FX.empty(x0, y0, x1, y1, nil, "Melange is still reading the rules.", "")
       else
-        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
-          "The standard rules of the game style apply until the host turns its own rules on.")
+        FX.empty(x0, y0, x1, y1, "people", "The host plays the normal game.",
+          "Its rules show here when the host chooses a match.")
       end
       return
     end
     if #groups == 0 then
       if q ~= "" then
-        FX.empty(x0, y0, x1, y1, nil, "Nothing matches \"" .. q .. "\".", "Search looks at names, groups and option labels.")
+        FX.empty(x0, y0, x1, y1, nil, "Nothing matches \"" .. q .. "\".", "Try another word, or look under Weapons.")
       else
-        FX.empty(x0, y0, x1, y1, nil, "This mode has no rule fields.", "")
+        FX.empty(x0, y0, x1, y1, nil, "There are no rules to change here.", "")
       end
       return
     end
@@ -594,9 +616,15 @@ do
       end
     end
     scroll = U.clamp(scroll - wheel * ROW_H * s, 0, maxScroll)
+    SHELL.kit.scrollArea("rules.body", x0, y0, x1, y1)
+    SHELL.kit.scrollbar(x1 - 10 * s, y0 + 8 * s, y1 - 8 * s, scroll, total + pad)
   end
 
-  SHELL.setTab("rules", {label = "Rules", order = 10, draw = drawBody, count = function(q) return ST.ruleRowCount(q) end})
+  SHELL.setTab("rules", {label = "Rules", order = 10, draw = drawBody, count = function(q)
+    local n = 0
+    for _, g in ipairs(allGroups(q)) do n = n + #g.rows end
+    return n
+  end})
 
   function ST.rulesTabReset()
     scroll = 0

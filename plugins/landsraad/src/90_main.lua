@@ -1,6 +1,6 @@
--- main: the "screen" draw callback that runs every surface (the lobby pill, the panel, the match card, the toasts and
+-- main: the "screen" draw callback that runs every surface (the corner label, the panel, the match card, the toasts and
 -- the popovers) each under its own guard, the open hotkey, the keys of the open panel and the keyboard focus. While the
--- panel is open it holds wum.input.focus(true), so keys never reach the frontend menus underneath; Esc closes it. In a
+-- panel is open it holds wum.input.focus(true), so keys never reach the frontend menus underneath; Esc goes one step back and closes it on the main page. In a
 -- match the hotkey opens the compact read-only card instead, which takes no focus and no mouse.
 do
   local C = SKIN.C
@@ -129,15 +129,13 @@ do
     if not SHELL.isOpen() or p.down == false then return end
     local key = type(p.key) == "string" and p.key:upper() or ""
     if SHELL.modal() then
-      if key == "ESCAPE" or key == "ESC" then SHELL.answerModal("cancel")
-      elseif (key == "RETURN" or key == "ENTER") and not p["repeat"] then SHELL.answerModal("keep") end
+      SHELL.modalKey(key, p)
       return
     end
     if SHELL.tabKey(key, p) then return end
     if key == "ESCAPE" or key == "ESC" then
-      -- Esc first ends a focused text box (the widgets handle it) or a popover; otherwise it closes the panel
-      if W.popoverOpen() then W.closePopover()
-      elseif not W.focused() then SHELL.setOpen(false) end
+      -- Esc first ends a focused text box (the widgets handle it) or a list, then goes one step back; on the main page it closes
+      SHELL.escape()
     elseif p.ctrl and key == "F" and not p["repeat"] then
       SHELL.focusSearch()
     elseif p.ctrl and key == "TAB" then
@@ -146,6 +144,8 @@ do
       if key == "Z" and not p.shift then ST.undo() else ST.redo() end
     elseif not p.ctrl and not p.alt and not p.shift and not p["repeat"] and bare(CFG.hotkeyKey()) == key then
       SHELL.setOpen(false)
+    else
+      SHELL.kit.key(key, p)
     end
   end))
 
@@ -165,12 +165,15 @@ do
     SKIN.s = SHELL.scale()
     SHELL.fx.tick()
     W.beginFrame()
+    SHELL.kit.beginFrame()
     -- a match began under the open panel: it has no use there
     if SHELL.isOpen() and LOBBY.inMatch() then SHELL.setOpen(false) end
     for _, p in ipairs(pieces) do
       SKIN.alpha, W.active = 1, true
       p[2]()
     end
+    SKIN.alpha, W.active = 1, true
+    if SHELL.isOpen() then SHELL.kit.endFrame() end
     SKIN.alpha, W.active = 1, true
     W.endFrame()
     -- a text box that ended (Esc, a click elsewhere) gave the focus up: take it back while the panel is open

@@ -1,12 +1,13 @@
--- weapons: the Weapons tab. A 6x7 grid that mirrors the game's weapon panel (cell = row * 6 + col), each cell with the
+-- weapons: the Weapons view of the rules page. A 6x7 grid that mirrors the game's weapon panel (cell = row * 6 + col), each cell with the
 -- panel icon, the current name, an Ammo stepper (Off, 1..9, infinite), a Delay stepper ("Now", "Turn 3": the weapon is
 -- usable from that team turn) and, with the toggle on, a Crate weight; clones as chips under their base; filter chips
--- (kind, state, tags); the bulk bar; the Crate surprises strip; keyboard navigation and a cell editor with exact numbers.
+-- (kind, state, tags); the bulk bar; the Crate chances strip; keyboard navigation and a cell editor with exact numbers.
 -- The helpers on WPN that read and write a document are plain functions of (document, row) so tests drive them
 -- directly. Only the cells inside the scroll viewport are drawn, and only they claim mouse regions (one per cell).
 do
   local C = SKIN.C
   local FX = SHELL.fx
+  local KIT = SHELL.kit
   local COLS, ROWS = 6, 7
   local CELL_H, GAP, PAD = 116, 8, 10
   local AMMO_MAX_STEP, DELAY_MAX, CRATE_MAX, STEP_AMMO_MAX = 9, 20, 100, 99
@@ -21,8 +22,8 @@ do
   local viewTop, viewBot = 0, 1e9   -- the scroll viewport (the regions of a cell are clamped to it)
   local seenCells = 0               -- cells drawn in the last frame (the frame-cost test reads it)
 
-  WPN.FILTERS = {{"all", "All"}, {"weapons", "Weapons"}, {"utilities", "Utilities"}, {"off", "Off"},
-    {"delayed", "Delayed"}, {"changed", "Changed"}}
+  WPN.FILTERS = {{"all", "All"}, {"weapons", "Weapons"}, {"utilities", "Tools"}, {"off", "Off"},
+    {"delayed", "Later"}, {"changed", "Changed"}}
   WPN.TAGS = {"melee", "airstrike", "explosive", "thrown", "ballistic", "fire", "animal", "movement"}
 
   function WPN.filter() return filter end
@@ -435,7 +436,7 @@ do
   local MINUS = {MINUS = true, SUBTRACT = true}
   local ENTER = {RETURN = true, ENTER = true, NUMPADENTER = true}
 
-  -- A key press while the Weapons tab is open. true when it was used. Edits need a writable view; a read-only view
+  -- A key press while the weapons are open. true when it was used. Edits need a writable view; a read-only view
   -- still moves the selection.
   function WPN.key(key, e)
     key = type(key) == "string" and key:upper() or ""
@@ -622,7 +623,15 @@ do
     end
     return s
   end
-  local function ammoLabel(v) return "Ammo " .. WPN.ammoText(v) end
+  local function ammoLabel(v)
+    if v == nil or v <= 0 then return WPN.ammoText(v) end
+    return v == 1 and "1 shot" or (v .. " shots")
+  end
+  local function delayLabel(v)
+    if type(v) ~= "number" or v <= 0 then return "From the start" end
+    return "From turn " .. (v + 1)
+  end
+  local SHORT_DELAY = {}
   local function crateLabel(v) return WPN.crateText(v) end
   local function numLabel(v) return tostring(v or "?") end
 
@@ -643,7 +652,7 @@ do
     return ms
   end
 
-  -- The rows of the Crate surprises strip (mysteries and crate-only items), per row list.
+  -- The rows of the Crate chances strip (mysteries and crate-only items), per row list.
   local stripFor, stripList = nil, {}
   local function stripItems(rows)
     if stripFor ~= rows then
@@ -742,12 +751,12 @@ do
     local size = 15 * s
     local newA, newD, newC = ro and isNew(inf.pa), ro and isNew(inf.pd), ro and showCrate and isNew(inf.pc)
     local rgb = newA and C.title or (off and C.offText or (aCh and C.seek or nil))
-    local da = stepper(lx, ay0, rx, ay1, ammo == -1 and "Ammo" or label(AMMO_LABEL, ammo, ammoLabel), en,
+    local da = stepper(lx, ay0, rx, ay1, ammo == -1 and "Shots" or label(AMMO_LABEL, ammo, ammoLabel), en,
       ammo ~= 0, ammo ~= -1, ammo == -1, size, rgb, click)
     rgb = newD and C.title or (dCh and C.seek or ((delay or 0) > 0 and C.gold or nil))
     -- Delay shares its row with Crate while the crate weights show: the half rows keep the smaller text
     local half = showCrate and 13 * s or size
-    local dd = stepper(lx, dy0, dx1, dy1, label(DELAY_LABEL, delay, ST.delayText), en, (delay or 0) > 0,
+    local dd = stepper(lx, dy0, dx1, dy1, showCrate and label(SHORT_DELAY, delay, ST.delayText) or label(DELAY_LABEL, delay, delayLabel), en, (delay or 0) > 0,
       (delay or 0) < DELAY_MAX, false, half, rgb, click)
     local dc = nil
     if showCrate then
@@ -814,8 +823,8 @@ do
   local O_STRIP = {}
 
   local function drawStrip(items, x0, y0, x1, ro, isNew, doc, m, s)
-    SKIN.text(x0, y0, "CRATE SURPRISES", 17 * s, C.title, {kind = "display"})
-    SKIN.text(x0 + 200 * s, y0 + 3 * s, "How often each kind of crate content comes up (weight 0 to 100).", 13 * s,
+    SKIN.text(x0, y0, "CRATE CHANCES", 17 * s, C.title, {kind = "display"})
+    SKIN.text(x0 + 200 * s, y0 + 3 * s, "How often each surprise comes out of a crate (0 to 100).", 13 * s,
       C.offText, {maxWidth = x1 - x0 - 210 * s})
     local ncol = 4
     local cw = (x1 - x0 - (ncol - 1) * 10 * s) / ncol
@@ -869,10 +878,10 @@ do
     local ammo, delay, crate = WPN.editorValues()
     local rows = {}
     if not ed.mystery then
-      rows[#rows + 1] = {ed.ammo, "Ammo (0 = off, inf)", ammo ~= nil}
+      rows[#rows + 1] = {ed.ammo, "Shots (0 = off, inf = no limit)", ammo ~= nil}
       rows[#rows + 1] = {ed.delay, "Available from turn (1 = now)", delay ~= nil}
     end
-    rows[#rows + 1] = {ed.crate, "Crate weight (0 to 100)", crate ~= nil}
+    rows[#rows + 1] = {ed.crate, "Chance in a crate (0 to 100)", crate ~= nil}
     if ed.focusNext then
       ed.focusNext = false
       W.focusText(ed.first)
@@ -896,61 +905,13 @@ do
 
   ---------------------------------------------------------------- drawing: the tab
 
-  -- The filter and tag chips: {id, label, value, isTag}, then their layout (text chips in one well per line, flowing
-  -- over as many lines as they need), laid out again only when the width or the scale changes.
-  local CHIPS = {}
-  for _, f in ipairs(WPN.FILTERS) do CHIPS[#CHIPS + 1] = {"wpn.f." .. f[1], f[2], f[1], false} end
-  for _, t in ipairs(WPN.TAGS) do CHIPS[#CHIPS + 1] = {"wpn.t." .. t, t:sub(1, 1):upper() .. t:sub(2), t, true} end
-  local chipLayout = {}
+  local FILTER_ITEMS = {}
+  for i, f in ipairs(WPN.FILTERS) do FILTER_ITEMS[i] = {f[2], f[1]} end
 
-  local function layoutChips(x0, x1, s)
-    local L = chipLayout
-    if L.x0 == x0 and L.x1 == x1 and L.s == s then return L end
-    L.x0, L.x1, L.s = x0, x1, s
-    local pad, chH = PAD * s, 30 * s
-    local x, y = x0 + pad, 8 * s       -- y relative to the body's top
-    local limit = x1 - pad
-    local lines, line = {}, nil
-    for i, it in ipairs(CHIPS) do
-      local w = SKIN.measure(it[2], 15 * s, "display") + 22 * s
-      if i == #WPN.FILTERS + 1 then x = x + 10 * s end
-      if not line or x + w > limit then
-        if line then y = y + chH + 6 * s end
-        x = x0 + pad
-        line = {x = x, y = y, items = {}}
-        lines[#lines + 1] = line
-      end
-      line.items[#line.items + 1] = {it = it, x = x, w = w}
-      line.x1 = x + w
-      x = x + w + 2 * s
-    end
-    L.lines, L.bottom = lines, y + chH
-    return L
-  end
-
-  local O_CHIPTEXT = {kind = "display", align = "center"}
-
-  local function drawChips(x0, y0, x1, s)
-    local chH = 30 * s
-    local L = layoutChips(x0, x1, s)
-    for _, ln in ipairs(L.lines) do
-      local ly = y0 + ln.y
-      SKIN.nine("well", ln.x, ly, ln.x1, ly + chH)
-      for _, c in ipairs(ln.items) do
-        local it = c.it
-        local cx0, cx1 = c.x, c.x + c.w
-        local on = (it[4] and tag == it[3]) or (not it[4] and filter == it[3])
-        W.region(it[1], cx0, ly, cx1, ly + chH)
-        local st = W.state(it[1], cx0, ly, cx1, ly + chH, true)
-        if on then SKIN.nine("btn_press", cx0, ly, cx1, ly + chH) end
-        SKIN.text((cx0 + cx1) / 2, ly + (chH - 15 * s * 1.15) / 2, it[2], 15 * s,
-          (on or st == "hover") and C.title or C.cream, O_CHIPTEXT)
-        if W.clicked(it[1]) then
-          if it[4] then WPN.setTag(it[3]) else filter = it[3] end
-        end
-      end
-    end
-    return y0 + L.bottom
+  local function typeItems()
+    local out = {{label = "Any type", value = "", on = tag == nil}}
+    for _, v in ipairs(WPN.TAGS) do out[#out + 1] = {label = v:sub(1, 1):upper() .. v:sub(2), value = v, on = tag == v} end
+    return out
   end
 
   local function noNew() return false end
@@ -961,8 +922,8 @@ do
     local rows = ST.weaponRows()
     if not doc or #rows.list == 0 then
       if not doc then
-        FX.empty(x0, y0, x1, y1, "people", "The host has not published any rules yet.",
-          "The standard weapons of the game style apply until the host turns its own rules on.")
+        FX.empty(x0, y0, x1, y1, "people", "The host plays the normal game.",
+          "Its weapons show here when the host chooses a match.")
       else
         FX.empty(x0, y0, x1, y1, nil, "The weapon list is not available yet.", "")
       end
@@ -978,39 +939,36 @@ do
     local isNew = ro and ctx.isNew or noNew
     local m = matchState(doc, rows, q)
     local pad = PAD * s
-    local chH = 30 * s
-    -- the filter chips, then the bulk bar
-    local y = drawChips(x0, y0, x1, s) + 8 * s
-    local x = x0 + pad
-    local function bulkBtn(id, label, enabled, w)
-      local hit = W.button(id, x, y, x + w, y + chH, label, {size = 15 * s, enabled = enabled})
-      x = x + w + 6 * s
-      return hit
-    end
+    local y, yb = y0 + 10 * s, y0 + 46 * s
+    local pick = KIT.seg("wpn.f", x0 + 12 * s, y, x0 + 520 * s, yb, FILTER_ITEMS, filter, {size = 16 * s, widths = {0.7, 1.2, 0.9, 0.8, 0.9, 1.2}})
+    if pick then filter = pick end
+    local v = KIT.pick("wpn.type", x0 + 532 * s, y, x0 + 682 * s, yb, tag and (tag:sub(1, 1):upper() .. tag:sub(2)) or "Any type", typeItems)
+    if v then tag = v ~= "" and v or nil end
     local can = not ro and m.n > 0
-    if bulkBtn("wpn.b.inf", "All Inf", can, 96 * s) then WPN.bulk("inf", nil, q) end
-    if bulkBtn("wpn.b.off", "All off", can, 96 * s) then WPN.bulk("off", nil, q) end
-    if bulkBtn("wpn.b.delay", "Delay all +1", can, 140 * s) then WPN.bulk("delay+1", nil, q) end
-    if bulkBtn("wpn.b.reset", "Reset weapons", not ro, 150 * s) then WPN.bulk("reset", nil, q) end
-    local cx0 = x
-    if bulkBtn("wpn.b.copy", "Copy from mode...", not ro, 190 * s) then
-      local items = {}
-      local cur = ST.modeId()
+    local bx0, bx1 = x0 + 692 * s, x0 + 892 * s
+    local todo = KIT.pick("wpn.bulk", bx0, y, bx1, yb, "Change all shown", function()
+      return {{label = "No limit for all shown", value = "inf", enabled = can}, {label = "Switch all shown off", value = "off", enabled = can},
+        {label = "All shown one turn later", value = "delay+1", enabled = can}, {label = "Copy from another match...", value = "copy"},
+        {label = "Put all weapons back", value = "reset"}}
+    end, {enabled = not ro})
+    if todo == "copy" then
+      local items, cur = {}, ST.modeId()
       for _, md in ipairs(ST.modes()) do
-        if md.id ~= cur then items[#items + 1] = {label = md.title or md.id, value = md.id} end
+        if md.id ~= cur then items[#items + 1] = {label = ST.matchName({mode = md.id}), value = md.id} end
       end
-      W.togglePopover("wpn.copy", cx0, y, cx0 + 190 * s, y + chH, items, function(id) WPN.bulk("copy", id, q) end,
-        "Copy weapons from")
+      KIT.list("wpn.copy", bx0, y, bx1, yb, items, "Copy weapons from")
+    elseif todo then
+      WPN.bulk(todo, nil, q)
     end
-    W.isOpen("wpn.copy")
+    local from = KIT.taken("wpn.copy")
+    if from then WPN.bulk("copy", from, q) end
     if filter ~= "all" or tag or q ~= "" then
-      SKIN.text(x + 6 * s, y, m.n .. " shown", 14 * s, C.offText, {vcenter = chH})
+      SKIN.text(bx1 + 14 * s, y, m.n .. " shown", 15 * s, C.offText, {vcenter = yb - y, maxWidth = 120 * s})
     end
-    local cw0 = x1 - pad - 190 * s
-    if W.button("wpn.crate", cw0, y, x1 - pad, y + chH, "Crate weights", {size = 15 * s, on = showCrate}) then
+    if W.button("wpn.crate", x1 - pad - 172 * s, y, x1 - pad, yb, "Crate chances", {size = 16 * s, on = showCrate}) then
       showCrate = not showCrate
     end
-    y = y + chH + 8 * s
+    y = yb + 10 * s
     -- the scroll viewport
     viewTop, viewBot = y, y1 - 2 * s
     local vh = viewBot - viewTop
@@ -1068,6 +1026,7 @@ do
       if sy + stripH > viewTop and sy < viewBot then drawStrip(items, x0 + pad, sy, x1 - pad, ro, isNew, doc, m, s) end
     end
     SKIN.clipEnd()
+    SHELL.kit.scrollArea("wpn.view", x0, viewTop, x1, viewBot)
     if maxScroll > 0 then
       local th = math.max(24 * s, vh * vh / total)
       local ty = viewTop + (vh - th) * (scroll / maxScroll)

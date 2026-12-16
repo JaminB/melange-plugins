@@ -1,9 +1,9 @@
--- ai ui: the AI tab of the panel. The host types what match they want (500 characters), Ask runs wum.ai.ask (a click
+-- ai ui: the Ask Claude page of the panel. The host types what match they want (500 characters), Ask runs wum.ai.ask (a click
 -- starts it), the steps of the job show as they happen (the step events of Melange plus the tool feed of 72_ai_tools,
 -- which also carries the steps of an external MCP client), and the result is a proposal card: what changes, what it
 -- means, what it cost, with Accept, Reject, Refine and Undo. Accept takes the proposal into the host's draft (the
 -- Undo of the card, and the header's Undo, put the earlier rules back). While a job runs the lobby shows "drafting"
--- (wum.rules.setStatus) and "proposed" while a proposal waits. A peer sees the same tab read-only: a banner only.
+-- (wum.rules.setStatus) and "proposed" while a proposal waits. A guest sees the same page read-only: a banner only.
 -- With no backend (no Claude Code, no API key) a setup sheet shows instead: how to connect Claude Code and a button
 -- that opens Melange's own key entry.
 do
@@ -72,15 +72,15 @@ do
     validate = "Validating",
     diff = "Comparing with the current rules",
     explain = "Writing the explanation",
-    presets_list = "Looking at the presets",
+    presets_list = "Looking at the saved matches",
     proposal_patch = "Drafting changes",
     proposal_set = "Drafting the rules",
     roster_get = "Looking at the Mentats",
     roster_set = "Drafting the Mentats",
     proposal_discard = "Starting over",
-    preset_save = "Saving a preset",
-    preset_load = "Loading a preset",
-    preset_delete = "Deleting a preset",
+    preset_save = "Saving a match",
+    preset_load = "Opening a saved match",
+    preset_delete = "Deleting a saved match",
     propose = "Sending the proposal",
     proposal_status = "Checking the proposal",
   }
@@ -534,7 +534,7 @@ do
     S.used = {id = it.id, rev = ST.rev(), at = ST.rev()}
     S.shownId = it.id
     UI.refresh()
-    notice(wasActive and "Applied: the lobby has the new rules." or "Applied, and Use these rules is now on.")
+    notice(wasActive and "Applied: the lobby has the new rules." or "Applied: your next match is played with it.")
     return true
   end
 
@@ -959,16 +959,24 @@ do
       icon, msg = "people", "The host has a proposal from Claude and is deciding on it."
     end
     FX.empty(x0, y0, x1, y1, icon, msg,
-      "This tab is read-only for you. When the host accepts a proposal, the new rules show in the other tabs and in the lobby.")
+      "When the host accepts a proposal, you see the new rules here and in the lobby.")
   end
 
   local function drawTab(x0, y0, x1, y1)
     if ST.readonly() then drawPeer(x0, y0, x1, y1) else drawHost(x0, y0, x1, y1) end
   end
 
-  SHELL.setTab("ai", {label = "AI", order = 40, draw = drawTab, count = function() return 0 end})
+  SHELL.setPage("ai", {title = "ASK CLAUDE", sub = "Nothing changes until you accept", first = "ai.ask",
+    draw = function(px, py, x1, y1, s)
+      local bx0, by0, bx1, by1 = px + 28 * s, py + 76 * s, px + 1252 * s, py + 776 * s
+      SKIN.nine("panel_dark", bx0, by0, bx1, by1)
+      SKIN.clip(bx0, by0, bx1, by1)
+      local ok, err = pcall(drawTab, bx0, by0, bx1, by1)
+      SKIN.clipEnd()
+      if not ok then error(err, 0) end
+    end})
 
-  -- The text the footer shows to a peer while the host is drafting or deciding.
+  -- The text a guest is shown while the host is drafting or deciding.
   function UI.peerBanner()
     local st = type(LOBBY.state().status) == "string" and LOBBY.state().status or ""
     if st == "drafting" then return "The host is drafting rules with Claude..." end

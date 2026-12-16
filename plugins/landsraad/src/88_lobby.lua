@@ -1,6 +1,6 @@
 -- lobby: what the network lobby says about the rules (wum.rules.lobby, polled every 0.25 s and on melange.rules
 -- events), the peer's read-only view of the host's document with the changes since the player last looked, the toasts
--- ("Host changed 3 rules: ..."), and the pill in the lobby and in the local menus.
+-- ("Host changed 3 rules: ..."), and the label in the corner of the menus.
 do
   local C = SKIN.C
   local POLL = 0.25
@@ -82,10 +82,8 @@ do
       local d = LOBBY.doc()
       if d and baseline and d.mode ~= baseline.mode then
         -- another mode moves most values through its defaults: say the mode, not each value it moved
-        local m = ST.mode(d.mode)
-        local _, own = ST.changes(d)
-        t = string.format("the mode is now %s (%s)", m and m.title or tostring(d.mode),
-          own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
+        local _, own = ST.ruleChanges(d)
+        t = string.format("the match is now %s (%s)", ST.matchName(d), own == 0 and "unchanged" or (own .. (own == 1 and " change" or " changes")))
       else
         t = ST.changesLine(newList, max)
       end
@@ -113,19 +111,17 @@ do
     local text
     if not prev then
       -- the host had no rules in use before: say that they are on now, and how far from the mode's own values
-      local m = ST.mode(cur.mode)
-      local title = m and m.title or tostring(cur.mode)
+      local title = ST.matchName(cur)
       if n == 0 or not list[1] then
-        text = string.format("Host turned its rules on: %s, the mode's own values", title)
+        text = string.format("The host plays %s, unchanged", title)
       else
-        text = string.format("Host turned its rules on: %s, %d change%s: %s", title, n, n == 1 and "" or "s", (ST.changesLine(list, 2)))
+        text = string.format("The host plays %s, %d change%s: %s", title, n, n == 1 and "" or "s", (ST.changesLine(list, 2)))
       end
     elseif cur.mode ~= prev.mode then
       -- a new mode changes most values through its defaults: say what the host picked, not each value it moved
-      local m = ST.mode(cur.mode)
-      local _, own = ST.changes(cur)
-      text = string.format("Host switched to %s (%s)", m and m.title or tostring(cur.mode),
-        own == 0 and "its own values" or (own .. (own == 1 and " change" or " changes")))
+      local _, own = ST.ruleChanges(cur)
+      text = string.format("Host switched to %s (%s)", ST.matchName(cur),
+        own == 0 and "unchanged" or (own .. (own == 1 and " change" or " changes")))
     elseif n == 0 or not list[1] then
       text = "Host changed the rules"
     elseif n == 1 and prev then
@@ -170,12 +166,12 @@ do
       prevHash, prevDoc = hash, s.doc and U.copy(s.doc) or nil
       if baseline == nil and not SHELL.isOpen() then baseline = before end
       newFor = nil
-      -- (not over the open panel: there the footer and the marks tell what changed)
+      -- (not over the open panel: there the marks tell what changed)
       if LOBBY.isPeer() and CFG.get("peerToast") and not SHELL.isOpen() then
         if s.doc then
           hostChanged(before, s.doc)
         elseif before then
-          toast{id = "host-changed", text = "Host turned its rules off: the standard rules apply", kind = "info", life = 8000}
+          toast{id = "host-changed", text = "The host plays the normal game now", kind = "info", life = 8000}
         end
       end
       U.emit("lobby.changed")
@@ -199,38 +195,37 @@ do
   wum.events.on("melange.lobby.enter", U.guard("lobby.enter", function() LOBBY.poll() end))
   wum.timers.every(POLL, U.guard("lobby.poll", LOBBY.poll))
 
-  ---------------------------------------------------------------- the pill
+  ---------------------------------------------------------------- the label in the corner
 
-  -- The text of the pill, or nil when none shows.
+  -- What the label in the corner says: always which match is next, so nobody has to open the panel to know. The second value is
+  -- false when something is in the way of the start, true when all is well, nil when there is nothing to say about it.
   function LOBBY.pillText()
     if s.inLobby then
       -- the host is drafting rules with Claude (or has a proposal): every other player is told
       if LOBBY.isPeer() and AI.ui and AI.ui.peerBanner() then return AI.ui.peerBanner(), false end
-      local title = type(s.modeTitle) == "string" and s.modeTitle ~= "" and s.modeTitle or nil
       if not LOBBY.hasRules() then
-        return LOBBY.isPeer() and "Rules: the host uses the standard rules" or "Rules: not in use"
+        return LOBBY.isPeer() and "Next: the normal game (the host's choice)" or "Next: the normal game"
       end
-      local n = U.num(s.changes)
-      if n == nil then
-        local d = LOBBY.isPeer() and LOBBY.doc() or nil
-        if d then n = select(2, ST.changes(d)) end
-      end
-      local parts = {"Rules: " .. (title or tostring(s.mode or "?"))}
-      if n then parts[#parts + 1] = n .. (n == 1 and " change" or " changes") end
+      local d = LOBBY.isPeer() and LOBBY.doc() or (LOBBY.isOwner() and ST.doc()) or nil
+      local title = type(s.modeTitle) == "string" and s.modeTitle ~= "" and s.modeTitle or tostring(s.mode or "?")
+      local parts = {"Next: " .. (d and (s.mode == nil or d.mode == s.mode) and ST.kindOf(d) and ST.matchName(d) or title)}
       local a, m = LOBBY.agreed()
-      parts[#parts + 1] = "Agreed " .. a .. "/" .. m
-      if s.holding then parts[#parts + 1] = "start held" end
+      if s.holding and type(s.why) == "string" and s.why ~= "" then
+        parts[#parts + 1] = U.trim(s.why, 90)
+        return table.concat(parts, " | "), false
+      end
+      parts[#parts + 1] = a == m and "everybody agrees" or (a .. " of " .. m .. " agree")
       return table.concat(parts, " | "), a == m and not s.holding
     end
-    if s.localActive then
-      local m = ST.mode(ST.modeId())
-      return "Landsraad rules ON: " .. (m and m.title or tostring(ST.modeId())), true
-    end
-    return nil
+    if not s.localActive then return "Next: the normal game", nil end
+    local doc = ST.doc()
+    if not doc then return nil end
+    local teams = #(ST.ROSTER.teams(doc))
+    return string.format("Next: %s, %d teams", ST.matchName(doc), teams), true
   end
 
   function LOBBY.drawPill()
-    if SHELL.isOpen() or LOBBY.inMatch() then return end
+    if SHELL.isOpen() or LOBBY.inMatch() or not ST.registry() then return end
     local text, good = LOBBY.pillText()
     if not text then return end
     local sc = SKIN.s

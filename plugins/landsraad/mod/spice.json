@@ -1,12 +1,12 @@
 {
   "spiceVersion": 1,
   "id": "landsraad",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "name": "Landsraad",
   "authors": [
     "Melange"
   ],
-  "description": "The lobby rules panel: pick a mode and edit the scheme, weapons and mode settings in a themed in-game panel, in local games and network lobbies. Peers see the host's rules read-only. Needs Melange 0.18.",
+  "description": "Set up a match on one page: choose the match, see who plays, add computer players and press Start. Rules and weapons are one step in. Works for local games and network lobbies, where everyone sees the host's rules.",
   "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/landsraad",
   "kind": "client-only",
   "melange": {
@@ -28,9 +28,9 @@
     "instructions": "mcp/instructions.md"
   },
   "settings": [
-    {"key": "keyOpen", "type": "enum", "default": "F8", "options": ["F8", "Ctrl+Shift+L", "Alt+L"], "label": "Open the rules panel"},
+    {"key": "keyOpen", "type": "enum", "default": "F8", "options": ["F8", "Ctrl+Shift+L", "Alt+L"], "label": "Open the match panel"},
     {"key": "uiScale", "type": "int", "default": 100, "min": 80, "max": 130, "label": "Panel size (%)"},
-    {"key": "confirmDelete", "type": "bool", "default": true, "label": "Ask before deleting a preset"},
+    {"key": "confirmDelete", "type": "bool", "default": true, "label": "Ask before deleting a saved match"},
     {"key": "peerToast", "type": "bool", "default": true, "label": "Tell me when the host changes the rules"},
     {"key": "aiApply", "type": "enum", "default": "confirm", "options": ["confirm", "direct"], "label": "Apply Claude's proposed rules"}
   ]
