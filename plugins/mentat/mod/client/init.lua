@@ -6159,6 +6159,7 @@ do
   SEEK.PLACES = 12              -- places tried for one weapon at one enemy, where trying every place would take too long
   local GAP = 2.2               -- cells: one place in every cube of this size is looked at for a clear line to the enemies
   local KEPT = 30               -- places kept for one weapon at one enemy; a gun's and a blow's are all kept
+  local AHEAD = 30              -- how far ahead of the worm a sentry gun is stood (26, and a little)
   local ROLL = 100              -- how far from a worm something put down may still reach it, besides its blast
   local PACE = 1.5              -- a worm walks slower than the graph's estimate
   local BESIDE = {18, 14, 22}   -- how far from a worm one stands beside it
@@ -6248,6 +6249,9 @@ do
     return list
   end
 
+  -- How far from where a shot lands its blast is still felt.
+  local function blast(W) return math.max((W.damageRadius or 0) + PHYS.K.wormBlast, W.impulseRadius or 0) end
+
   -- Whether a place sees an enemy: for a gun along the line it shoots, so that no line is no shot. The second value: the shot goes
   -- into the land, but so near the enemy that its blast is felt there.
   local function sees(world, item, p, enemy)
@@ -6258,19 +6262,25 @@ do
     local len = math.sqrt(dx * dx + dy * dy + dz * dz)
     local k = math.max(0, 1 - K.wormHit / math.max(1, len))      -- as far as the worm's edge
     local t = world.ray(p[1], y, p[3], p[1] + dx * k, y + dy * k, p[3] + dz * k)
-    return not t, t and len * (1 - k * t) < math.max((W.damageRadius or 0) + K.wormBlast, W.impulseRadius or 0) + 5
+    return not t, t and len * (1 - k * t) < blast(W) + 5
   end
 
   -- For a weapon with range: first the soonest places that see the enemy, then some from all over those that do, with a few that do
-  -- not in between; as many that every level gets to as of those only the best do. A gun's are only those with a line.
+  -- not in between; as many that every level gets to as of those only the best do. A gun's are only those with a line (guns share a list
+  -- when they shoot from the same height with the same blast), a sentry gun's only those it has the range from.
   local function ranked(world, A, item, enemy)
     local gun = item.W.class == "gun"
-    local key = (gun and "gun" .. item.W.yOff or "any") .. "/" .. enemy.slot
+    local far = item.W.class == "sentry" and item.W.rangeMax + AHEAD or nil
+    local key = (gun and "gun" .. item.W.yOff .. "+" .. blast(item.W) or far and "sentry" .. far or "any") .. "/" .. enemy.slot
     if A.lists[key] then return A.lists[key] end
     local low, high, blind, list = {}, {}, {}, {}
+    local function within(p) return not far or (p[1] - enemy.pos.x) ^ 2 + (p[3] - enemy.pos.z) ^ 2 <= far * far end
     for _, node in ipairs(A.spread) do
-      local to = not sees(world, item, A.nodes[node], enemy) and blind or A.low(node) and low or high
-      to[#to + 1] = node
+      local p = A.nodes[node]
+      if within(p) then
+        local to = not sees(world, item, p, enemy) and blind or A.low(node) and low or high
+        to[#to + 1] = node
+      end
     end
     world.pause(20)
     local function take(l, n)
@@ -6289,6 +6299,11 @@ do
       list[#list + 1], k = blind[k], k + 1
     end
     if not gun then ended(list, false) end       -- (there are more places than these)
+    if far and #list == 0 then
+      local any = false
+      each(world, A, function(_, p) any = any or within(p) end)
+      list.every = not any                        -- nowhere in range: that is proof
+    end
     A.lists[key] = list
     return list
   end
@@ -6332,7 +6347,7 @@ do
     local key = item.name .. "/" .. enemy.slot
     if A.lists[key] then return A.lists[key] end
     local W, to = item.W, enemy.pos
-    local far = math.max((W.damageRadius or 0) + PHYS.K.wormBlast, W.impulseRadius or 0) + ROLL
+    local far = blast(W) + ROLL
     local near, rest = {}, {}
     each(world, A, function(node, p)
       local d = math.sqrt((p[1] - to.x) ^ 2 + (p[3] - to.z) ^ 2)
@@ -6355,7 +6370,7 @@ do
   -- whether those were all there are.
   local function candidate(world, A, item, enemy, k)
     local melee = item.W.class == "melee"
-    local list = melee and beside(world, A, item, enemy) or item.family == "placed" and close(world, A, item, enemy) or ranked(world, A, item, enemy)
+    local list = melee and beside(world, A, item, enemy) or item.family == "placed" and item.W.class ~= "sentry" and close(world, A, item, enemy) or ranked(world, A, item, enemy)
     if not list[k] and not list.every and item.W.class == "gun" then finer(world, A, item, enemy, list) end
     local p = list[k]
     if not p then return nil, list.every end

@@ -211,6 +211,71 @@ do
   check(store.done and unknown > 0, "the search is over, and says so")
 end
 
+-- A sentry gun shoots far: "none" for it is held against every third node too, a blow's against every one.
+-- Two guns with another blast do not share their places.
+do
+  local function scouted(i, ammo)
+    local w = PW.world(i, nil, function(s) s.ammo = {} for _, k in ipairs(ammo) do s.ammo[k] = -1 end end)
+    local store, o = SEEK.store(w.me.pos), {level = 6, persona = "companion", seed = 1}
+    PW.run(function()
+      PLAN.options(w, o, function(name, slot, how, own, cut)
+        local key = SEEK.key(name, slot)
+        store.here[key], store.cut[key] = how, cut or nil
+      end)
+      SEEK.scout(w, o, store)
+    end)
+    return store
+  end
+  local function wrong(item, worlds, step)
+    local none, bad = 0, 0
+    for _, i in ipairs(worlds) do
+      local store = scouted(i, {item})
+      local w = PW.world(i, nil, function(s) s.ammo = {[item] = -1} end)
+      PW.run(function()
+        local ctx, _, try, its = PLAN.prober(w, {level = 6, persona = "companion", seed = 1})
+        local R = ns.MOVE.ways(w, {level = 6, budget = 1000, maxMs = 40000})
+        for _, e in ipairs(ctx.nearest) do
+          if store.walk[SEEK.key(item, e.slot)] == false then
+            none = none + 1
+            for k = 2, R and #R.order or 0, step do
+              w.limit = math.huge
+              if try(ns.MOVE.stanceOf(w, R, R.order[k]), its[1], e.slot) then bad = bad + 1 break end
+            end
+          end
+        end
+      end)
+    end
+    return bad, none
+  end
+  local bad, none = wrong("kWeaponSentryGun", {1, 13, 45, 49}, 3)
+  local bad2, none2 = wrong("kWeaponFirePunch", {5, 37, 49}, 1)
+  print(string.format("impossible: a sentry gun at %d enemies, %d of them wrong; a Fire Punch at %d, %d wrong", none, bad, none2, bad2))
+  check(bad == 0 and none > 0, "a sentry gun's none is none: " .. bad .. " wrong of " .. none)
+  check(bad2 == 0 and none2 > 0, "a blow's none is none: " .. bad2 .. " wrong of " .. none2)
+
+  local weapon = ns.PHYS.weapon
+  function ns.PHYS.weapon(name, hint)      -- a mod's gun: the Shotgun with a bigger blast
+    if name ~= "kWeaponSniperRifle" then return weapon(name, hint) end
+    local W = {}
+    for k, v in pairs(weapon("kWeaponShotgun")) do W[k] = v end
+    W.name, W.damageRadius = name, 90
+    return W
+  end
+  local lost, more = 0, 0
+  for _, i in ipairs{1, 9, 33, 45, 49} do
+    local alone, both = scouted(i, {"kWeaponSniperRifle"}), scouted(i, {"kWeaponShotgun", "kWeaponSniperRifle"})
+    for key, how in pairs(alone.here) do
+      if how == false and alone.walk[key] then
+        if not both.walk[key] then lost = lost + 1 end
+        if both.walk[key:gsub("SniperRifle", "Shotgun")] == false then more = more + 1 end
+      end
+    end
+  end
+  ns.PHYS.weapon = weapon
+  print(string.format("two guns: %d shots only the bigger blast has, %d lost beside the other gun", more, lost))
+  check(lost == 0 and more > 0, "a gun's places are its own: " .. lost .. " lost, " .. more .. " only its own")
+end
+
 -- A plugin has 16 MB in all, and a big map's graph takes a good part of it: the search adds little, with the whole arsenal too.
 do
   local function kb() collectgarbage() collectgarbage() return collectgarbage("count") end
