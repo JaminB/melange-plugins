@@ -44,7 +44,7 @@ def main(argv) -> int:
     for name, cmd in runs:
         r = subprocess.run(cmd, cwd=PLUGIN, capture_output=True, text=True)
         out = (r.stdout + r.stderr).strip()
-        print(("ok   " if r.returncode == 0 else "FAIL ") + name)
+        print(("ok   " + name) if r.returncode == 0 else f"FAIL {name} (exit code {r.returncode})")
         if out:
             print("\n".join("     " + ln for ln in out.splitlines()[-30 if r.returncode else -3:]))
         failed += r.returncode != 0
