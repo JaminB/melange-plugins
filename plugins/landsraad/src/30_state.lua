@@ -272,10 +272,11 @@ do
   function ST.amend(nd, label)
     if ST.readonly() then return false, "readonly" end
     ST.doc()
+    local before = rev
     local ok, why, problems = write(nd, true)
     if not ok then return false, why, problems end
     doc = U.copy(nd)
-    U.emit("state.changed", "amend", label)
+    U.emit("state.changed", "amend", label, before)
     return true
   end
 
