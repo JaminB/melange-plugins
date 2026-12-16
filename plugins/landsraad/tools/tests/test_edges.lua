@@ -99,10 +99,16 @@ do
   for _, t in ipairs{"Worms by start order", "Safe places at the start", "A computer takes over if someone leaves", "GOOD TO KNOW"} do
     check(H.drawn(mock, t), "a guest sees: " .. t)
   end
+  check(not H.drawn(mock, "Most teams in a match"), "a limit the host did not send is not made up from one's own")
+  local limits = ns.ST.ROSTER.limits
+  ns.ST.ROSTER.limits = function() return 6, 1 end
+  mock.frames(2)
+  check(H.drawn(mock, "Most teams in a match"), "the host's limits show when they are known")
   local writes, ids = mock.rules.writes, {}
   for _, r in ipairs(mock.regions()) do if r.id:find("^more%.") and r.id ~= "more.done" and r.id ~= "more.notes" then ids[#ids + 1] = r.id end end
   for _, id in ipairs(ids) do H.press(mock, id) end
   check(mock.rules.writes == writes and ns.SHELL.tab == "more", "and can change none of it")
+  ns.ST.ROSTER.limits = limits
   mock.hotkey("F8") mock.frames(20)
   local now = {format = FORMAT, mode = "kanly/kanly", teams = {worms = {8, 2, 4, 2}, spawns = "engine", takeover = doc.teams.takeover}}
   lobby(mock, HOST, now)

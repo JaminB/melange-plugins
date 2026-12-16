@@ -276,10 +276,9 @@ do
       onOff("more.safe", line("Safe places at the start", "No worm starts where it would fall into the water or stand on a mine."), TEAMS.safe(doc), TEAMS.setSafe, true)
       if R.visible() then
         onOff("more.takeover", line("A computer takes over if someone leaves", "It plays on for a player who left or who does nothing for two turns."), R.takeover(doc), R.setTakeover, R.ready())
-        local total = R.total()
-        number("more.total", line("Most teams in a match", "People and computer players together."), tostring(total), total, 2, R.maxTeams(), function(v) R.set("total", v) end)
-        local per = R.perPlayer()
-        number("more.per", line("Computer players per person", "How many one player in your lobby may bring."), tostring(per), per, 0, 7, function(v) R.set("per", v) end)
+        local total, per = R.limits()
+        if total then number("more.total", line("Most teams in a match", "People and computer players together."), tostring(total), total, 2, R.maxTeams(), function(v) R.set("total", v) end) end
+        if per then number("more.per", line("Computer players per person", "How many one player in your lobby may bring."), tostring(per), per, 0, 7, function(v) R.set("per", v) end) end
       end
       -- the worms by start order
       local at = line("Worms by start order", "For the team that starts first, second and so on. Worms each on the main page sets them all.", 46)

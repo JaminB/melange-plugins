@@ -862,6 +862,13 @@ do
     publish()
   end
 
+  -- The limits that count here, teams in all and computer players each: the player's own, for a guest the host's (nil: not told).
+  function R.limits()
+    if not ST.readonly() then return R.total(), R.perPlayer() end
+    if hostCaps then return hostCaps[2], hostCaps[1] end
+    return nil
+  end
+
   -- The host's answer to a pending request. Approving adds the Mentat (Random is resolved now), under the caps.
   function R.approve(req)
     if not LOBBY.isOwner() then return false, "not-host" end
