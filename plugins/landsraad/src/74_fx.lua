@@ -82,13 +82,6 @@ do
     end
   end
 
-  -- The thin gold outline of the chosen segment of a row of choices (the pressed look alone is hard to tell from the
-  -- rest, and a read-only row draws every segment alike).
-  function FX.chosen(x0, y0, x1, y1, rgb)
-    local s = SKIN.s
-    wum.draw.hudRect(x0 + 2 * s, y0 + 2 * s, x1 - 2 * s, y1 - 2 * s, SKIN.col(rgb or C.title, 1), false, math.max(2, 2 * s))
-  end
-
   -- A small round count on the corner of a control (the changes behind a tab). Returns its width.
   local countText = {}
   function FX.count(xr, y, n, rgb)
