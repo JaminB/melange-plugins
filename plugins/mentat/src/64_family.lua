@@ -84,7 +84,7 @@ do
     else
       v = (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
     end
-    return forced(ctx, item) and math.max(v, 1) or v
+    return forced(ctx, item) and math.max(v, 1) + FORCED or v
   end
 
   -- The ground round a worm: eight points 20 units away (full damage there, and the push goes the other way), looked up once.
