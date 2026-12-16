@@ -5769,10 +5769,11 @@ do
 
   -- ------------------------------------------------------------ what an order may name
   -- A weapon of v1: one that is aimed at an enemy worm. Of the turn utilities only the Starburst is; a girder is not,
-  -- nor the Binoculars.
+  -- nor the Binoculars, nor what only moves the worm (Jetpack, Parachute, Ninja Rope).
+  local NOT_AIMED = {girder = true, flight = true, rope = true}
   function REMOTE.aimable(k)
     local model, family = FAMILY.of(k)
-    if not model or family == "girder" or (k.share or k.key) == "Binoculars" then return false end
+    if not model or NOT_AIMED[family] or (k.share or k.key) == "Binoculars" then return false end
     return family ~= "turn utility" or (k.share or k.key) == "Starburst"
   end
 

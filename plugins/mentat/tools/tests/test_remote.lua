@@ -86,7 +86,7 @@ do
   for _, bad in ipairs{0, 7, 2.5, "3", -1} do
     check(is(g.call("answer", {turn = T.key, level = bad}), false, "bad_level"), "level " .. tostring(bad))
   end
-  for _, w in ipairs{"kWeaponNothing", "kUtilitySkipGo", "kWeaponFlood", "kUtilityGirder", "kWeaponDynamite", 4, string.rep("k", 80)} do
+  for _, w in ipairs{"kWeaponNothing", "kUtilitySkipGo", "kWeaponFlood", "kUtilityGirder", "kUtilityJetpack", "kUtilityParachute", "kUtilityNinjaRope", "kWeaponDynamite", 4, string.rep("k", 80)} do
     check(is(g.call("order", {turn = T.key, weapon = w}), false, "bad_weapon"), "weapon " .. tostring(w))
   end
   for _, t in ipairs{1, 8, 9, 30, -1, 2.5, "0"} do
