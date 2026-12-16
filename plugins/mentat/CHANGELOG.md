@@ -7,6 +7,7 @@
 - Walkers and flyers: the Sheep and the Old Woman are set off beside their target, the Super Sheep and the Scouser steered to it.
 - The arsenal: every level plays the turn utilities (Flood, Surrender, Change Worm, Bubble Trouble, Redbull) and the Starburst, and sets the fuse of its grenades.
 - Phone teams: every aimed weapon and every enemy can be ordered, so a worm can be sent somewhere to shoot from; the pairs with a shot from where it stands are marked. The shot is searched where the worm ends up, and when there is none it skips the turn and says why: nothing is fired that was not ordered. Without an order the bazooka is only fired where it hurts none of its own team.
+- Phone teams: the badge over a phone's team reads "Phone".
 - Phone teams: online, a phone only plays a team that runs on its own PC.
 - Phone teams: the land seen from above is mapped for the phone's map, and followed as it changes (`mod.mentat.terrain`).
 - Phone teams: a turn whose clock never starts still waits for the phone, walks and shoots instead of being skipped.

@@ -31,6 +31,7 @@ do
     return label("personas", "id", id) or id
   end
   function UI.badge(t)
+    if t.persona == "companion" then return "Phone" end   -- a person plays it: its level only stands in for them
     local p = UI.personaText(t.persona)
     return "MENTAT " .. UI.levelText(t.level) .. (p and (" " .. p) or "")
   end

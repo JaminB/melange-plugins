@@ -34,6 +34,13 @@ do
   H.check(#mock.logsOf("error") == 0, "no error")
 end
 
+-- a team played from a phone is a person's: no Mentat, no level
+do
+  local _, mock, ns = load({index = 3, team = 1, ai = true, mine = false, phase = "play"})
+  H.check(ns.UI.badge{persona = "companion", level = 1} == "Phone", "the phone's badge")
+  H.check(ns.UI.badge{persona = "neutral", level = 6} == "MENTAT God", "a Mentat's")
+end
+
 -- the owner: thinking, then playing, with the lock notice
 do
   local _, mock, ns = load({index = 3, team = 1, ai = true, mine = false, pilot = true, phase = "play"})
