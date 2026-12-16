@@ -7,13 +7,13 @@
 - The preview shows the worms every team gets after the game's limit, and why a start is held.
 - When a player leaves, the Mentats on that PC move to the host and the sides are put right.
 - Phone players: **Add a Phone player** in the Teams tab makes a team that someone plays from their phone, on the PC you pick (needs a Mentat plugin with phone play). The turn time becomes 120 s.
-- **Play my own team from my phone**: one switch for local games; no team is added. A phone's team turns "Use these rules" on, and Landsraad warns when it is off, when the mode has one clock per team (Sandworms), and when Players' teams doesn't fit the last match.
+- **Play my own team from my phone**: one switch for local games; no team is added. A phone's team turns "Use these rules" on, and Landsraad warns when it is off, when the mode has one clock per team (Sandworms), or when Players' teams didn't fit the last match.
 - A Phone player whose player is not in the lobby yet stays theirs and waits for them.
 - A player who hosts or joins from their phone plays their own team from it, with no Phone player here.
 - AI from the host's phone (Melange 0.21): describe the match in the lobby, then use, change, decline or undo the proposal.
 - Fixed: a follow-up to Claude's proposal started over when you had rules of your own.
-- Two MCP tools, `roster_get` and `roster_set`.
-- Matches without Mentats, sides or takeover keep the same rules document as 1.2. On Melange 0.19 and 0.20 the Teams tab is unchanged.
+- MCP tools `roster_get` and `roster_set`.
+- Matches without Mentats, sides or takeover keep the same rules document as 1.2.
 
 ## 1.2.0
 
