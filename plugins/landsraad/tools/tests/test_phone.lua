@@ -346,4 +346,126 @@ do
   check(it and it.changes and #it.changes == 1 and it.changes[1].label:find("could not be compared", 1, true) and #it.changes[1].to <= 40, "said on the card")
 end
 
+-- 15. saved matches: what is registered, and how
+local function pcall_(t, name, p)
+  local m = assert(t.M["presets." .. name], "method presets." .. name)
+  return m.fn(p or {})
+end
+do
+  local t = load()
+  check(t.M["presets.state"] and not t.M["presets.state"].phone, "presets.state is an ordinary method")
+  check(t.M["presets.use"].phone and t.M["presets.undo"].phone and not t.M["presets.use"].ask and not t.M["presets.undo"].ask,
+    "use and undo are for the phone helper only, and never count as a click")
+end
+
+-- 16. a saved match from the phone with Claude not connected at all: the list, use, what changed, Undo
+do
+  local t = load()
+  t.A.st = {backend = "none", reason = "no-claude", phone = false}
+  t.ns.AI.ui.status(true)
+  check(t.call("state").can == "off", "the AI card is off")
+  local st = pcall_(t, "state")
+  check(st.v == 1 and st.can == "ok" and #st.list == 0 and st.more == 0 and not st.used, "no saved matches yet")
+  t.S.presets.short = {name = "Short\u{202E} turns", doc = {format = "melange-rules-1", mode = STD, scheme = {TurnTime = 20000, WormHealth = 80}}}
+  t.ns.ST.PRESETS.invalidate()
+  st = pcall_(t, "state")
+  local e = st.list[1]
+  check(#st.list == 1 and e.id == "short" and e.name == "Short turns" and e.ok == true and not e.why, "listed, the name cleaned")
+  check(type(e.about) == "string" and e.about:find("2 changes", 1, true), "what it is: " .. tostring(e.about))
+  check(is(pcall_(t, "use", {id = "short"}), "ok"), "use it")
+  check(t.S.draft.scheme.TurnTime == 20000 and t.S.draft.scheme.WormHealth == 80 and t.S.active == true, "the host's rules, and in use")
+  check(#t.A.calls == 0, "Claude was never asked")
+  st = pcall_(t, "state")
+  local u = st.used
+  check(u and u.id == "short" and u.name == "Short turns" and u.live == true and u.undo == true and #u.changes == 2 and u.more == 0, "in use, what changed, with Undo")
+  check(is(pcall_(t, "undo", {id = "short", rev = u.rev .. "x"}), "changed"), "another rev is not undone")
+  check(is(pcall_(t, "undo", {id = "other", rev = u.rev}), "changed"), "nor another id")
+  check(is(pcall_(t, "undo", {id = "short", rev = u.rev}), "ok"), "Undo")
+  check(not (t.S.draft.scheme and t.S.draft.scheme.TurnTime) and t.S.active == false, "the earlier rules are back, and off as they were")
+  check(pcall_(t, "state").used == nil, "and nothing is in use")
+  check(is(pcall_(t, "undo", {id = "short", rev = u.rev}), "changed"), "the same Undo again does nothing")
+  H.noErrors(t.mock, "presets round")
+end
+
+-- 17. one that needs a mod this PC does not have, or a mode that went: refused in plain words, nothing touched
+do
+  local t = load()
+  t.S.presets.ok = {name = "Fine", doc = {format = "melange-rules-1", mode = STD, scheme = {WormHealth = 50}}}
+  t.S.presets.gone = {name = "Gone mode", doc = {format = "melange-rules-1", mode = "spice/dunes"}}
+  local list = t.wum.rules.presets.list
+  t.wum.rules.presets.list = function()
+    local out = list()
+    out[#out + 1] = {slug = "needsmod", name = "Needs a mod", mode = STD, valid = false,
+      errors = {{path = "mods.sandtide.teamClockMs", code = "unknown_mod", message = "no enabled mod 'sandtide'"}}}
+    out[#out + 1] = {slug = "broken", name = "Broken", mode = STD, valid = false, errors = {{path = "scheme.X", code = "range", message = "x"}}}
+    return out
+  end
+  t.ns.ST.PRESETS.invalidate()
+  local by = {}
+  for _, e in ipairs(pcall_(t, "state").list) do by[e.id] = e end
+  check(by.ok and by.ok.ok == true, "a good one")
+  check(by.needsmod and by.needsmod.ok == false and by.needsmod.why == "mod" and by.needsmod.needs == "Sandtide", "needs a mod, by its name")
+  check(by.gone and by.gone.ok == false and by.gone.why == "mod" and by.gone.needs == "spice", "a mode that is not installed")
+  check(by.broken and by.broken.ok == false and by.broken.why == "broken" and not by.broken.needs, "rules that do not pass")
+  for _, id in ipairs{"needsmod", "gone", "broken"} do
+    check(is(pcall_(t, "use", {id = id}), "invalid"), id .. ": refused")
+  end
+  check(t.S.draft == nil, "nothing was applied")
+  check(is(pcall_(t, "use", {id = "nothere"}), "changed") and is(pcall_(t, "use", {id = 5}), "changed") and is(pcall_(t, "use", {}), "changed"),
+    "only an id of the list")
+  local set = t.wum.rules.setDraft
+  t.wum.rules.setDraft = function() return false, "invalid", {} end
+  check(is(pcall_(t, "use", {id = "ok"}), "invalid"), "rules the core turns down")
+  t.wum.rules.setDraft = set
+  H.noErrors(t.mock, "presets invalid")
+end
+
+-- 18. who and when not; a host edit ends "in use"; the newest first, at most 20
+do
+  local t = load()
+  for i = 1, 23 do
+    t.S.presets["p" .. i] = {name = "Match " .. i, doc = {format = "melange-rules-1", mode = STD, scheme = {WormHealth = 10 + i}}}
+  end
+  local list = t.wum.rules.presets.list
+  t.wum.rules.presets.list = function()
+    local out = list()
+    for _, p in ipairs(out) do p.modified = tonumber(p.slug:match("%d+")) end
+    return out
+  end
+  t.ns.ST.PRESETS.invalidate()
+  local st = pcall_(t, "state")
+  check(#st.list == 20 and st.more == 3 and st.list[1].id == "p23" and st.list[20].id == "p4", "the 20 newest, and how many more")
+  check(is(pcall_(t, "use", {id = "p1"}), "ok"), "one further down can be used too, by its id")
+  local u = pcall_(t, "state").used
+  local function off(what, code)
+    check(pcall_(t, "state").can == "off", what .. ": nothing to show")
+    check(is(pcall_(t, "use", {id = "p2"}), code) and is(pcall_(t, "undo", {id = u.id, rev = u.rev}), code), what .. ": refused")
+  end
+  t.S.lobby = {inLobby = true, owner = false, members = {}}
+  off("a guest", "not_host")
+  t.S.lobby = {inLobby = false}
+  off("no lobby", "not_host")
+  t.S.lobby = {inLobby = true, owner = true, members = {}}
+  local inMatch = t.ns.LOBBY.inMatch
+  t.ns.LOBBY.inMatch = function() return true end
+  off("in a match", "in_match")
+  t.ns.LOBBY.inMatch = inMatch
+  check(t.S.draft.scheme.WormHealth == 11, "still the one used")
+  -- a correction of Landsraad's own keeps it; the host's edit ends it
+  local d = t.ns.U.copy(t.ns.ST.doc())
+  d.scheme.TurnTime = 120000
+  check(t.ns.ST.amend(d, "Turn time for the Phone player"), "corrected")
+  local now = pcall_(t, "state").used
+  check(now and now.rev == u.rev and now.undo == true, "still in use after a correction")
+  d = t.ns.U.copy(t.ns.ST.doc())
+  d.scheme.WormHealth = 99
+  check(t.ns.ST.commit(d, "edit"), "the host edits")
+  check(pcall_(t, "state").used == nil, "no longer the saved match")
+  check(is(pcall_(t, "undo", {id = u.id, rev = u.rev}), "changed") and t.S.draft.scheme.WormHealth == 99, "an old Undo does not touch the edit")
+  -- without wum.rules.presets: nothing
+  t.wum.rules.presets = nil
+  check(pcall_(t, "state").can == "off" and is(pcall_(t, "use", {id = "p2"}), "off"), "a Melange without saved matches")
+  H.noErrors(t.mock, "presets gates")
+end
+
 H.finish("test_phone")

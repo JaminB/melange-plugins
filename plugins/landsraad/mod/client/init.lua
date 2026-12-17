@@ -9909,10 +9909,12 @@ end
 -- there is one job, one proposal and one Undo, whichever window is used, and the panel need not be open. The changing
 -- three take calls from Melange's phone helper only (wum.web.phoneMethod); for `ask` Melange counts the tap on the paired
 -- phone as the click wum.ai.ask needs. An older Melange has no phoneMethod: then none of this is registered.
--- The shapes are section 13 of Melange's docs/phone-protocol.md.
+-- The shapes are section 13 of Melange's docs/phone-protocol.md. Also the saved matches (mod.landsraad.presets.*, at the end),
+-- which work without Claude.
 do
   local UI = AI.ui
   local S = UI.S
+  local PRE = ST.PRESETS
   local MAX_TEXT, MAX_STEPS, MAX_ROWS = 500, 12, 40
 
   AI.phone = {}
@@ -9971,12 +9973,10 @@ do
 
   ---------------------------------------------------------------- the proposal
 
-  -- The rows of a waiting proposal, kept until it or the host's rules change.
-  local kept = {}
-  local function changes(it)
-    local key = table.concat({it.id, tostring(it.hash16), ST.rev()}, ":")
-    if kept.key == key then return kept.rows, kept.more end
-    local list, _, good = ST.changes(it.doc, ST.doc())
+  -- The change rows from the document `from` to `d`, as the phone shows them, and how many were left out. `bad`: the one
+  -- row that stands in their place when the two could not be compared.
+  local function rowsOf(d, from, bad)
+    local list, _, good = ST.changes(d, from)
     local rows, more = {}, 0
     for _, r in ipairs((ST.condense(good and list or {}))) do
       if #rows >= MAX_ROWS then
@@ -9991,8 +9991,17 @@ do
         rows[#rows + 1] = {label = clean(r.label, 80), from = r.from and clean(r.from, 40) or nil, to = clean(r.to, 40), names = names}
       end
     end
+    if not good then rows[1] = bad end
+    return rows, more
+  end
+
+  -- The rows of a waiting proposal, kept until it or the host's rules change.
+  local kept = {}
+  local function changes(it)
+    local key = table.concat({it.id, tostring(it.hash16), ST.rev()}, ":")
+    if kept.key == key then return kept.rows, kept.more end
     -- never a proposal that seems to change nothing: the host would use it unseen
-    if not good then rows[1] = {label = "These rules could not be compared with yours", to = "look at them on your PC first"} end
+    local rows, more = rowsOf(it.doc, ST.doc(), {label = "These rules could not be compared with yours", to = "look at them on your PC first"})
     kept = {key = key, rows = rows, more = more}
     return rows, more
   end
@@ -10105,6 +10114,126 @@ do
     return no("changed")
   end
 
+  ---------------------------------------------------------------- saved matches
+  -- mod.landsraad.presets.state | use | undo: the host's saved matches (84_presets) as a short list on the phone, one put in
+  -- use with a tap, and Undo. Claude has no part in it, so it costs nothing and needs no connection. The phone names a slug
+  -- from the list it was sent; no rules and no text of its own reach the rules from it.
+  local MAX_LIST = 20
+  local MISSING = {unknown_mode = true, mode_unavailable = true, unknown_mod = true}
+  local used = nil   -- the saved match put in use from the phone: {id, name, at, rev, depth, wasActive, rows, more}
+
+  local function havePresets()
+    local p = type(wum.rules) == "table" and wum.rules.presets
+    return type(p) == "table" and type(p.list) == "function" and type(p.load) == "function"
+  end
+
+  local function modName(id)
+    local reg = ST.registry()
+    for _, m in ipairs(reg and reg.mods or {}) do
+      if m.id == id then return m.name or id end
+    end
+    return id
+  end
+
+  -- nil when the saved match can be played here; else "mod" and the name of the mod it needs (nil when not known), or
+  -- "broken". The core lists a file that does not pass on this PC as valid = false, with its errors.
+  local function unusable(p)
+    if p.valid ~= false then
+      -- a mode that went since the folder was read last
+      if type(p.mode) == "string" and ST.registry() and not ST.mode(p.mode) then return "mod", p.mode:match("^([^/]+)/") end
+      return nil
+    end
+    for _, e in ipairs(type(p.errors) == "table" and p.errors or {}) do
+      if type(e) == "table" and MISSING[e.code] then
+        local path = type(e.path) == "string" and e.path or ""
+        return "mod", path:match("^mods%.([^%.]+)") or (type(p.mode) == "string" and p.mode:match("^([^/]+)/")) or nil
+      end
+    end
+    return "broken"
+  end
+
+  local function entry(p)
+    local out = {id = p.slug, name = clean(p.name or p.slug, 60), ok = true}
+    local why, mod = unusable(p)
+    if why then
+      out.ok, out.why = false, why
+      if mod then out.needs = clean(modName(mod), 40) end
+      return out
+    end
+    local ok, who, name, n = pcall(PRE.about, p)
+    if ok then
+      local about = tostring(name or "")
+      if (n or 0) > 0 then about = about .. ", " .. n .. (n == 1 and " change" or " changes") end
+      if who then about = about .. ". " .. tostring(who) end
+      out.about = clean(about, 120)
+    end
+    return out
+  end
+
+  -- The one put in use from the phone, while it is still the host's rules (Landsraad's own corrections do not count).
+  local function inUse()
+    return used and ST.rev() == used.rev and used or nil
+  end
+  local function usedRev(u) return "p-" .. u.id .. "-" .. tostring(u.at) end
+  U.on("state.changed", function(kind, _, before)
+    if kind == "amend" and used and used.rev == before then used.rev = ST.rev() end
+  end)
+
+  function AI.phone.presetsState()
+    if refused() or not havePresets() then return {v = 1, can = "off"} end
+    local all = {}
+    for _, p in ipairs(PRE.list()) do
+      if type(p) == "table" and type(p.slug) == "string" then all[#all + 1] = p end
+    end
+    -- the newest first: the one saved last is the one most likely wanted
+    table.sort(all, function(a, b)
+      local ta, tb = U.num(a.modified) or 0, U.num(b.modified) or 0
+      if ta ~= tb then return ta > tb end
+      return a.slug < b.slug
+    end)
+    local out = {v = 1, can = "ok", list = {}, more = math.max(0, #all - MAX_LIST)}
+    for i = 1, math.min(MAX_LIST, #all) do out.list[i] = entry(all[i]) end
+    local u = inUse()
+    if u then
+      out.used = {id = u.id, name = u.name, rev = usedRev(u), changes = u.rows, more = u.more, live = ST.isActive(),
+        undo = ST.undoDepth() == u.depth and ST.undoDepth() > 0}
+    end
+    return out
+  end
+
+  local LOAD = {invalid = "invalid", ["not-loaded"] = "invalid", conflict = "conflict", ["not-host"] = "not_host", readonly = "not_host"}
+
+  function AI.phone.presetsUse(p)
+    local why = refused() or (not havePresets() and "off") or nil
+    if why then return no(why) end
+    local hit
+    for _, x in ipairs(PRE.list()) do
+      if type(x) == "table" and x.slug == p.id then hit = x end
+    end
+    if type(p.id) ~= "string" or not hit then return no("changed") end
+    if unusable(hit) then return no("invalid") end
+    ST.sync()   -- a change made elsewhere is the step Undo goes back past, not a conflict
+    local before, wasActive = U.copy(ST.doc()), ST.isActive()
+    local ok, code = PRE.load(hit.slug)
+    if not ok then return no(LOAD[code] or "failed") end
+    if not wasActive then ST.setActive(true) end
+    local rows, more = rowsOf(ST.doc(), before, {label = "What changed could not be listed", to = "look on your PC"})
+    used = {id = hit.slug, name = clean(hit.name or hit.slug, 60), at = ST.rev(), rev = ST.rev(), depth = ST.undoDepth(),
+      wasActive = wasActive, rows = rows, more = more}
+    return answer(true)
+  end
+
+  function AI.phone.presetsUndo(p)
+    local why = refused()
+    if why then return no(why) end
+    local u = inUse()
+    if not u or p.id ~= u.id or p.rev ~= usedRev(u) or ST.undoDepth() ~= u.depth then return no("changed") end
+    if not ST.undo() then return no("failed") end
+    if u.wasActive == false then ST.setActive(false) end
+    used = nil
+    return answer(true)
+  end
+
   if type(wum.web) == "table" and type(wum.web.phoneMethod) == "function" and type(wum.web.method) == "function" then
     local function reg(register, name, fn, opts)
       local ok, err = pcall(register, name, function(p)
@@ -10119,6 +10248,9 @@ do
     reg(wum.web.phoneMethod, "ai.ask", AI.phone.ask, {ask = true})
     reg(wum.web.phoneMethod, "ai.stop", AI.phone.stop)
     reg(wum.web.phoneMethod, "ai.decide", AI.phone.decide)
+    reg(wum.web.method, "presets.state", AI.phone.presetsState)
+    reg(wum.web.phoneMethod, "presets.use", AI.phone.presetsUse)
+    reg(wum.web.phoneMethod, "presets.undo", AI.phone.presetsUndo)
   end
 end
 

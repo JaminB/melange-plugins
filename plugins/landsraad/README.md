@@ -24,7 +24,7 @@ One step in, with **Back**:
 
 | Page | What it does |
 | --- | --- |
-| Choose a match | A card for each kind with its versions (Kanly: Original, Melee), and your saved matches: use, copy, rename, save over, delete, or paste one from a friend. |
+| Choose a match | A card for each kind with its versions (Kanly: Original, Melee), and your saved matches: use, copy, rename, save over, delete, or paste one from a friend. With Melange 0.21 the host's phone lists them in the lobby: a tap plays one, with Undo, and no Claude is needed. |
 | Rules and weapons | Rules in groups, with exact values and the locks a match sets; weapons in a grid like the game's own, with shots, delay and crate chances; and what you changed, each with a way back. Ctrl+F searches. |
 | Ask Claude | Describe a match and look at the proposal before you use it. Needs Claude Code or an API key, and `landsraad` in `[AI] ToolMods` in Melange.ini. With Melange 0.21 the host's phone shows the same proposal; `[AI] Phone=0` turns that off. |
 | Your settings | The gear: your own settings for every mod, on this PC only. |
