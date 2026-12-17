@@ -30,3 +30,4 @@
   A phone's walk, and the retreat after its shot, keep off landmines, the water and drops that hurt, and the result says what was reached and picked up.
 - Phone teams: the walk to a phone's stops is searched in short slices on a map with landmines too, so it no longer runs out of
   Melange's instruction budget (the worm then fired from where it stood and called its stop unreachable).
+- Phone teams: the PC that plays a phone team shows its stage on screen ("choosing a plan", "solving the puzzle, 0:34", then "Level 5!" or "Below zero!"), never the weapon, target or points.
