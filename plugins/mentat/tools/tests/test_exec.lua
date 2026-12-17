@@ -1265,6 +1265,84 @@ do
   r = result(g)
   check(r.fired and r.weapon == "kWeaponShotgun" and r.reason == "turn_ended", "fired, then over: " .. tostring(r.fired))
 
+  -- below zero (an answer of level 0): no walk, whatever the order; the worm fires at its own feet, straight down, at the least
+  -- power and the shortest fuse, with no error. The ordered weapon when it can hurt it, else the panel's worst for it, else nothing
+  local function zero(panel, opts)
+    g = phone()
+    local weapons = {}
+    for k, v in pairs(WEAPONS) do weapons[k] = v end
+    weapons.kWeaponGrenade = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6, MinAimAngle = -1.3,
+      MaxAimAngle = 1.5, WormDamageMagnitude = 50, WormDamageRadius = 60, DetonatesOnExpiry = true, HasAdjustableFuse = true,
+      LifeTime = 3000}
+    weapons.kWeaponHolyHandGrenade = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6,
+      MinAimAngle = -1.4, MaxAimAngle = 1.5, WormDamageMagnitude = 100, WormDamageRadius = 120, DetonatesAtRest = true}
+    weapons.kWeaponClusterGrenade = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6,
+      MinAimAngle = -1.4, MaxAimAngle = 1.5, WormDamageMagnitude = 20, WormDamageRadius = 40, DetonatesOnExpiry = true,
+      NumBomblets = 5, BombletWeaponName = "kWeaponClusterBomblet"}
+    weapons.kWeaponClusterBomblet = {BasePower = 0.1, WormDamageMagnitude = 30, WormDamageRadius = 40, DetonatesOnLandImpact = true}
+    g.mock.weapons = weapons
+    g.ammo = panel
+    g.options = opts
+    g.wum.pilot.fuse = function(n)
+      g.calls[#g.calls + 1] = {"fuse", n, tick = g.tick, phase = g.phase}
+      g.nextId = g.nextId + 1
+      g.pend[#g.pend + 1] = {at = g.tick + 2, id = g.nextId, fn = function() g.fuse = n end, args = {}}
+      return g.nextId
+    end
+    g.turn(3)
+    g.frame(60)
+    return g.call("state", {}).turn
+  end
+
+  -- the ordered grenade, with a walk and a target asked for: none of it, but the grenade at its feet on a 1 s fuse
+  key = zero({kWeaponBazooka = -1, kWeaponGrenade = 2, kWeaponHolyHandGrenade = 1})
+  check(g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0}).ok, "below zero: order")
+  local a0 = g.call("answer", {turn = key, level = 0})
+  check(a0.ok and a0.code == "ok", "below zero: an answer of 0 is taken")
+  check(g.call("answer", {turn = key, level = 0}).code == "duplicate", "below zero: and is the answer")
+  g.frame(1500)
+  g.ok("below zero, ordered")
+  check(not find(g, "hold") and g.me.pos.x == 0 and g.route == nil and #g.specs == 0, "below zero: no walk, nothing searched: " .. g.names())
+  check(find(g, "select")[2] == "kWeaponGrenade" and g.fuse == 1, "below zero: the ordered grenade, 1 s fuse: " .. g.names())
+  local a = find(g, "aim")[2]
+  check(a.pitch == -1.3 and a.yaw == 0 and find(g, "fire")[2].holdTicks == 2, "below zero: straight down, the least power, no error: "
+    .. a.yaw .. " " .. a.pitch .. " " .. find(g, "fire")[2].holdTicks)
+  r = result(g)
+  check(r.level == 0 and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "self_destruct" and not r.arrived,
+    "below zero: result " .. tostring(r.reason) .. " " .. tostring(r.level))
+  check(logged(g, "below zero: worm fires kWeaponGrenade at its own feet"), "below zero: the log says so")
+  check(g.call("state", {}).level == 0, "below zero: the state's level")
+
+  -- a move only, and a gun ordered before: the panel's item that would hurt it most (cluster: 20 + 5 bomblets of 30)
+  key = zero({kWeaponBazooka = -1, kWeaponShotgun = 1, kWeaponHolyHandGrenade = 1, kWeaponClusterGrenade = 1, kWeaponGrenade = 0})
+  check(g.call("order", {turn = key, stops = {{150, 50, 0}}, fire = false}).ok, "below zero: move order")
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  g.ok("below zero, move")
+  r = result(g)
+  check(not find(g, "hold") and g.me.pos.x == 0 and r.fired and r.weapon == "kWeaponClusterGrenade" and r.reason == "self_destruct",
+    "below zero, a move order: no walk, the cluster: " .. g.names() .. " " .. tostring(r.weapon))
+  check(find(g, "aim")[2].pitch == -1.4, "below zero: as low as the cluster goes")
+
+  key = zero({kWeaponShotgun = 1, kWeaponHolyHandGrenade = 1, kWeaponBazooka = 3},
+    {{name = "kWeaponShotgun", key = "Shotgun", ammo = 1, targets = {0}}})
+  check(g.call("order", {turn = key, weapon = "kWeaponShotgun", target = 0}).ok, "below zero: a gun order")
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  r = result(g)
+  check(r.weapon == "kWeaponHolyHandGrenade" and r.reason == "self_destruct" and logged(g, "(instead of kWeaponShotgun)"),
+    "below zero: a gun cannot do it, the holy hand grenade can: " .. tostring(r.weapon))
+
+  -- nothing in the panel can hurt it: it skips, and says so
+  key = zero({kWeaponShotgun = 1, kWeaponBazooka = 0}, {{name = "kWeaponShotgun", key = "Shotgun", ammo = 1, targets = {0}}})
+  g.call("order", {turn = key, weapon = "kWeaponShotgun", target = 0})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  g.ok("below zero, nothing")
+  r = result(g)
+  check(not find(g, "fire") and find(g, "skip") and not r.fired and r.reason == "self_destruct_failed" and r.level == 0,
+    "below zero, nothing to fire: " .. g.names() .. " " .. tostring(r.reason))
+
   -- an AI team that is no phone's plays as before, with its own walk
   g = game()
   g.plans = {attack()}

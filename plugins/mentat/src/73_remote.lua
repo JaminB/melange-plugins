@@ -1,7 +1,8 @@
 -- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
 -- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
 -- which fires nothing) and an answer
--- (the level, 1 to 6, that governs how far it walks and how well it shoots). EXEC plays the turn.
+-- (the level, 1 to 6, that governs how far it walks and how well it shoots; or 0, "below zero", for a chess move that threw
+-- the game away: the worm then walks nowhere and fires at its own feet). EXEC plays the turn.
 --
 --   wum.web.method     mod.mentat.state | options | order | answer. They only validate and store: every search runs in THINK
 --   wum.web.channel    mod.mentat.remote: {kind = "turn" | "options" | "result", ...}
@@ -259,7 +260,7 @@ do
     if not cur or turn ~= cur.key then return no("stale_turn") end
     if not cur.yours then return no("not_your_turn") end
     level = math.type(level) and math.tointeger(level)
-    if not level or level < 1 or level > LEVELS.COUNT then return no("bad_level") end
+    if not level or level < 0 or level > LEVELS.COUNT then return no("bad_level") end     -- 0: below zero
     if cur.answer then
       return {ok = cur.answer == level, code = "duplicate"}
     end
@@ -398,8 +399,11 @@ do
     local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
     -- arrived: a walk was asked for, and made. shot: what SEEK found for the order, when it was that
     local shot = fired and T.shot
+    local reason = T.reason or "turn_ended"
+    -- below zero: whatever else happened, the result says whether the worm managed to fire at its own feet
+    if T.sabotage then reason = fired and "self_destruct" or "self_destruct_failed" end
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
-      weapon = fired or T.want, reason = T.reason or "turn_ended", move = T.move or nil,
+      weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil

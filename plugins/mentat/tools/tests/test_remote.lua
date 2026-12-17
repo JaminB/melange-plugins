@@ -83,7 +83,7 @@ do
   check(is(g.call("answer", {turn = "next", level = 3}), false, "stale_turn"), "no answer to a turn to come")
   check(is(g.call("order", {turn = "0:4", weapon = "kWeaponBazooka"}), false, "stale_turn"), "a stale order")
   check(is(g.call("order", {turn = "7:9"}), false, "stale_turn"), "another match's")
-  for _, bad in ipairs{0, 7, 2.5, "3", -1} do
+  for _, bad in ipairs{7, 2.5, "3", -1, -0.5} do    -- (0 is "below zero": test_exec)
     check(is(g.call("answer", {turn = T.key, level = bad}), false, "bad_level"), "level " .. tostring(bad))
   end
   for _, w in ipairs{"kWeaponNothing", "kUtilitySkipGo", "kWeaponFlood", "kUtilityGirder", "kUtilityJetpack", "kUtilityParachute", "kUtilityNinjaRope", "kWeaponDynamite", 4, string.rep("k", 80)} do

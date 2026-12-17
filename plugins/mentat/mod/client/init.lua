@@ -5675,7 +5675,8 @@ end
 -- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
 -- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
 -- which fires nothing) and an answer
--- (the level, 1 to 6, that governs how far it walks and how well it shoots). EXEC plays the turn.
+-- (the level, 1 to 6, that governs how far it walks and how well it shoots; or 0, "below zero", for a chess move that threw
+-- the game away: the worm then walks nowhere and fires at its own feet). EXEC plays the turn.
 --
 --   wum.web.method     mod.mentat.state | options | order | answer. They only validate and store: every search runs in THINK
 --   wum.web.channel    mod.mentat.remote: {kind = "turn" | "options" | "result", ...}
@@ -5933,7 +5934,7 @@ do
     if not cur or turn ~= cur.key then return no("stale_turn") end
     if not cur.yours then return no("not_your_turn") end
     level = math.type(level) and math.tointeger(level)
-    if not level or level < 1 or level > LEVELS.COUNT then return no("bad_level") end
+    if not level or level < 0 or level > LEVELS.COUNT then return no("bad_level") end     -- 0: below zero
     if cur.answer then
       return {ok = cur.answer == level, code = "duplicate"}
     end
@@ -6072,8 +6073,11 @@ do
     local fired = T.fired or T.pressed and T.shooting or nil   -- the second: the turn ended with the shot still being played
     -- arrived: a walk was asked for, and made. shot: what SEEK found for the order, when it was that
     local shot = fired and T.shot
+    local reason = T.reason or "turn_ended"
+    -- below zero: whatever else happened, the result says whether the worm managed to fire at its own feet
+    if T.sabotage then reason = fired and "self_destruct" or "self_destruct_failed" end
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
-      weapon = fired or T.want, reason = T.reason or "turn_ended", move = T.move or nil,
+      weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil
@@ -6791,7 +6795,8 @@ end
 --   EXEC.jumps                         whether EXEC.go can follow a route with jumps (the planner asks for none until then)
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
--- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason, move, stops (reached, by stop), haul): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
+-- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason, move, stops (reached, by stop), haul, sabotage (level 0: it
+-- fires at its own feet)): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
 -- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
 -- (the inputs, for the log).
 do
@@ -7004,7 +7009,7 @@ do
   local function shot(T, plan, W)
     local c = plan.option
     local err = SKILL.miss(T.lv, W, T.hand)
-    if switches().exact then err.yaw, err.pitch, err.power = 0, 0, 0 end
+    if switches().exact or T.sabotage then err.yaw, err.pitch, err.power = 0, 0, 0 end   -- (its own feet are not missed)
     local dropped = W.class == "sentry" or W.class == "payload" and not W.powered and W.basePower <= 0.05
     local yaw, pitch = c.yaw + err.yaw, nil
     if c.pitch and not dropped then
@@ -7103,8 +7108,12 @@ do
         return true
       end
       if why ~= "moved" then return nil, why end
-      plan = again(T, plan)
-      if not plan then return nil, "no shot from here" end
+      if T.sabotage then
+        T.from = EXEC.me(T).pos               -- its feet are wherever it stands: nothing to search again
+      else
+        plan = again(T, plan)
+        if not plan then return nil, "no shot from here" end
+      end
     end
     return nil, "moved"
   end
@@ -7467,6 +7476,93 @@ do
     return not all and why or nil
   end
 
+  -- ------------------------------------------------------------ below zero (level 0): the worm fires at its own feet
+  -- The families whose shells go off where they land or on their fuse: a rocket fired into the ground, a grenade dropped.
+  local FEET = {parabolic = true, ["fuse/bounce"] = true}
+
+  -- What an item would do to the worm that fires it straight down, or nil when it cannot hurt it that way. W: PHYS's.
+  local function selfHarm(name)
+    local k = KNOW.get(name)
+    if not k or k.layer == "unknown" or k.taken then return nil end
+    local model, family = FAMILY.of(k)
+    if not FEET[family] or (model and model.exec) then return nil end   -- (one its family plays its own way is not EXEC.shoot's)
+    local W = PHYS.weapon(name, k.hint)
+    if not W or W.class ~= "payload" then return nil end
+    if not (W.onLand or W.onExpiry or W.atRest) then return nil end      -- nothing sets it off at the feet
+    local harm = W.damageRadius > 0 and W.damage or 0
+    local b = W.bomblets
+    if b and b.weapon and b.weapon.damageRadius > 0 then harm = harm + b.n * b.weapon.damage end
+    if harm <= 0 then return nil end
+    return harm, W, k
+  end
+
+  -- The items to fire at its feet, the best first: the ordered one when it can do it, then the rest of the panel by the harm
+  -- each would do. A panel that cannot be read holds the ordered weapon and the bazooka, as an order is checked against it.
+  local function feet(T, ordered)
+    local ammo, names = panel(T), {}
+    if next(ammo) then
+      for name, n in pairs(ammo) do
+        if n ~= 0 then names[#names + 1] = name end
+      end
+    else
+      names = {ordered, REMOTE.DEFAULT}
+    end
+    local out, seen = {}, {}
+    for _, name in ipairs(names) do
+      local harm, W, k = selfHarm(name)
+      if harm and not seen[name] then
+        seen[name] = true
+        out[#out + 1] = {item = name, harm = harm, W = W, k = k, ordered = name == ordered}
+      end
+    end
+    table.sort(out, function(a, b)
+      if a.ordered ~= b.ordered then return a.ordered end
+      if a.harm ~= b.harm then return a.harm > b.harm end
+      return a.item < b.item
+    end)
+    return out
+  end
+
+  -- Straight down, at the least power and the shortest fuse, with no error: a plan of its own, for EXEC.shoot.
+  local function downward(T, c)
+    local me = EXEC.me(T)
+    return {kind = "attack", item = c.item, key = c.k.key, stance = {id = "here", kind = "here"}, why = "self_destruct",
+      option = {yaw = me.yaw, pitch = math.max(-1.57, c.W.aimMin or -1.57), hold = 0, fuse = c.W.adjustableFuse and 1 or nil}}
+  end
+
+  -- Fires at its own feet with the first item that will go. Nothing is searched and nobody is aimed at.
+  local function selfDestruct(T, order)
+    local ordered = order and order.weapon
+    T.want = ordered
+    local list = feet(T, ordered)
+    if #list == 0 then
+      U.log("info", "remote: turn " .. T.key .. " below zero: nothing in the panel can hurt the worm, it does nothing")
+      return
+    end
+    for _, c in ipairs(list) do
+      if phase() ~= "play" then return end
+      U.log("info", string.format("remote: turn %s below zero: worm fires %s at its own feet%s", T.key, c.item,
+        c.ordered and " (the weapon it was told to use)" or ordered and " (instead of " .. ordered .. ")" or ""))
+      local plan = downward(T, c)
+      T.plan, T.from, T.want = plan, EXEC.me(T).pos, c.item
+      T.pressed, T.shooting = false, c.item
+      local before = {ammo = ammoNow(T, c.item), kinds = kinds()}
+      local ok, why = EXEC.take(T, c.item)
+      if ok then
+        gap(T)
+        ok, why = EXEC.shoot(T, plan)
+      end
+      T.shooting = nil
+      if T.pressed then
+        T.fired = c.item
+        if ok then used(T, plan, before) end
+        return
+      end
+      U.log("info", "remote: below zero, " .. c.item .. " was not fired: " .. tostring(why))
+      if ENDED[why] then return end
+    end
+  end
+
   local function phone(T)
     T.phone, noClock = true, nil
     REMOTE.begin(T)
@@ -7495,9 +7591,18 @@ do
     THINK.cancel()
     local answered = level ~= nil
     level = level or 1
-    T.governed, T.level, T.spec.level, T.lv = level, level, level, assert(LEVELS.get(level), "no such level")
+    -- below zero has no table of its own: level 1's paces it, and nothing else of a level is asked for
+    T.sabotage = level == 0 or nil
+    T.governed, T.level, T.spec.level, T.lv = level, level, level, assert(LEVELS.get(math.max(1, level)), "no such level")
     T.wait = ms() - T.start
     local order = REMOTE.acting(T, level)
+    if T.sabotage then                   -- no walk, whatever the order: it fires at its own feet, or ends its turn
+      T.arrived, T.move = false, order and order.move or false
+      EXEC.wait(5000, function() return still(T) end)
+      selfDestruct(T, order)
+      if not T.fired and phase() == "play" then pass(T, true) end
+      return
+    end
     MOVE.jumps = EXEC.jumps
     T.arrived, T.move = true, order and order.move or false
     local walkWhy
