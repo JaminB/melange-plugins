@@ -20,8 +20,8 @@
 - Phone teams: the badge over a phone's team reads "Phone".
 - Phone teams: below zero. An answer of level 0 (a chess move that threw the game away) has the worm walk nowhere and fire at
   its own feet: straight down, at the least power and the shortest fuse, with the ordered weapon if it can hurt it, else the panel's
-  explosive that would hurt it most. With nothing that can, it ends its turn. The result's reason is `self_destruct` or
-  `self_destruct_failed`.
+  explosive that would hurt it most (dynamite is put down at its feet, and it does not run from it). With nothing that can, it
+  ends its turn. The result's reason is `self_destruct` or `self_destruct_failed`.
 - Phone teams: online, a phone only plays a team that runs on its own PC.
 - Phone teams: the land seen from above is mapped for the phone's map, and followed as it changes (`mod.mentat.terrain`).
 - Phone teams: a turn whose clock never starts still waits for the phone, walks and shoots instead of being skipped.

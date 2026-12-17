@@ -7477,8 +7477,9 @@ do
   end
 
   -- ------------------------------------------------------------ below zero (level 0): the worm fires at its own feet
-  -- The families whose shells go off where they land or on their fuse: a rocket fired into the ground, a grenade dropped.
-  local FEET = {parabolic = true, ["fuse/bounce"] = true}
+  -- The families whose shells go off where they land or on their fuse: a rocket fired into the ground, a grenade dropped, a
+  -- stick of dynamite put down at its feet (a sentry gun is placed too, but it is no payload).
+  local FEET = {parabolic = true, ["fuse/bounce"] = true, placed = true}
 
   -- What an item would do to the worm that fires it straight down, or nil when it cannot hurt it that way. W: PHYS's.
   local function selfHarm(name)
@@ -7530,7 +7531,8 @@ do
       option = {yaw = me.yaw, pitch = math.max(-1.57, c.W.aimMin or -1.57), hold = 0, fuse = c.W.adjustableFuse and 1 or nil}}
   end
 
-  -- Fires at its own feet with the first item that will go. Nothing is searched and nobody is aimed at.
+  -- Fires at its own feet with the first item that will go. Nothing is searched and nobody is aimed at, and the worm does not
+  -- run from it afterwards: there is no retreat, for what it put down is meant for itself.
   local function selfDestruct(T, order)
     local ordered = order and order.weapon
     T.want = ordered

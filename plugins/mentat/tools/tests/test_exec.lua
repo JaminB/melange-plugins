@@ -1280,6 +1280,8 @@ do
       MinAimAngle = -1.4, MaxAimAngle = 1.5, WormDamageMagnitude = 20, WormDamageRadius = 40, DetonatesOnExpiry = true,
       NumBomblets = 5, BombletWeaponName = "kWeaponClusterBomblet"}
     weapons.kWeaponClusterBomblet = {BasePower = 0.1, WormDamageMagnitude = 30, WormDamageRadius = 40, DetonatesOnLandImpact = true}
+    weapons.kWeaponDynamite = {BasePower = 0.01, MaxPower = 0.01, WormDamageMagnitude = 75, WormDamageRadius = 100,
+      DetonatesOnExpiry = true, LifeTime = 5000, RetreatTimeOverride = 5000}
     g.mock.weapons = weapons
     g.ammo = panel
     g.options = opts
@@ -1332,6 +1334,28 @@ do
   r = result(g)
   check(r.weapon == "kWeaponHolyHandGrenade" and r.reason == "self_destruct" and logged(g, "(instead of kWeaponShotgun)"),
     "below zero: a gun cannot do it, the holy hand grenade can: " .. tostring(r.weapon))
+
+  -- dynamite (75) beats a grenade (50): it is put down at its feet, and the worm stays beside it, nothing more after the drop
+  key = zero({kWeaponGrenade = 2, kWeaponDynamite = 1, kWeaponShotgun = 1})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(2500)
+  g.ok("below zero, dynamite")
+  r = result(g)
+  local fired = find(g, "fire")
+  local after = {}
+  for _, c in ipairs(g.calls) do
+    if fired and c.tick > fired.tick then after[#after + 1] = c[1] end
+  end
+  check(r.fired and r.weapon == "kWeaponDynamite" and r.reason == "self_destruct" and find(g, "select")[2] == "kWeaponDynamite",
+    "below zero: dynamite hurts more than a grenade: " .. tostring(r.weapon))
+  check(not find(g, "hold") and g.me.pos.x == 0 and g.me.pos.z == 0 and #after == 0,
+    "below zero: no retreat from the dynamite: " .. table.concat(after, " "))
+  -- the ordered weapon still comes first, though the dynamite would hurt more
+  key = zero({kWeaponGrenade = 2, kWeaponDynamite = 1})
+  g.call("order", {turn = key, weapon = "kWeaponGrenade", target = 0})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  check(result(g).weapon == "kWeaponGrenade", "below zero: the order first: " .. tostring(result(g).weapon))
 
   -- nothing in the panel can hurt it: it skips, and says so
   key = zero({kWeaponShotgun = 1, kWeaponBazooka = 0}, {{name = "kWeaponShotgun", key = "Shotgun", ammo = 1, targets = {0}}})
