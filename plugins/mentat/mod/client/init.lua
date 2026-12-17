@@ -5703,6 +5703,30 @@ do
   -- How far a phone team's worm may walk: 250 units at level 1 to 1000 at level 6.
   function REMOTE.walkLimit(level) return 100 + 150 * level end
 
+  -- The walk limit of each level, 1 to 6, for the phone's map: rings round the worm. Units walked, so a straight line is the
+  -- most it can ever come to ("at best"): the ground's ups and downs and the way round take their share.
+  function REMOTE.reach()
+    local out = {}
+    for level = 1, LEVELS.COUNT do out[level] = REMOTE.walkLimit(level) end
+    return out
+  end
+
+  -- The families whose shell goes off once, where it lands or on its fuse: a ring of its blast on the map means something.
+  -- Not a gun, a blow, an airstrike, bomblets or a burst after the first: those have no one ring.
+  local ONE_BLAST = {parabolic = true, ["fuse/bounce"] = true, placed = true, homing = true}
+
+  -- The radius of an item's one blast (whole units), or nil when it has none of that kind. The game's own numbers, read as a
+  -- phone's order reads them (the item's own, with its hint).
+  function REMOTE.blast(name)
+    local k = KNOW.get(name)
+    if not k or k.layer == "unknown" then return nil end
+    local _, family = FAMILY.of(k)
+    if not ONE_BLAST[family] then return nil end
+    local W = PHYS.weapon(name, k.hint)
+    if not W or W.class ~= "payload" or W.bomblets or W.bursts or (W.damageRadius or 0) <= 0 then return nil end
+    return math.floor(W.damageRadius + 0.5)
+  end
+
   -- The player's stop, in ms of the turn left (half of a turn too short for that). The wait itself ends GRACE later.
   function REMOTE.stopAt(turnMs) return turnMs > 0 and turnMs < 2 * WAIT and turnMs // 2 or WAIT end
 
@@ -5955,8 +5979,9 @@ do
 
   local function optionsBody()
     -- finds: an attack order finds its shot by itself (73_seek.lua)
+    -- reach: each level's walk limit, for the rings round the worm on the phone's map
     return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
-      searched = cur.searched or nil}
+      searched = cur.searched or nil, reach = REMOTE.reach()}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -6003,6 +6028,8 @@ do
     if not (cur and cur.key == key and cur.yours) then return end
     if ready == nil then ready = true end
     local out, clear = {}, 0
+    cur.blasts = cur.blasts or {}           -- the weapons' blasts are read once a turn: false for one that has none
+    local blasts = cur.blasts
     for _, e in ipairs(list) do
       -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
       -- from anywhere. One in no list is not known: the search has not come to it, or did not find out
@@ -6016,8 +6043,10 @@ do
           elseif w == false and not store.here[key] then none[#none + 1] = slot end
         end
       end
+      if blasts[e.name] == nil then blasts[e.name] = REMOTE.blast(e.name) or false end
+      -- blast: the radius of its one blast, for the circle round the target on the phone's map
       out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
-        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none}
+        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none, blast = blasts[e.name] or nil}
       if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
     end
     cur.options, cur.ready, cur.searched = out, ready, store and store.done or nil

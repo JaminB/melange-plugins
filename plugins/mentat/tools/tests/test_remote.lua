@@ -159,6 +159,41 @@ do
   check(s.result.turn == T.key and s.phase == "waiting", "the last result is still there for a client that was away")
 end
 
+-- the rings on the phone's map: each level's walk, and the radius of a weapon's one blast (none for a gun, bomblets or a strike)
+do
+  local g = match()
+  local shell = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6, WormDamageMagnitude = 50}
+  local function with(t)
+    local out = {}
+    for k, v in pairs(shell) do out[k] = v end
+    for k, v in pairs(t) do out[k] = v end
+    return out
+  end
+  g.mock.weapons = {
+    kWeaponGrenade = with{WormDamageRadius = 60.4, DetonatesOnExpiry = true},
+    kWeaponDynamite = with{WormDamageRadius = 100, DetonatesOnExpiry = true},
+    kWeaponClusterGrenade = with{WormDamageRadius = 40, DetonatesOnExpiry = true, NumBomblets = 5, BombletWeaponName = "kWeaponClusterBomblet"},
+    kWeaponClusterBomblet = with{WormDamageRadius = 40, DetonatesOnLandImpact = true},
+    kWeaponShotgun = {IsAimedWeapon = true, NumberOfBullets = 2, Range = 2000, WormDamageMagnitude = 25, WormDamageRadius = 10},
+    kWeaponAirstrike = with{WormDamageRadius = 50, DetonatesOnLandImpact = true},
+    kWeaponBazooka = with{WormDamageRadius = 0, DetonatesOnLandImpact = true},
+  }
+  local R = g.R
+  check(R.blast("kWeaponGrenade") == 60 and R.blast("kWeaponDynamite") == 100, "one blast: its radius, in whole units")
+  check(R.blast("kWeaponClusterGrenade") == nil and R.blast("kWeaponShotgun") == nil and R.blast("kWeaponAirstrike") == nil,
+    "no ring for bomblets, a gun or a strike")
+  check(R.blast("kWeaponBazooka") == nil and R.blast("kWeaponNothing") == nil, "nor for no blast, or an item not known")
+  local T = g.turn(5, 2)
+  R.begin(T)
+  R.setOptions(T.key, {{name = "kWeaponGrenade", key = "Grenade", ammo = 2, targets = {0}},
+    {name = "kWeaponShotgun", key = "Shotgun", ammo = 1, targets = {0}}})
+  local reply = g.call("options", {turn = T.key})
+  check(reply.weapons[1].blast == 60 and reply.weapons[2].blast == nil, "the options carry the blast: " .. tostring(reply.weapons[1].blast))
+  check(#reply.reach == 6 and reply.reach[1] == 250 and reply.reach[6] == 1000 and reply.reach[3] == R.walkLimit(3),
+    "and each level's walk")
+  check(g.published("options").reach[6] == 1000, "published too")
+end
+
 -- an order before its turn: stored, and checked again when the turn starts
 do
   local g = match()
