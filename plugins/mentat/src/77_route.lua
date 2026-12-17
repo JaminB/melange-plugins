@@ -55,20 +55,36 @@ do
       EXEC.frame()
     end
   end
-  -- What lies `len` units along a heading: "sea", "fall" (and its damage: a drop that hurts), "unsure" (no answer: never read as
-  -- safe), or nil. A drop from an edge also carries the walker on, so the flight is followed to where it comes down (sea only: what a
-  -- level takes in falls is its own rule, in stepTo).
+  -- What lies `len` units along a heading: its depth below the worm (third result), or "sea", "fall" (and its damage: a drop that
+  -- hurts), "unsure" (no answer: never read as safe).
   local function perilAt(w, heading, len, water)
     local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
     local h = depth(x, w.pos.y, z)
     if not h then return "unsure" end
     if w.pos.y - h < water + 4 then return "sea" end
     if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
-    if h > 20 and wum.game.sweep then
-      local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
-        {x = 0, y = G, z = 0}, 4000)
-      if hit and hit.y < water + 4 then return "sea" end
+    return nil, nil, h
+  end
+  -- A worm that steps off a ledge keeps its walking speed in the air, and comes down well beyond the edge (a ledge of 18 units: some
+  -- 20 units on, over a cliff behind it). Where the flight from `len` units along (the ground there `d` below the worm) comes down:
+  -- "sea", "fall" (and its damage) or nil. The game's own sweep follows it; without one nothing is said.
+  local function leavesLand(w, heading, len, d, water)
+    local sweep = wum.game.sweep
+    if not sweep then return nil end
+    local p = {x = w.pos.x + math.sin(heading) * len, y = w.pos.y - d + 1, z = w.pos.z + math.cos(heading) * len}
+    local v = {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V}
+    for _ = 1, 25 do
+      local hit, why = sweep(p, v, {x = 0, y = G, z = 0})
+      if hit then
+        if hit.y < water + 4 then return "sea" end
+        local dmg = EXEC.fallDamage(G * hit.t)
+        if dmg > 0 then return "fall", dmg end
+        return nil
+      end
+      if not why then return "sea" end          -- no land before the path falls to the sea
+      EXEC.frame()
     end
+    return "unsure"
   end
   -- Whether a worm that sets foot `foot` units that way slides down a steep shore into the sea: steep there already, and all the
   -- way down. (A cliff some steps further on is no reason not to set out.)
@@ -89,9 +105,17 @@ do
     local function ahead(n)
       local len = n * SPEED + 4
       local m = math.ceil(len / 6)                      -- a look every 6 units or so, the end of the step last
-      for k = m, 1, -1 do
-        bad, dmg = perilAt(w, heading, len * k / m, water)
+      local before = 0                                  -- how far down the ground was at the look before
+      bad, dmg = nil, nil
+      for k = 1, m do
+        local h
+        bad, dmg, h = perilAt(w, heading, len * k / m, water)
         if bad then break end
+        if h - before > 6 then                          -- an edge between the two looks: the worm goes on in the air
+          bad, dmg = leavesLand(w, heading, len * (k - 0.5) / m, before, water)
+          if bad then break end
+        end
+        before = h
       end
       if not bad then bad = slides(w, heading, water, n * SPEED + 1) or nil end
       return bad

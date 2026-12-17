@@ -458,6 +458,38 @@ do
     g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = shape(function(x) return x > 3 and 50 - 0.3 * (x - 3) or 50 end)})
     check(g.me.pos.x > 100, "level " .. lv .. " walks a gentle slope: x " .. g.me.pos.x)
   end
+  -- a low ledge (18 units down: no harm) with a cliff behind it: a worm that steps off the ledge goes on in the air at its walking
+  -- speed and comes down beyond the cliff's edge; the game's sweep is what says where. Ground by x: 50 at x < 2, 32 up to x 20,
+  -- then `bottom`; water at `water`.
+  local function cliff(bottom, water)
+    return function(g)
+      local function ground(x) return x < 2 and 50 or x < 20 and 32 or bottom end
+      g.wum.game.match = function() return {turnMs = 30000, turnMsLeft = 25000, waterLevel = water} end
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+        local gy = ground(x0)
+        if gy < y1 then return nil end
+        return (y0 - gy) / (y0 - y1), 0, 1, 0
+      end
+      g.wum.game.sweep = function(p, v, a)
+        for t = 0, 8000, 5 do
+          local x, y = p.x + v.x * t, p.y + v.y * t + a.y * t * t / 2
+          if y < ground(x) then return {t = t, x = x, y = ground(x), z = p.z + v.z * t} end
+        end
+        return nil
+      end
+    end
+  end
+  -- (fallRisk is 0 at level 4 and up: nothing that hurts; at 3 and below the fall is the level's own risk, but the sea is never)
+  g = route(6, {"walk", "walk", "walk"}, nodes, {setup = cliff(-240, -400)})
+  check(g.me.pos.x < 8, "God does not step off a ledge into a flight over a cliff: x " .. g.me.pos.x)
+  g = route(3, {"walk", "walk", "walk"}, nodes, {setup = cliff(-240, -400)})
+  check(g.me.pos.x > 100, "CPU 3 takes a fall that hurts: x " .. g.me.pos.x)
+  for _, lv in ipairs{3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = cliff(-300, -200)})
+    check(g.me.pos.x < 8, "level " .. lv .. " does not step off a ledge into a flight that ends in the sea: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = cliff(0, -200)})
+    check(g.me.pos.x > 100, "level " .. lv .. " goes on over a drop that does not hurt: x " .. g.me.pos.x)
+  end
   -- a ledge: a jump whose side arcs meet the lip is not tried; one that has the room is
   local function ledge(narrow)
     return function(g)
