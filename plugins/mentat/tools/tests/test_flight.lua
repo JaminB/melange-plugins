@@ -107,4 +107,16 @@ do   -- fix-drown: a flight to a crate is only taken to a landing with real grou
   check(not F.sound(plan, {x = 0, y = 26, z = 0}, flatEnv({ground = function() return 26 end})), "a landing at a rising path is refused")
 end
 
+do   -- fix-god: God (strict) is offered only flights FLIGHT.jet will play (miss <= 4); the other levels keep the looser 8
+  local env = flatEnv()
+  local me = {pos = {x = 0, y = 0, z = 0}}
+  local real = F.jetPlan
+  F.jetPlan = function() return {miss = 6, ticks = 100, land = {how = "land", x = 0, y = 0, z = 400}} end
+  check(F.reach(me, {x = 0, y = 0, z = 400}, env, 7250, function() end, false) ~= nil, "a miss of 6 is still offered to CPU levels")
+  check(F.reach(me, {x = 0, y = 0, z = 400}, env, 7250, function() end, true) == nil, "a miss of 6 is not offered to God")
+  F.jetPlan = function() return {miss = 3, ticks = 100, land = {how = "land", x = 0, y = 0, z = 400}} end
+  check(F.reach(me, {x = 0, y = 0, z = 400}, env, 7250, function() end, true) ~= nil, "a miss of 3 is offered to God")
+  F.jetPlan = real
+end
+
 H.finish("flight")

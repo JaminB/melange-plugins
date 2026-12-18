@@ -856,10 +856,11 @@ do
   local function dist3(a, b) return sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end
 
   -- A cheap look whether a flight from the worm's place reaches a point: the plan, or nil.
-  local function reach(me, dest, env, fuel, pause)
+  -- strict (God: lv.search.threatCheck): only a flight FLIGHT.jet will play (miss within FLIGHT.MISS), not the looser 8 the other levels offer.
+  local function reach(me, dest, env, fuel, pause, strict)
     local s = {x = me.pos.x, y = me.pos.y, z = me.pos.z, yaw = atan(dest.x - me.pos.x, dest.z - me.pos.z), fuel = fuel or K.fuelFull - 250, off = 0}
     local plan = FLIGHT.jetPlan(s, dest, env, {ups = {0, 30, 70}, tol = 6, max = 420, pause = pause})
-    if plan and plan.miss <= 8 and plan.land.how == "land" and not plan.land.crash and FLIGHT.sound({land = plan.land, miss = 0}, dest, env) then return plan end
+    if plan and plan.miss <= (strict and FLIGHT.MISS or 8) and plan.land.how == "land" and not plan.land.crash and FLIGHT.sound({land = plan.land, miss = 0}, dest, env) then return plan end
   end
 
   FLIGHT.reach = reach
@@ -906,7 +907,7 @@ do
     local made = 0
     for i = 1, min(#list, 2) do
       local c = list[i]
-      local plan = reach(me, c.pos, env, fuel, world.pause)
+      local plan = reach(me, c.pos, env, fuel, world.pause, lv.search.threatCheck)
       if plan then
         out[#out + 1] = {id = "fc" .. c.crate, kind = "fly", pos = PHYS.v(c.pos.x, c.pos.y, c.pos.z), crate = c.crate, cratePos = c.pos,
           ms = 1500 + plan.ticks * K.tick, dist = c.d, taste = -FLIGHT.cost(lv), plan = plan}
@@ -925,7 +926,7 @@ do
     for i = 1, min(#near, 2) do
       local e = near[i].e
       for _, sp in ipairs(spots(world, me, env, e)) do
-        local plan = reach(me, sp.pos, env, fuel, world.pause)
+        local plan = reach(me, sp.pos, env, fuel, world.pause, lv.search.threatCheck)
         if plan then
           out[#out + 1] = {id = "fe" .. e.slot, kind = "fly", pos = PHYS.v(sp.pos.x, sp.pos.y, sp.pos.z), ms = 1500 + plan.ticks * K.tick,
             dist = near[i].d, taste = -FLIGHT.cost(lv), plan = plan}
@@ -957,7 +958,7 @@ do
       local d = flat(c.pos, me.pos)
       if not have[ci] and d >= NEARMIN and d <= RANGE then
         local v = 0.5 * SCORE.crate(ctx, c)
-        if (not bestV or v > bestV) and v > 0 and (not query or reach(me, c.pos, env, nil, world.pause)) then best, bestV = {pos = c.pos, crate = ci}, v end
+        if (not bestV or v > bestV) and v > 0 and (not query or reach(me, c.pos, env, nil, world.pause, ctx.lv.search.threatCheck)) then best, bestV = {pos = c.pos, crate = ci}, v end
       end
     end
     if not best and forced(ctx, item) and query then
