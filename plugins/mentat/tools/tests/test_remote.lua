@@ -409,4 +409,42 @@ do
   print(string.format("unordered shots: %d of %d turns had a safe one", taken, tried))
 end
 
+-- the PC screen's view of a phone turn: the stage and the level only, nothing of the plan
+do
+  local g = match()
+  g.mock.emit("melange.match.start", {})
+  check(g.R.stage() == nil, "no turn, no stage")
+  g.turn(1, 0)
+  check(g.R.stage() == nil, "a person's turn has none")
+  local T = g.turn(2, 2)
+  g.R.begin(T)
+  local st = g.R.stage(2)
+  check(st.stage == "planning" and st.weapon == nil and st.target == nil, "no order yet: planning")
+  check(g.R.stage(3) == nil, "not another team's")
+  check(g.call("order", {turn = T.key, weapon = "kWeaponBazooka"}).ok, "an order")
+  st = g.R.stage(2)
+  check(st.stage == "puzzle" and type(st.msLeft) == "number", "an order is in: the puzzle")
+  for k in pairs(st) do check(k == "stage" or k == "msLeft", "nothing of the order leaks: " .. k) end
+  check(g.call("answer", {turn = T.key, level = 5}).ok, "answered")
+  st = g.R.stage(2)
+  check(st.stage == "level" and st.level == 5, "the level, as soon as it is chosen")
+  g.R.acting(T, 5)
+  check(g.R.stage(2).level == 5, "and while acting")
+  g.R.finish(T)
+  check(g.R.stage(2) == nil, "gone when the turn is done")
+  -- below zero
+  local U = g.turn(3, 2)
+  g.R.begin(U)
+  check(g.call("answer", {turn = U.key, level = 0}).ok and g.R.stage(2).level == 0, "below zero is level 0")
+  g.R.acting(U, 0)
+  -- no answer in time: acting at level 1 (EXEC's own default)
+  local V = g.turn(4, 2)
+  g.R.begin(V)
+  g.R.acting(V, 1)
+  check(g.R.stage(2).level == 1, "an unanswered turn plays level 1")
+  -- a fallback turn is the game's own AI: no stage
+  g.turn(5, 2, {fallback = true})
+  check(g.R.stage(2) == nil, "fallback has no stage")
+end
+
 H.finish("remote")

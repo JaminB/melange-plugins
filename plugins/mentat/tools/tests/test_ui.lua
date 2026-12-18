@@ -74,6 +74,28 @@ do
   H.check(has("House Ordellan is on autopilot") and has("locked"), "owner in the fallback")
 end
 
+-- a phone team's turn on the machine that plays it: stage and level only
+do
+  local _, mock, ns = load({index = 3, team = 1, ai = true, mine = false, pilot = true, phase = "play"})
+  local T = {index = 3, team = 1, worm = 4, key = ns.REMOTE.key(3), phone = true}
+  mock.notes.mentat["team.1"] = {persona = "companion", level = 3, seed = 1}
+  mock.emit("melange.turn", {index = 3, team = 1, worm = 4, ai = true, pilot = true})
+  ns.REMOTE.begin(T)
+  local function shows(s) texts = {} drawn() return has(s) end
+  H.check(shows("House Varkesh: choosing a plan") and has("locked while House Varkesh plays"), "planning: " .. table.concat(texts, " | "))
+  H.check(ns.REMOTE.order({turn = T.key, weapon = "kWeaponBazooka"}).ok, "order")
+  local st = ns.REMOTE.stage(1)
+  H.check(ns.UI.stageText{stage = "puzzle", msLeft = 33100} == "solving the puzzle, 0:34", "the puzzle's clock rounds up")
+  H.check(ns.UI.stageText{stage = "puzzle", msLeft = 125000} == "solving the puzzle, 2:05", "minutes")
+  H.check(shows("solving the puzzle, "), "puzzle shown")
+  H.check(not has("Bazooka") and not has("kWeapon"), "never the weapon")
+  H.check(ns.REMOTE.answer({turn = T.key, level = 5}).ok, "answer")
+  H.check(shows("House Varkesh: Level 5!"), "level")
+  ns.REMOTE.acting(T, 0)
+  H.check(shows("House Varkesh: Below zero!"), "below zero")
+  H.check(#mock.logsOf("error") == 0, "no error")
+end
+
 -- no computer team: nothing drawn
 do
   local _, mock = load({index = 1, team = 0, phase = "play"})

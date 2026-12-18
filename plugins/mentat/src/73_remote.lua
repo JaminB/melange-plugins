@@ -279,6 +279,22 @@ do
     return out
   end
 
+  -- What the PC screen may say of the phone's turn: only the stage, and the level once it is chosen, never the weapon, the target
+  -- or the points (opponents in the room can see this screen). Returns nil when the turn on this machine is not a phone's.
+  --   {stage = "planning"}                 no order yet
+  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not
+  --   {stage = "level", level = 0 to 6}    the level is chosen (0 is "below zero"); it stays until the turn is over
+  function REMOTE.stage(team)
+    if not (cur and cur.yours and (team == nil or cur.team == team)) then return nil end
+    if cur.phase == "ordering" then
+      if cur.answer then return {stage = "level", level = cur.answer} end
+      if cur.order then return {stage = "puzzle", msLeft = msLeft()} end
+      return {stage = "planning"}
+    end
+    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level} end
+    return nil
+  end
+
   local function optionsBody()
     -- finds: an attack order finds its shot by itself (73_seek.lua)
     return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,

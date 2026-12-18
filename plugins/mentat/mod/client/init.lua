@@ -5599,6 +5599,18 @@ do
     return "MENTAT " .. UI.levelText(t.level) .. (p and (" " .. p) or "")
   end
 
+  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!" or "Below zero!" for a phone team's stage (see REMOTE.stage).
+  function UI.stageText(st)
+    if st.stage == "level" then
+      if st.level == 0 then return "Below zero!" end
+      return "Level " .. tostring(st.level) .. "!"
+    elseif st.stage == "puzzle" then
+      local secs = math.max(0, math.ceil((st.msLeft or 0) / 1000))
+      return string.format("solving the puzzle, %d:%02d", secs // 60, secs % 60)
+    end
+    return "choosing a plan"
+  end
+
   -- The line the machine that plays a team shows, or nil: it is the machine's own, never the others'.
   function UI.notice(turn, exec, teams)
     if not (turn and turn.pilot and turn.team) then return nil end
@@ -5607,6 +5619,9 @@ do
     name = name or "Your computer team"
     local lock = "Your keys and weapon panel are locked while " .. name .. " plays"
     if turn.fallback then return name .. " is on autopilot", lock end
+    -- a phone's turn: its stage and its level, nothing of the plan itself
+    local st = REMOTE and REMOTE.stage and REMOTE.stage(turn.team)
+    if st then return name .. ": " .. UI.stageText(st), lock end
     if exec and exec.team == turn.team and exec.started then return name .. " is playing", lock end
     return name .. " is thinking...", lock
   end
@@ -5951,6 +5966,22 @@ do
       if cur.yours then out.worm, out.order, out.level = cur.worm, orderOut(cur.order), cur.level end
     end
     return out
+  end
+
+  -- What the PC screen may say of the phone's turn: only the stage, and the level once it is chosen, never the weapon, the target
+  -- or the points (opponents in the room can see this screen). Returns nil when the turn on this machine is not a phone's.
+  --   {stage = "planning"}                 no order yet
+  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not
+  --   {stage = "level", level = 0 to 6}    the level is chosen (0 is "below zero"); it stays until the turn is over
+  function REMOTE.stage(team)
+    if not (cur and cur.yours and (team == nil or cur.team == team)) then return nil end
+    if cur.phase == "ordering" then
+      if cur.answer then return {stage = "level", level = cur.answer} end
+      if cur.order then return {stage = "puzzle", msLeft = msLeft()} end
+      return {stage = "planning"}
+    end
+    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level} end
+    return nil
   end
 
   local function optionsBody()
