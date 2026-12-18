@@ -6,7 +6,7 @@
 -- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "mine" (a step or a landing that closes in on a landmine), "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
 --   T.careful                     a phone's walk: at any level no step or hop that hurts, none towards a landmine ("mine"), none
@@ -170,13 +170,15 @@ do
     if bad then return nil, bad, dmg end
     return n
   end
-  -- Whether going from `from` to `to` closes in on a landmine.
+  -- Whether going from `from` to `to` closes in on a landmine: it ends within MINE - 10 of one and nearer than it began (a worm
+  -- that starts beside a mine may still walk away from it). A mine on a walk's way blew a worm into the sea (fix-drown).
+  local MINE = 60                  -- no nearer a landmine than this (the phone's careful walk uses the same)
   local function mined(from, to)
     for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
       local m = e.pos
       if m and math.abs(m.y - from.y) < 60 then
         local d = flat(to, m)
-        if d < MOVE.MINE - 10 and d < flat(from, m) then return true end
+        if d < MINE - 10 and d < flat(from, m) then return true end
       end
     end
     return false
@@ -243,7 +245,7 @@ do
       end
     end
     local reach = ticks * SPEED + 4
-    if T.careful and mined(w.pos, {x = w.pos.x + math.sin(heading) * reach, z = w.pos.z + math.cos(heading) * reach}) then
+    if mined(w.pos, {x = w.pos.x + math.sin(heading) * reach, z = w.pos.z + math.cos(heading) * reach}) then
       T.did[#T.did + 1] = "stopped before a mine"
       return nil, "mine"
     end
@@ -310,7 +312,7 @@ do
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
         if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
-        if T.careful and mined(w.pos, land) then return false, "mine" end
+        if mined(w.pos, land) then return false, "mine" end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
@@ -390,8 +392,7 @@ do
     return pts
   end
   local function isHop(q) return q and (q.kind == "jump" or q.kind == "backflip") end
-  local REROUTE = {arc = true, landing = true, fall = true, ["no-jump"] = true, stuck = true, level = true, face = true,
-    mine = true}
+  local REROUTE = {arc = true, landing = true, fall = true, ["no-jump"] = true, stuck = true, level = true, face = true}
 
   function EXEC.walk(T, stance, untilMs)
     T.moves = T.moves or {walk = 0, jumps = 0, backflips = 0, falls = 0, fallHeight = 0, crates = 0, seenJumps = 0, seenFlips = 0,
@@ -500,7 +501,7 @@ do
     while i <= #pts do
       local why = step()
       if why then
-        if not REROUTE[why] and not (careful and why == "sea") then return result(false, why) end
+        if not REROUTE[why] and not (careful and (why == "sea" or why == "mine")) then return result(false, why) end
         ban(why)
         if not reroute(why) then return result(false, why) end
       end

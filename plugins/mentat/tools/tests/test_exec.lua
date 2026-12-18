@@ -538,6 +538,19 @@ do
     g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = cliff(0, -200)})
     check(g.me.pos.x > 100, "level " .. lv .. " goes on over a drop that does not hurt: x " .. g.me.pos.x)
   end
+  -- fix-drown: a landmine on the way (a mine blew a retreating worm into the sea). A step that closes in on one is not taken,
+  -- at every level; a mine far to the side or behind the worm does not stop it.
+  local function mine(x, z)
+    return function(g) g.mines = {{kind = "mine", pos = {x = x, y = 50, z = z}}} end
+  end
+  for _, lv in ipairs{1, 3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = mine(70, 0)})
+    check(g.me.pos.x < 25, "level " .. lv .. " stops before a mine on its way: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = mine(70, 300)})
+    check(g.me.pos.x > 100, "level " .. lv .. " walks past a mine far to the side: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = mine(-20, 0)})
+    check(g.me.pos.x > 100, "level " .. lv .. " walks away from a mine behind it: x " .. g.me.pos.x)
+  end
   -- a ledge: a jump whose side arcs meet the lip is not tried; one that has the room is
   local function ledge(narrow)
     return function(g)
