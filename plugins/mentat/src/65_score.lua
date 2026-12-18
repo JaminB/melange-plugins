@@ -25,11 +25,14 @@ do
     mine = 8, mineRange = 60,
     edge = 10,            -- the sea all round
     line = 40,            -- under Sandtide's line at the turn's end
+    lineTop = 6, lineGod = 12,   -- times that, for CPU5 and for God
     walk = 1 / 3000,      -- a point per 3 s of walking
     moveFirst = 0.25,     -- a point per point of weights.moveIfNotMoved, for any place but here (calibrated: stock's S2 move share)
     clock = 1 / 1000,     -- per ms of walking, when Sandtide's clock is nearly out
     drum = {damage = 40, damageRadius = 70, impulse = 0.15, impulseRadius = 90, impulseOffset = 0},   -- a guess, not measured
-    persona = 0.25,       -- the most a persona changes an effect's value, up or down
+    persona = 0.5,        -- the most a persona changes an effect's value, up or down (gt-offline-bench O8: at a quarter no pair of 8 personas
+                          -- differed over 100 turns each, the strike items won every plan; neutral has no style and is not touched)
+    personaGain = 2,      -- the liking's terms are this many times their face value
   }
   SCORE.C = C
 
@@ -39,7 +42,7 @@ do
   -- The cost of an ally's health: the level's weight, moved by loyalty, never under 1.5.
   function SCORE.ally(ctx) return math.max(1.5, ctx.lv.weights.ally * (1 + lean(ctx, "loyalty"))) end
 
-  -- A persona's liking for an effect, 0.75 .. 1.25. f: what the plan is like (SCORE.effect).
+  -- A persona's liking for an effect, 0.5 .. 1.5. f: what the plan is like (SCORE.effect).
   function SCORE.liking(ctx, item, f)
     if not ctx.style then return 1 end
     local x = 0
@@ -56,7 +59,7 @@ do
     if f.far then x = x + lean(ctx, "patience") * 0.3 - lean(ctx, "aggression") * 0.2 end
     if (f.drown or 0) > 0.5 or (f.hurt or 0) > 1 then x = x + lean(ctx, "showmanship") * 0.2 end
     if f.revenge then x = x + ctx.style.vengeance * 0.2 end
-    return clamp(1 + x, 1 - C.persona, 1 + C.persona)
+    return clamp(1 + x * C.personaGain, 1 - C.persona, 1 + C.persona)
   end
 
   -- What rows do: the score, what the plan is like, and the gain and harm in it. guess: a drowning no one has flown yet counts
@@ -210,7 +213,11 @@ do
       s = s + (j and lv.movement.hopJump or 0) + (f and lv.movement.hopFlip or 0)
     end
     local m = lv.awareness.mechanics
-    if world.line and stance.pos.y < world.line then s = s - C.line * m end
+    if world.line and stance.pos.y < world.line then
+      -- CPU5 and God (mechanics 1) weigh the line like a kill, God twice that: at 40 a plan worth 150 or more won over it and CPU5
+      -- ended under the line on 38 % of the turns that had a way above it, God on 19 % (gt-offline-bench O6: 80 % and 95 % are asked)
+      s = s - C.line * m * (m >= 1 and (lv.search.threatCheck and C.lineGod or C.lineTop) or 1)
+    end
     if world.clock and world.clock < 30000 then s = s - stance.ms * C.clock * m end
     return s
   end

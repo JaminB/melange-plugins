@@ -58,7 +58,7 @@ do
   no.loyalty = 0
   check(SCORE.ally(ctx(no)) == 1.5, "a disloyal persona at 1.5 times, not less")
   check(SCORE.ally(ctx(no, function(x) x.lv.weights.ally = 0.1 end)) == 1.5, "and no level under it")
-  -- a persona changes an effect by a quarter at the most, whatever it is like
+  -- a persona changes an effect by a half at the most, whatever it is like
   local r, lo, hi = RAND.new(1), 9, 0
   for _ = 1, 500 do
     local s = {}
@@ -67,10 +67,16 @@ do
     local k = SCORE.liking(ctx(s), {k = {family = r() < 0.5 and "melee" or "x", clone = r() < 0.5}}, f)
     lo, hi = math.min(lo, k), math.max(hi, k)
   end
-  check(lo >= 0.75 and hi <= 1.25 and lo < 0.8 and hi > 1.2, "a persona's liking is 0.75 to 1.25")
+  check(lo >= 0.5 and hi <= 1.5 and lo < 0.6 and hi > 1.4, "a persona's liking is 0.5 to 1.5")
   local line = ctx(nil, function(x) x.world.line = 50 x.world.ray = function() return 0 end end)
   local low = SCORE.place(line, {pos = PHYS.v(0, 40, 0), ms = 0})
   check(low < SCORE.place(line, {pos = PHYS.v(0, 60, 0), ms = 0}) - 10, "over Sandtide's line is better")
+  local function gap(level)
+    local c = ctx(nil, function(x) x.world.line = 50 x.world.water = -1000 x.world.ray = function() return 0 end x.lv = LEVELS.get(level) end)
+    return SCORE.place(c, {pos = PHYS.v(0, 60, 0), ms = 0}) - SCORE.place(c, {pos = PHYS.v(0, 40, 0), ms = 0})
+  end
+  check(gap(3) > 20 and gap(3) < 30, "CPU3 weighs the line as before: " .. gap(3))
+  check(gap(5) > 200 and gap(6) > 400 and gap(6) > gap(5), "CPU5 and God weigh it like a kill: " .. gap(5) .. " " .. gap(6))
 end
 
 -- ------------------------------------------------------------ the choice
@@ -303,6 +309,27 @@ do
   check(p.kind and p.stance, "and there is a plan")
   local _, w2 = run(nil)
   check(w2.tick > 0 and w2.tick <= 0.4 * 1000 * LEVELS.get(4).pacing.thinkMedianSec + 5, "with no deadline, at a share of the think time: " .. w2.tick)
+end
+
+-- ------------------------------------------------------------ the execution (Grave Spade): taken by the level's mechanics share squared
+do
+  local function list(execute) return {{kind = "attack", item = {execute = nil}, score = 90}, {kind = "attack", item = {execute = execute}, score = 80}} end
+  local function share(level, execute, seeds)
+    local n = 0
+    for seed = 1, seeds do
+      if PLAN.execution(LEVELS.get(level), list(execute), seed) then n = n + 1 end
+    end
+    return n / seeds
+  end
+  check(share(6, 1, 200) == 1 and share(5, 1, 200) == 1, "God and CPU5 take it every time")
+  local s1, s3, s4 = share(1, 0.25, 2000), share(3, 0.625, 2000), share(4, 0.8125, 2000)
+  check(s1 > 0.03 and s1 < 0.1, "CPU1 about 6 %: " .. s1)
+  check(s3 > 0.33 and s3 < 0.45, "CPU3 about 39 %: " .. s3)
+  check(s4 > 0.6 and s4 < 0.72, "CPU4 about 66 %: " .. s4)
+  check(PLAN.execution(LEVELS.get(6), {{kind = "attack", item = {}, score = 90}}, 1) == nil, "nothing to execute with")
+  check(PLAN.execution(LEVELS.get(6), {{kind = "attack", item = {execute = 1}, score = 0}}, 1) == nil, "a shot that does nothing is not taken")
+  local l = list(1)
+  check(PLAN.execution(LEVELS.get(6), l, 7) == PLAN.execution(LEVELS.get(6), l, 7) and PLAN.execution(LEVELS.get(6), l, 7) == l[2], "the same seed, the same answer")
 end
 
 H.finish("planner")

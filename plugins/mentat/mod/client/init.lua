@@ -1727,7 +1727,10 @@ do
     return W
   end
 
-  function PHYS.weapon(name, hint)
+  -- base: the container a clone was made from. A field the clone does not give is read from it, so a clone of the bat (the Grave
+  -- Spade) is a melee weapon even where its own container does not list the accuracy meter (gt-offline-bench O5/O8: no clone and
+  -- no melee item was ever a candidate).
+  function PHYS.weapon(name, hint, base)
     local function getter(n)
       local h = wum.game.weapon(n)
       return h and function(f)
@@ -1737,6 +1740,15 @@ do
     end
     local g = getter(name)
     if not g then return nil, "unknown weapon" end
+    local b = base and base ~= name and getter(base)
+    if b then
+      local own = g
+      g = function(f)
+        local x = own(f)
+        if x == nil then return b(f) end
+        return x
+      end
+    end
     return PHYS.describe(name, g, hint, getter)
   end
 end
@@ -3812,11 +3824,14 @@ do
     mine = 8, mineRange = 60,
     edge = 10,            -- the sea all round
     line = 40,            -- under Sandtide's line at the turn's end
+    lineTop = 6, lineGod = 12,   -- times that, for CPU5 and for God
     walk = 1 / 3000,      -- a point per 3 s of walking
     moveFirst = 0.25,     -- a point per point of weights.moveIfNotMoved, for any place but here (calibrated: stock's S2 move share)
     clock = 1 / 1000,     -- per ms of walking, when Sandtide's clock is nearly out
     drum = {damage = 40, damageRadius = 70, impulse = 0.15, impulseRadius = 90, impulseOffset = 0},   -- a guess, not measured
-    persona = 0.25,       -- the most a persona changes an effect's value, up or down
+    persona = 0.5,        -- the most a persona changes an effect's value, up or down (gt-offline-bench O8: at a quarter no pair of 8 personas
+                          -- differed over 100 turns each, the strike items won every plan; neutral has no style and is not touched)
+    personaGain = 2,      -- the liking's terms are this many times their face value
   }
   SCORE.C = C
 
@@ -3826,7 +3841,7 @@ do
   -- The cost of an ally's health: the level's weight, moved by loyalty, never under 1.5.
   function SCORE.ally(ctx) return math.max(1.5, ctx.lv.weights.ally * (1 + lean(ctx, "loyalty"))) end
 
-  -- A persona's liking for an effect, 0.75 .. 1.25. f: what the plan is like (SCORE.effect).
+  -- A persona's liking for an effect, 0.5 .. 1.5. f: what the plan is like (SCORE.effect).
   function SCORE.liking(ctx, item, f)
     if not ctx.style then return 1 end
     local x = 0
@@ -3843,7 +3858,7 @@ do
     if f.far then x = x + lean(ctx, "patience") * 0.3 - lean(ctx, "aggression") * 0.2 end
     if (f.drown or 0) > 0.5 or (f.hurt or 0) > 1 then x = x + lean(ctx, "showmanship") * 0.2 end
     if f.revenge then x = x + ctx.style.vengeance * 0.2 end
-    return clamp(1 + x, 1 - C.persona, 1 + C.persona)
+    return clamp(1 + x * C.personaGain, 1 - C.persona, 1 + C.persona)
   end
 
   -- What rows do: the score, what the plan is like, and the gain and harm in it. guess: a drowning no one has flown yet counts
@@ -3997,7 +4012,11 @@ do
       s = s + (j and lv.movement.hopJump or 0) + (f and lv.movement.hopFlip or 0)
     end
     local m = lv.awareness.mechanics
-    if world.line and stance.pos.y < world.line then s = s - C.line * m end
+    if world.line and stance.pos.y < world.line then
+      -- CPU5 and God (mechanics 1) weigh the line like a kill, God twice that: at 40 a plan worth 150 or more won over it and CPU5
+      -- ended under the line on 38 % of the turns that had a way above it, God on 19 % (gt-offline-bench O6: 80 % and 95 % are asked)
+      s = s - C.line * m * (m >= 1 and (lv.search.threatCheck and C.lineGod or C.lineTop) or 1)
+    end
     if world.clock and world.clock < 30000 then s = s - stance.ms * C.clock * m end
     return s
   end
@@ -4059,7 +4078,7 @@ do
       local model, family = FAMILY.of(k)
       if n ~= 0 and model and not k.taken and k.layer ~= "unknown" and wanted(ctx.force, k) then
         local own = not k.clone or aw.derived or (k.hint and aw.hints)
-        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
+        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil, own and k.clone and k.base or nil)
         if W then
           local prior = (lv.prior.item[k.share] or 1) * (lv.prior.family[k.family] or 1)
           local item = {k = k, name = name, W = W, model = model, family = family, index = #out + 1}
@@ -4397,6 +4416,21 @@ do
     return pick, pick == best and "best" or "style"
   end
 
+  -- The execution: an item that kills once a team and a worm in its reach (the Grave Spade) is taken where the level knows the
+  -- mechanic well enough. The chance is the level's mechanics share squared: CPU1 6 %, CPU2 19 %, CPU3 39 %, CPU4 66 %, CPU5
+  -- and God every time (gt-offline-bench O5: at 28 prepared chances CPU5 took 2, the stock-fitted softmax did not know a
+  -- once-only kill is worth more than its damage). Returns the candidate, or nil.
+  function PLAN.execution(lv, list, seed)
+    if not lv.awareness.hints then return nil end
+    for _, c in ipairs(list) do
+      if c.kind == "attack" and c.item and c.item.execute and c.score > 0 then
+        if RAND.new(RAND.seed(seed or 0, "execution"))() < lv.awareness.mechanics ^ 2 then return c end
+        return nil
+      end
+    end
+    return nil
+  end
+
   -- God's look one turn ahead: what an enemy's plain shell could do to this worm at a spot, in points.
   local function threat(ctx, pos, dead)
     local world, W, x, n = ctx.world, ctx.shell, 0, 0
@@ -4538,7 +4572,8 @@ do
     stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
-    local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
+    local c, why = PLAN.execution(lv, list, o.seed), "execution"
+    if not c then c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0)) end
     local plan
     if c then
       plan = {kind = c.kind, stance = c.stance, score = c.score, value = c.value, why = why}
