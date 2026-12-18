@@ -521,6 +521,27 @@ do
     g = route(lv, {"walk", "jump", "walk"}, up, {setup = ledge(false)})
     check(g.jumps == 1, "level " .. lv .. " jumps where it fits")
   end
+  -- fix-drown: a climb over a drop. A jump that meets the lip falls back into the drop: to the sea, or by a fall that hurts, the hop is
+  -- not tried (a missed ledge jump drowned a worm). Ground: 50 up to x 40, the drop to x 105, the ledge at 75 beyond.
+  local function dropBefore(water)
+    return function(g)
+      ledge(false)(g)
+      g.wum.game.match = function() return {turnMs = 30000, turnMsLeft = 25000, waterLevel = water} end
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+        local gy = x0 < 40 and 50 or x0 < 105 and -250 or 75
+        if gy < y1 then return nil end
+        return (y0 - gy) / (y0 - y1), 0, 1, 0
+      end
+    end
+  end
+  for _, lv in ipairs{3, 6} do
+    g = route(lv, {"walk", "jump", "walk"}, up, {setup = dropBefore(-200)})
+    check((g.jumps or 0) == 0, "level " .. lv .. " does not jump a ledge whose miss falls into the sea")
+  end
+  g = route(6, {"walk", "jump", "walk"}, up, {setup = dropBefore(-1000)})
+  check((g.jumps or 0) == 0, "God does not jump a ledge whose miss falls and hurts")
+  g = route(3, {"walk", "jump", "walk"}, up, {setup = dropBefore(-1000)})
+  check(g.jumps == 1, "CPU 3 takes the risk of a fall that hurts")
   -- a drop of 300 units: God stops before it, CPU 3 takes it
   local function pit(g)
     g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
