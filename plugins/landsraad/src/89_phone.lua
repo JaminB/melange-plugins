@@ -295,7 +295,8 @@ do
     return out
   end
 
-  local LOAD = {invalid = "invalid", ["not-loaded"] = "invalid", conflict = "conflict", ["not-host"] = "not_host", readonly = "not_host"}
+  -- not-loaded: the file went, or broke, since the list the phone was shown (PRE.list is kept a few seconds): the list changed
+  local LOAD = {invalid = "invalid", ["not-loaded"] = "changed", conflict = "conflict", ["not-host"] = "not_host", readonly = "not_host"}
 
   function AI.phone.presetsUse(p)
     local why = refused() or (not havePresets() and "off") or nil
@@ -307,13 +308,13 @@ do
     if type(p.id) ~= "string" or not hit then return no("changed") end
     if unusable(hit) then return no("invalid") end
     ST.sync()   -- a change made elsewhere is the step Undo goes back past, not a conflict
-    local before, wasActive = U.copy(ST.doc()), ST.isActive()
+    local before, wasActive, wasPreset = U.copy(ST.doc()), ST.isActive(), ST.preset
     local ok, code = PRE.load(hit.slug)
     if not ok then return no(LOAD[code] or "failed") end
     if not wasActive then ST.setActive(true) end
     local rows, more = rowsOf(ST.doc(), before, {label = "What changed could not be listed", to = "look on your PC"})
     used = {id = hit.slug, name = clean(hit.name or hit.slug, 60), at = ST.rev(), rev = ST.rev(), depth = ST.undoDepth(),
-      wasActive = wasActive, rows = rows, more = more}
+      wasActive = wasActive, preset = wasPreset, rows = rows, more = more}
     return answer(true)
   end
 
@@ -324,6 +325,17 @@ do
     if not u or p.id ~= u.id or p.rev ~= usedRev(u) or ST.undoDepth() ~= u.depth then return no("changed") end
     if not ST.undo() then return no("failed") end
     if u.wasActive == false then ST.setActive(false) end
+    -- the preset loaded before this one is again the one in use (else the PC would offer "Back to" the undone one, and a save
+    -- would write the earlier rules over its file); one deleted since is not brought back
+    local pr = u.preset
+    if pr and pr.slug then
+      local there = false
+      for _, x in ipairs(PRE.list()) do
+        if type(x) == "table" and x.slug == pr.slug then there = true end
+      end
+      if not there then pr = nil end
+    end
+    ST.preset = pr
     used = nil
     return answer(true)
   end

@@ -468,4 +468,32 @@ do
   H.noErrors(t.mock, "presets gates")
 end
 
+-- 19. Undo puts back the saved match in use before, not the undone one; a file gone since the list was shown has changed
+do
+  local t = load()
+  t.S.presets.first = {name = "First", doc = {format = "melange-rules-1", mode = STD, scheme = {WormHealth = 60}}}
+  t.S.presets.second = {name = "Second", doc = {format = "melange-rules-1", mode = STD, scheme = {WormHealth = 70}}}
+  t.ns.ST.PRESETS.invalidate()
+  check(is(pcall_(t, "use", {id = "first"}), "ok") and t.ns.ST.preset.slug == "first", "the first")
+  check(is(pcall_(t, "use", {id = "second"}), "ok") and t.ns.ST.preset.slug == "second", "then the second")
+  local u = pcall_(t, "state").used
+  check(is(pcall_(t, "undo", {id = u.id, rev = u.rev}), "ok"), "Undo")
+  check(t.S.draft.scheme.WormHealth == 60 and t.ns.ST.preset and t.ns.ST.preset.slug == "first", "the first is in use again: "
+    .. tostring(t.ns.ST.preset and t.ns.ST.preset.slug))
+  -- one deleted since is not brought back
+  check(is(pcall_(t, "use", {id = "second"}), "ok"), "the second again")
+  u = pcall_(t, "state").used
+  t.S.presets.first = nil
+  t.ns.ST.PRESETS.invalidate()
+  check(is(pcall_(t, "undo", {id = u.id, rev = u.rev}), "ok") and t.ns.ST.preset == nil, "a deleted one is not in use after Undo")
+  -- in the list, but the file cannot be opened any more
+  local load_ = t.wum.rules.presets.load
+  t.wum.rules.presets.load = function(slug)
+    if slug == "second" then error("gone") end
+    return load_(slug)
+  end
+  check(is(pcall_(t, "use", {id = "second"}), "changed"), "a file gone since the list: changed, not \"needs a mod\"")
+  H.noErrors(t.mock, "presets undo")
+end
+
 H.finish("test_phone")
