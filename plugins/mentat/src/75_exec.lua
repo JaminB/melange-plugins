@@ -715,17 +715,29 @@ do
     for i = 1, #stops do T.stops[i] = false end
     haulStart(T)
     local all = true
+    local function at(pos, stop) return flat(pos, stop) <= ARRIVED and math.abs(pos.y - stop.y) <= ARRIVED_UP end
     for i, stop in ipairs(stops) do
+      local flights = 0                  -- tries by jetpack, where the legs do not get there: from here, and from as near as they do
       -- a way that fails is planned again from where the worm then is, without the detours and round what stopped it
       for try = 1, 4 do
         local direct = try > 1
         local maxMs = left() - margin
-        if maxMs <= 0 or budget <= 0 or phase() ~= "play" then break end
+        local jet = flights < 2 and FLIGHT.canStop(T)
+        if maxMs <= 0 or budget <= 0 and not jet or phase() ~= "play" then break end
         local job = think(T, {run = REMOTE.route, stops = {table.unpack(stops, i)}, budget = budget, maxMs = maxMs, direct = direct,
           ban = T.banned, blocked = T.blocked})
         while not job.done do frame() end
         if not job.plan then U.log("warn", "remote: the way to stop " .. i .. " was not found (the search failed)") end
         local plan, cut = job.plan or {}, false
+        if jet and not at(#plan > 0 and plan[#plan].pos or EXEC.me(T).pos, stop) then
+          flights = flights + 1
+          local flew, no = FLIGHT.toStop(T, stop, left() - margin)
+          if flew then
+            flights, plan, cut = 2, {}, true           -- one flight a stop; the rest of the way is planned from where it landed
+          else
+            U.log("info", string.format("remote: no flight to stop %d: %s", i, tostring(no)))
+          end
+        end
         for k, st in ipairs(plan) do
           if phase() ~= "play" or left() <= margin then break end
           local before = pace(T)
@@ -739,10 +751,9 @@ do
             break
           end
         end
-        if not cut then break end
+        if not cut and (#plan == 0 or flights ~= 1 or at(EXEC.me(T).pos, stop)) then break end
       end
-      local me = EXEC.me(T).pos
-      T.stops[i] = flat(me, stop) <= ARRIVED and math.abs(me.y - stop.y) <= ARRIVED_UP
+      T.stops[i] = at(EXEC.me(T).pos, stop)
       all = all and T.stops[i]
     end
     if T.haul.count > 0 then       -- the panel and the health bar take a moment

@@ -27,6 +27,9 @@
   ends its turn. The result's reason is `self_destruct` or `self_destruct_failed`.
 - Phone teams: the options say each level's walk limit (`reach`) and, for a weapon whose shell goes off once, the radius of its
   blast (`blast`), for the rings on the phone's map. Never for a gun, a blow, bomblets or a strike.
+- Phone teams: a stop the worm cannot walk to is flown to, with a jetpack in the panel: from where it stands, or from as near as it
+  can walk. One flight a stop, up to 800 units, only to level ground clear of the sea, landmines and other worms, and by a path clear
+  of walls; with no such landing it stays on foot.
 - Phone teams: "then hide here". An attack order may name `hide`, a point the worm runs to after its shot instead of a retreat of
   its own, by a phone walk's rules (no water, no drop that hurts, no mine) and as far as those and the retreat's clock allow. The
   options say `hide` = true; the result says `hid`, whether it got there. A move only keeps no such point, and below zero never hides.

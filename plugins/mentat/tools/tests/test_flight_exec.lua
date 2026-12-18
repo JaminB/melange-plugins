@@ -10,7 +10,7 @@ local function game(opt)
   local wum, mock, ns = H.load(function(w, m)
     m.testing = true
     m.registry.mods = {}
-    m.notes.mentat = {["team.2"] = {persona = "neutral", level = opt.level or 6, seed = 77}}
+    m.notes.mentat = {["team.2"] = {persona = opt.persona or "neutral", level = opt.level or 6, seed = 77}}
     g.me = {slot = 8, team = 2, name = "Oskel", alive = true, health = 100, pos = {x = 0, y = 0, z = 0}, vel = {x = 0, y = 0, z = 0}, yaw = 0, aim = 0,
       physicsState = 0, state = "walking"}
     m.worms = {g.me}
@@ -18,9 +18,10 @@ local function game(opt)
     w.game.tick = function() return g.tick end
     w.game.turn = function() return {index = g.index, team = 2, worm = 8, phase = g.phase, ai = true} end
     w.game.match = function() return {turnMs = 30000, turnMsLeft = 25000, waterLevel = -50} end
-    w.game.entities = function() return {} end
+    w.game.entities = function(kind) return kind == "mine" and opt.mines or {} end
     w.game.landRay = function(x0, y0, z0, x1, y1, z1)
-      -- flat land at y = 0
+      -- flat land at y = 0, but for the sea where opt.sea says so
+      if opt.sea and opt.sea(x0, z0) then return nil end
       if y0 >= 0 and y1 < 0 then return y0 / (y0 - y1) end
       if y0 < 0 then return 0 end
       return nil
@@ -28,6 +29,7 @@ local function game(opt)
     w.game.sweep = function() return nil end
     w.game.var = function(n) if n == "Gravity" then return -0.00025 end end
     w.game.teams = function() return {{slot = 2, alliance = 1}} end
+    if opt.ammo then g.ammo = opt.ammo end
     w.game.ammo = function() return g.ammo end
     w.game.utility = function()
       if not g.util then return nil end
@@ -165,6 +167,61 @@ do   -- the jetpack and the canopy: up, the parachute, a glide to a place
   check(g.json and g.json.miss and g.json.miss < 60, "lands within 30 units of the aim, the aim a little short (the fake canopy has no run-on): " .. tostring(g.json and g.json.miss))
   check(g.json and g.json.fall == 0, "no damage")
   check(#g.mock.logsOf("error") == 0, "no error: " .. tostring(g.mock.logsOf("error")[1]))
+end
+
+-- a phone's order to a point the legs do not reach: by jetpack (78_phonejet.lua)
+local function phoneTurn(opt, order, level, route)
+  opt.persona = "companion"
+  local g = game(opt)
+  g.ns.WORLD.capture = function() return {}, nil end
+  g.ns.THINK.start = function(o)
+    if o.run == g.ns.REMOTE.route then g.routes = (g.routes or 0) + 1 return {done = true, plan = route and route(g, o) or {}} end
+    return {done = true, plan = {kind = "skip", ranked = {}}, t0 = g.tick * 20, frames = 1, ms = 20}
+  end
+  local go = g.ns.EXEC.go
+  g.ns.EXEC.go = function(T, st, untilMs)
+    if st.kind ~= "walk" then return go(T, st, untilMs) end
+    g.walked = (g.walked or 0) + 1
+    g.me.pos = {x = st.pos.x, y = st.pos.y, z = st.pos.z}
+    return true
+  end
+  local function call(name, p) return g.mock.env.MENTAT_TEST and g.ns.REMOTE[name](p) end
+  g.turn(1)
+  g.frame(60)
+  order.turn = g.ns.REMOTE.state().turn
+  local r = call("order", order)
+  check(r and r.ok, "phone order: " .. tostring(r and r.code))
+  call("answer", {turn = order.turn, level = level or 6})
+  g.frame(1400)
+  check(#g.mock.logsOf("error") == 0, "no error: " .. tostring(g.mock.logsOf("error")[1]))
+  return g, g.ns.REMOTE.state().result or {}
+end
+local function strait(x, z) return z > 60 and z < 250 end            -- water between the worm and the far shore
+
+for level = 1, 6 do
+  local g, r = phoneTurn({sea = strait}, {stops = {{0, 0, 400}}, fire = false}, level)
+  check(g.landed and math.abs(g.me.pos.z - 400) <= 30 and math.abs(g.me.pos.x) <= 30, "level " .. level .. " flies over: z " .. g.me.pos.z)
+  check(r.arrived and r.stops and r.stops[1] and r.reason == "ok", "level " .. level .. " says it arrived: " .. tostring(r.reason))
+  check(g.me.weapon == "kWeaponBazooka", "the jetpack is put away: " .. tostring(g.me.weapon))
+end
+do   -- the legs get there: no flight
+  local g, r = phoneTurn({}, {stops = {{0, 0, 200}}, fire = false}, 6, function(g, o)
+    return {{id = "n1", kind = "walk", pos = {x = 0, y = 0, z = 200}, dist = 200, ms = 4000}} end)
+  check(g.walked == 1 and not g.landed and r.arrived, "walks where it can")
+end
+do   -- too far from here, near enough from as far as the legs go: walks, then flies
+  local g, r = phoneTurn({sea = function(x, z) return z > 160 and z < 500 end}, {stops = {{0, 0, 880}}, fire = false}, 6, function(g, o)
+    if g.me.pos.z > 150 then return {} end
+    return {{id = "n1", kind = "walk", pos = {x = 0, y = 0, z = 155}, dist = 155, ms = 3000}} end)
+  check(g.walked == 1 and g.landed and r.arrived, "walks to the shore, then flies: z " .. g.me.pos.z .. " " .. tostring(r.reason))
+end
+for what, o in pairs{
+  ["no jetpack"] = {sea = strait, ammo = {}},
+  ["a mine there"] = {sea = strait, mines = {{pos = {x = 10, y = 0, z = 400}}}},
+  ["the sea there"] = {sea = function(x, z) return z > 60 end},
+  ["a narrow spit"] = {sea = function(x, z) return z > 60 and (z < 390 or z > 410) end}} do
+  local g, r = phoneTurn(o, {stops = {{0, 0, 400}}, fire = false}, 6)
+  check(not g.landed and g.jet.fuel == 7500 and g.me.pos.z == 0 and r.reason == "unreachable", what .. ": stays on the ground, " .. tostring(r.reason))
 end
 
 H.finish("flight exec")
