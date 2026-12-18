@@ -10315,6 +10315,18 @@ do
         if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
         if mined(w.pos, land) then return false, "mine" end
+        -- a climb that is missed (the worm meets the lip and drops back) comes down short of the ledge: sea or a fall that hurts there
+        -- is not a risk a hop takes (a ledge jump over a drop to the sea drowned a worm: fix-drown)
+        if land.y - w.pos.y >= 20 then
+          local water, dist = (wum.game.match() or {}).waterLevel or -1e9, flat(land, w.pos)
+          for _, f in ipairs{0.3, 0.6, 0.9} do
+            local bad, dmg = perilAt(w, math.atan(to.x - w.pos.x, to.z - w.pos.z), dist * f, water)
+            if bad == "sea" or (bad == "fall" and (T.careful or (m.fallRisk or 0) <= 0)) or bad == "unsure" then
+              T.did[#T.did + 1] = string.format("%s: a miss falls to %s (%s HP) %.0f units on", kind, bad, tostring(dmg), dist * f)
+              return false, "fall"
+            end
+          end
+        end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
