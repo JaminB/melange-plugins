@@ -1,0 +1,177 @@
+{
+  "spiceVersion": 1,
+  "id": "mentat",
+  "version": "1.0.0",
+  "name": "Mentat",
+  "authors": [
+    "Melange"
+  ],
+  "description": "Computer teams with a mind of their own: allies or opponents in six levels, CPU 1 to 5 and God, with personalities, online and offline. They play by the same inputs as a person. Content mod: every player in an online match needs it, and Landsraad 1.3.",
+  "website": "https://github.com/JaminB/melange-plugins/tree/main/plugins/mentat",
+  "kind": "content",
+  "melange": {
+    "range": ">=0.21.0"
+  },
+  "permissions": {
+    "unsafe": false,
+    "filesystem": "none"
+  },
+  "dependencies": [
+    "landsraad >=1.3.0"
+  ],
+  "conflicts": [],
+  "entry": {
+    "sim": "sim/main.lua",
+    "client": "client/init.lua"
+  },
+  "aiCatalog": {
+    "levels": [
+      {
+        "level": 1,
+        "label": "CPU 1"
+      },
+      {
+        "level": 2,
+        "label": "CPU 2"
+      },
+      {
+        "level": 3,
+        "label": "CPU 3"
+      },
+      {
+        "level": 4,
+        "label": "CPU 4"
+      },
+      {
+        "level": 5,
+        "label": "CPU 5"
+      },
+      {
+        "level": 6,
+        "label": "God"
+      }
+    ],
+    "personas": [
+      {
+        "id": "sardaukar",
+        "label": "Sardaukar",
+        "speech": "vobarre",
+        "names": {
+          "teams": ["House Varkesh", "House Drevank", "House Korrhul", "Legion Ostrak", "House Skarnhold", "House Vuldrane", "Legion Haskar", "House Brannok"],
+          "worms": ["Varrok", "Drekkar", "Hosk", "Brannok", "Korvas", "Skarn", "Ulgrath", "Dravik", "Morgash", "Tarkun", "Veskar", "Jorrund", "Grethak", "Haldrok", "Krenn", "Ostrak", "Zarvik", "Bolgar", "Rekkan", "Sturvik", "Thurgan", "Vorstag", "Yorvak", "Drusk"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Axe",
+          "hat": "WXFE.A.Hat.Helmet",
+          "gloves": "WXFE.A.Gloves.Knight"
+        }
+      },
+      {
+        "id": "tactician",
+        "label": "Tactician",
+        "speech": "voprofe",
+        "names": {
+          "teams": ["House Ordellan", "House Quillane", "House Theorem", "House Abaxis", "House Veridane", "House Sennetar", "House Corvelle", "House Isarne"],
+          "worms": ["Ordell", "Quillon", "Sennet", "Vectis", "Calder", "Tamsin", "Orrin", "Lucent", "Abaxi", "Theorin", "Numeron", "Corvel", "Isarn", "Madrec", "Pellan", "Rhoswen", "Sable", "Tovik", "Ulmer", "Velane", "Wystan", "Xandrel", "Ysolt", "Zephan"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Prof",
+          "hat": "WXFE.A.Hat.Professor",
+          "glasses": "WXFE.A.Glasses.Professor"
+        }
+      },
+      {
+        "id": "fremen",
+        "label": "Fremen",
+        "speech": "vothief",
+        "names": {
+          "teams": ["Sietch Tarrow", "Sietch Marul", "House Khevaar", "Sietch Zahruun", "Sietch Oskal", "House Dureem", "Sietch Qasmir", "House Tavrani"],
+          "worms": ["Oskel", "Tavrin", "Marul", "Jahrez", "Sadrik", "Khevar", "Umarek", "Zahrun", "Hasmel", "Dureem", "Yasheen", "Rashel", "Alkaz", "Bekhir", "Farouz", "Nazreth", "Qasmir", "Samuk", "Tahrik", "Wadim", "Izzor", "Junaz", "Khadel", "Mirzan"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Arabia",
+          "hat": "WXFE.A.Hat.Arabian.D"
+        }
+      },
+      {
+        "id": "reaver",
+        "label": "Reaver",
+        "speech": "vohorro",
+        "names": {
+          "teams": ["House Morvane", "House Kessorin", "House Valtrane", "House Grusk", "House Harrowgate", "House Vexmoor", "House Crullen", "House Nargath"],
+          "worms": ["Kessor", "Valt", "Grusk", "Morvain", "Slake", "Harrow", "Vexel", "Crull", "Bleth", "Nargoth", "Skelt", "Rasp", "Thorne", "Vulsk", "Ghast", "Mordrin", "Siskel", "Torvex", "Wrack", "Yagrin", "Zulk", "Fessick", "Drulk", "Karneth"]
+        },
+        "cosmetics": {
+          "flag": "Flag.CowboySkull",
+          "hat": "WXFE.A.Hat.Skull",
+          "gloves": "WXFE.A.Gloves.Bones"
+        }
+      },
+      {
+        "id": "bene-gesserit",
+        "label": "Bene Gesserit",
+        "speech": "vowizar",
+        "names": {
+          "teams": ["Order of Ilvane", "House Serratine", "Order of Thessaly", "House Mirellane", "House Corisande", "Order of Nerith", "House Hespera", "House Avenelle"],
+          "worms": ["Ilvane", "Serrane", "Mirelle", "Odesha", "Thessaly", "Avenel", "Corisande", "Dessara", "Elowen", "Fionel", "Ghislane", "Hespera", "Ismene", "Joresse", "Katrisse", "Lysandre", "Maelis", "Nerith", "Orsolya", "Perrine", "Rhianor", "Sybelle", "Tamarisk", "Vashteen"]
+        },
+        "cosmetics": {
+          "flag": "Flag.WizardsHat",
+          "hat": "WXFE.A.Hat.Wizard.D"
+        }
+      },
+      {
+        "id": "swordmaster",
+        "label": "Swordmaster",
+        "speech": "voknigh",
+        "names": {
+          "teams": ["House Estocade", "House Falchane", "House Ferrant", "House Riposte", "School of Sabrel", "House Merrickane", "House Corvantes", "House Dagrune"],
+          "worms": ["Bladric", "Corvane", "Estoc", "Falchion", "Ferrant", "Galant", "Hauberk", "Jarrett", "Lanzo", "Merrick", "Ossian", "Parrish", "Quarrel", "Riposte", "Sabrel", "Tarquin", "Valdrez", "Wexler", "Yvain", "Zandor", "Bastien", "Cortane", "Dagrun", "Rapierre"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Cutlass",
+          "hat": "WXFE.A.Hat.HelmetKing",
+          "gloves": "WXFE.A.Gloves.Knight"
+        }
+      },
+      {
+        "id": "smuggler",
+        "label": "Smuggler",
+        "speech": "vopirate",
+        "names": {
+          "teams": ["House Larkin", "The Rindle Run", "House Grift", "Barrow Freight", "House Jossel", "The Night Caravan", "House Fenner", "House Tollby"],
+          "worms": ["Wicket", "Tobb", "Skiv", "Rindle", "Pockett", "Nix", "Mugwen", "Latch", "Kipper", "Jinks", "Hobb", "Grift", "Fenner", "Dibbs", "Cadge", "Barrow", "Tully", "Sprocket", "Rook", "Quill", "Pinch", "Oddly", "Larkin", "Jossel"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Genie",
+          "hat": "WXFE.A.Hat.Pirate",
+          "glasses": "WXFE.A.Glasses.Pirate",
+          "gloves": "WXFE.A.Gloves.Pirate"
+        }
+      },
+      {
+        "id": "navigator",
+        "label": "Navigator",
+        "speech": "voastro",
+        "names": {
+          "teams": ["House Meridane", "House Parsec", "Guild of Heliax", "House Astrelle", "House Vantorix", "House Caelune", "The Far Orbit", "House Tessarin"],
+          "worms": ["Heliax", "Orbane", "Parsec", "Quasar", "Zenith", "Umbra", "Vantor", "Nebul", "Astrel", "Caelum", "Driftane", "Ecliptor", "Farlane", "Gyrex", "Ionel", "Kelvane", "Lumen", "Meridan", "Novane", "Perihel", "Syzyg", "Tessar", "Voidric", "Wayfar"]
+        },
+        "cosmetics": {
+          "flag": "Flag.Spaceman",
+          "hat": "WXFE.A.Hat.Spacesuit",
+          "gloves": "WXFE.A.Gloves.Spacesuit"
+        }
+      },
+      {
+        "id": "random",
+        "label": "Random"
+      },
+      {
+        "id": "neutral",
+        "label": "Neutral",
+        "hidden": true
+      }
+    ]
+  }
+}
