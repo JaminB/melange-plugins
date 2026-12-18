@@ -24,7 +24,7 @@ local function game(opt)
     m.worms = {g.me, {slot = 0, team = 0, alive = true, health = 100, pos = {x = 300, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}, yaw = 0}}
     w.json = {encode = function(t) g.json = t return "json" end}
     w.game.tick = function() return g.tick end
-    w.game.turn = function() return {index = g.index, team = 2, worm = 8, phase = g.phase, ai = true} end
+    w.game.turn = function() return {index = g.index, team = g.me.team, worm = g.me.slot, phase = g.phase, ai = true} end
     w.game.match = function()
       if not opt.turnMs then return {turnMs = 30000, turnMsLeft = 25000} end
       if opt.noClock and g.playAt then return {turnMs = opt.turnMs, turnMsLeft = 0} end
@@ -41,7 +41,7 @@ local function game(opt)
       return g.shells or {}
     end
     w.game.ammo = function() return g.ammo or {} end
-    w.game.activeWorm = function() return g.active or 8 end
+    w.game.activeWorm = function() return g.active or g.me.slot end
     local P = {}
     local function call(name, fn)
       P[name] = function(...)
@@ -153,7 +153,7 @@ local function game(opt)
   end
   function g.turn(index, more)
     g.index, g.phase = index, "intro"
-    local e = {index = index, team = 2, worm = 8, ai = true, mine = false, pilot = true}
+    local e = {index = index, team = g.me.team, worm = g.me.slot, ai = true, mine = false, pilot = true}
     for k, v in pairs(more or {}) do e[k] = v end
     mock.emit("melange.turn", e)
   end
@@ -799,6 +799,43 @@ do
   check(r.level == 1 and r.fired and r.weapon == "kWeaponGrenade", "level 1, the chosen weapon still")
   check(g.me.pos.x > 200 and g.me.pos.x < 245 and not r.arrived and r.reason == "unreachable",
     "250 units and no more: x " .. g.me.pos.x .. " " .. tostring(r.reason))
+
+  -- two phone teams take turns: each its own order, level, shot and result; a turn cut short leaves nothing to the next
+  g = phone()
+  g.mock.notes.mentat["team.3"] = {persona = "companion", level = 3, seed = 5}
+  local one, two = g.me, {slot = 12, team = 3, name = "Two", alive = true, health = 100, pos = {x = 0, y = 50, z = 0},
+    vel = {x = 0, y = 0, z = 0}, yaw = 0, aim = 0, physicsState = 0}
+  g.mock.worms[#g.mock.worms + 1] = two
+  g.turn(3)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  check(g.call("order", {turn = "next", team = 3, weapon = "kWeaponGrenade", target = 8}).ok, "two phones: the second's next order")
+  check(g.call("order", {turn = key, team = 2, weapon = "kWeaponBazooka", target = 12}).ok, "two phones: the first's order")
+  g.call("answer", {turn = key, level = 6})
+  g.frame(1500)
+  g.ok("two phones, the first")
+  r = result(g)
+  check(r.team == 2 and r.fired and r.level == 6 and r.weapon == "kWeaponBazooka" and r.target == 12, "two phones: the first's shot")
+  g.me, g.playAt, g.calls, g.active = two, nil, {}, nil
+  g.turn(4)
+  g.frame(60)
+  key = g.call("state", {}).turn
+  local s2 = g.call("state", {})
+  check(#g.calls == 0 and s2.team == 3 and s2.worm == 12 and s2.level == nil and s2.order.target == 8, "two phones: the second is asked anew")
+  g.call("answer", {turn = key, level = 2})
+  g.frame(1500)
+  g.ok("two phones, the second")
+  r = result(g)
+  check(r.team == 3 and r.fired and r.level == 2 and r.weapon == "kWeaponGrenade" and r.target == 8, "two phones: the second's shot")
+  g.me, g.playAt, g.calls = one, nil, {}
+  g.turn(5)
+  g.frame(60)
+  g.call("order", {turn = g.call("state", {}).turn, weapon = "kWeaponGrenade", target = 12})
+  g.me = two
+  g.turn(6)                                           -- the first's turn was cut short
+  s2 = g.call("state", {})
+  check(s2.team == 3 and s2.order == nil and s2.results[1].turn == "0:5" and s2.results[1].reason == "turn_ended" and s2.results[2].turn == "0:4",
+    "two phones: the cut turn's result is its own team's")
 
   -- tapped in time and on its way: taken after the stop
   g = phone()

@@ -5736,6 +5736,9 @@ end
 -- (the level, 1 to 6, that governs how far it walks and how well it shoots; or 0, "below zero", for a chess move that threw
 -- the game away: the worm then walks nowhere and fires at its own feet). EXEC plays the turn.
 --
+-- Several teams of this machine may each be played from a phone of their own (section 15 there): results, and orders for a turn
+-- to come, are kept per team, and none is ever used in another team's turn.
+--
 --   wum.web.method     mod.mentat.state | options | order | answer. They only validate and store: every search runs in THINK
 --   wum.web.channel    mod.mentat.remote: {kind = "turn" | "options" | "result", ...}
 --
@@ -5753,8 +5756,11 @@ do
   local matches = 0
   local cur                     -- the turn in play: {key, index, team, worm, yours, phase, playing, answer, order, options, ready}
   local last                    -- the last phone turn's result
-  local pending = {}            -- "next" or a turn key -> an order for a turn that has not started
-  local phone                   -- the phone team last seen on this machine
+  local results = {}            -- phone team -> its last result
+  local pending = {}            -- phone team (ANY: none was known) -> {"next" or a turn key -> an order for a turn that has not started}
+  local ANY = -1
+  local mine = {}               -- phone teams that had a turn on this machine
+  local noted = {}              -- teams the notes called companions in this match: a team stays one when it is dead
   local others = {}             -- companion teams another machine plays
   local channel
 
@@ -5799,20 +5805,53 @@ do
     return notes["team." .. team]
   end
 
-  -- The team the phone plays here, or nil. Another machine's phone team is not this one's: online every player may have one.
-  local function phoneTeam()
-    if phone then return phone end
+  -- The teams played from a phone here, by slot, dead ones too: who plays which is told by the place in this list. Another
+  -- machine's phone team is not this one's: online every player may have one.
+  local function phoneTeams()
     local away = {}
     for _, t in ipairs(wum.game.teams and wum.game.teams() or {}) do
       -- Online, `local` is false for every computer's team; `pilot` marks the ones played here.
       if t["local"] == false and not t.pilot then away[t.slot] = true end
     end
-    local found
     for key, n in pairs(wum.game.notes("mentat") or {}) do
-      local k = tonumber(key:match("^team%.(%d+)$"))
-      if k and n.persona == REMOTE.PERSONA and not others[k] and not away[k] and (not found or k < found) then found = k end
+      local k = math.tointeger(tonumber(key:match("^team%.(%d+)$")))
+      if k and n.persona == REMOTE.PERSONA then noted[k] = true end
     end
-    return found
+    local out = {}
+    for k in pairs(mine) do out[#out + 1] = k end
+    for k in pairs(noted) do
+      if not mine[k] and not others[k] and not away[k] then out[#out + 1] = k end
+    end
+    table.sort(out)
+    return out
+  end
+  local function isPhoneTeam(team)
+    for _, k in ipairs(phoneTeams()) do
+      if k == team then return true end
+    end
+    return false
+  end
+
+  -- Whether any team is played from a phone here (asked every frame).
+  function REMOTE.any() return next(mine) ~= nil or #phoneTeams() > 0 end
+
+  -- The phone team whose turn it is, else the one that comes next by slot (one with living worms, if any has), or nil.
+  local function phoneTeam()
+    local teams, now = phoneTeams(), cur and cur.team
+    if #teams < 2 then return teams[1] end
+    local alive = {}
+    for _, w in ipairs(wum.game.worms and wum.game.worms() or {}) do
+      if w.alive then alive[w.team] = true end
+    end
+    local after, first
+    for _, k in ipairs(teams) do
+      if k == now then return k end
+      if alive[k] then
+        first = first or k
+        if now and k > now then after = after or k end
+      end
+    end
+    return after or first or teams[1]
   end
   REMOTE.team = phoneTeam
 
@@ -5856,7 +5895,7 @@ do
 
   local function publishTurn()
     if not cur then return end
-    publish{kind = "turn", turn = cur.key, phase = cur.phase, yours = cur.yours, msLeft = msLeft()}
+    publish{kind = "turn", turn = cur.key, phase = cur.phase, yours = cur.yours, msLeft = msLeft(), team = phoneTeam(), turnTeam = cur.team}
   end
 
   local function point(d) return {d.x, d.y, d.z} end
@@ -5882,14 +5921,15 @@ do
   end
 
   -- Its weapon or target code when the order cannot be, else nil. What is not known yet is checked when the turn starts.
-  local function refusal(o, mine)
+  -- now: it is for the turn in play; else team: the team whose turn is still to come (nil: not known).
+  local function refusal(o, now, team)
     -- the list is every weapon the team can aim and every enemy: whether there is a shot is only known where it is taken
-    local options = mine and cur.options
+    local options = now and cur.options
     local entry
     if o.weapon then
       local k = KNOW.items and KNOW.items[o.weapon] or KNOW.STOCK[o.weapon]
       if not k or not REMOTE.aimable(k) then return "bad_weapon" end
-      if mine then
+      if now then
         local ammo = wum.game.ammo and wum.game.ammo(cur.team)
         if ammo and next(ammo) and (ammo[o.weapon] or 0) == 0 then return "bad_weapon" end
       end
@@ -5901,7 +5941,7 @@ do
       end
     end
     if o.target then
-      local team = mine and cur.team or phoneTeam()
+      if now then team = cur.team end
       if team and not REMOTE.enemies(team)[o.target] then return "bad_target" end
       if entry then
         local listed = false
@@ -5990,6 +6030,11 @@ do
     local turn = type(p) == "table" and p.turn
     if type(turn) ~= "string" or #turn > 32 then return no("stale_turn") end
     local now = cur and cur.key == turn
+    local team = p.team
+    if team ~= nil then                           -- only for a phone team of this machine, and in its own turn
+      team = math.type(team) and math.tointeger(team)
+      if not team or not isPhoneTeam(team) or now and team ~= cur.team then return no("not_your_turn") end
+    end
     if not now and turn ~= "next" then            -- a turn still to come, of this match
       local serial, index = turn:match("^(%d+):(%d+)$")
       local here, at = REMOTE.key(0):match("^(%d+):"), cur and cur.index or 0
@@ -6001,18 +6046,21 @@ do
       if not cur.yours then return no("not_your_turn") end
       if cur.phase ~= "ordering" then return no("too_late") end
     end
+    -- For a turn to come: the named team's. With none named, the only phone team's, or the one REMOTE.state calls `team`.
+    team = team or phoneTeam()
+    local box = pending[team or ANY] or {}
     local old
-    if now then old = cur.order else old = pending[turn] end
+    if now then old = cur.order else old = box[turn] end
     if old and same(old, o) then return {ok = true, code = "duplicate"} end
-    why = refusal(o, now)
+    why = refusal(o, now, team)
     if why then return no(why) end
     if now then
       cur.order = o
     else
       local n = 0
-      for _ in pairs(pending) do n = n + 1 end
-      if n >= 8 and not pending[turn] then pending = {} end
-      pending[turn] = o
+      for _ in pairs(box) do n = n + 1 end
+      if n >= 8 and not box[turn] then box = {} end
+      box[turn], pending[team or ANY] = o, box
     end
     return {ok = true, code = "ok"}
   end
@@ -6033,9 +6081,15 @@ do
 
   function REMOTE.state()
     local out = {v = 1, phase = cur and cur.phase or "waiting", yours = cur and cur.yours or false, msLeft = msLeft(),
-      team = phoneTeam(), result = last}
+      team = phoneTeam(), result = last, phones = phoneTeams()}
+    for _, k in ipairs(out.phones) do
+      if results[k] then
+        out.results = out.results or {}
+        out.results[#out.results + 1] = results[k]
+      end
+    end
     if cur then
-      out.turn = cur.key
+      out.turn, out.turnTeam = cur.key, cur.team
       if cur.yours then out.worm, out.order, out.level = cur.worm, orderOut(cur.order), cur.level end
     end
     return out
@@ -6065,7 +6119,7 @@ do
     -- finds: an attack order finds its shot by itself (73_seek.lua)
     -- reach: each level's walk limit, for the rings round the worm on the phone's map. hide: an attack order may say where to
     -- hide after the shot
-    return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
+    return {turn = cur.key, team = cur.team, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
       searched = cur.searched or nil, reach = REMOTE.reach(), hide = true}
   end
   function REMOTE.options(p)
@@ -6155,9 +6209,11 @@ do
   function REMOTE.begin(T)
     if not (cur and cur.key == T.key) then cur = {key = T.key, index = T.index} end
     cur.team, cur.worm, cur.yours, cur.phase = T.team, T.worm, true, "ordering"
-    phone = T.team
-    cur.order = cur.order or pending[T.key] or pending.next    -- cur.order: given since the turn began
-    pending[T.key], pending.next = nil, nil
+    mine[T.team] = true
+    -- an order from before any phone team was known can only be the one phone team's
+    local box, any = pending[T.team] or {}, #phoneTeams() == 1 and pending[ANY] or {}
+    cur.order = cur.order or box[T.key] or any[T.key] or box.next or any.next    -- cur.order: given since the turn began
+    box[T.key], box.next, pending[ANY] = nil, nil, nil
     cur.order = recheck(cur.order)
     publishTurn()
   end
@@ -6190,7 +6246,7 @@ do
     local reason = T.reason or "turn_ended"
     -- below zero: whatever else happened, the result says whether the worm managed to fire at its own feet
     if T.sabotage then reason = fired and "self_destruct" or "self_destruct_failed" end
-    last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
+    last = {turn = T.key, team = T.team, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
       weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
     -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, below zero,
@@ -6215,6 +6271,7 @@ do
         last.gained[#last.gained + 1] = {id = k, name = title(k), count = haul.gained[k]}
       end
     end
+    results[T.team] = last
     U.log("info", string.format("remote: turn %s level %s arrived %s fired %s %s (%s) crates %d health %d", last.turn,
       tostring(last.level), tostring(last.arrived), tostring(last.fired), tostring(last.weapon), last.reason,
       last.crates or 0, last.health or 0))
@@ -6233,21 +6290,23 @@ do
     local n = e.ai and e.team and note(e.team)
     if n and n.persona == REMOTE.PERSONA then
       if e.pilot then
-        phone = e.team
+        mine[e.team] = true
         -- (a fallback turn is played by the game's own AI: nothing of the phone's is taken)
         if not e.fallback then cur.yours, cur.phase = true, "ordering" end
       elseif not e.fallback then
         others[e.team] = true
       end
     end
-    for turn in pairs(pending) do
-      local index = tonumber(turn:match(":(%d+)$"))
-      if index and index < e.index then pending[turn] = nil end
+    for _, box in pairs(pending) do
+      for turn in pairs(box) do
+        local index = tonumber(turn:match(":(%d+)$"))
+        if index and index < e.index then box[turn] = nil end
+      end
     end
     if not cur.yours then publishTurn() end     -- ours is told by REMOTE.begin, with the order that was waiting
   end)
 
-  local function reset() cur, last, pending, phone, others = nil, nil, {}, nil, {} end
+  local function reset() cur, last, results, pending, mine, noted, others = nil, nil, {}, {}, {}, {}, {} end
   U.on("melange.match.start", function()
     matches = matches + 1
     reset()
@@ -6801,7 +6860,7 @@ do
   -- One frame of mapping.
   function TERRAIN.step()
     frame = frame + 1
-    if not (wum.game and wum.game.landRay and REMOTE.team()) then return end
+    if not (wum.game and wum.game.landRay and REMOTE.any()) then return end
     if not grid then
       create()
       if not grid then return end

@@ -248,6 +248,134 @@ do
   end
 end
 
+-- several phone teams on this machine (section 15): who is who, whose turn, and nothing of one team's in another's turn
+local function seats(teams)
+  local g = match()
+  for _, k in ipairs(teams) do
+    g.mock.notes.mentat["team." .. k] = {persona = "companion", level = 1, seed = k}
+    if k ~= 2 then g.mock.worms[#g.mock.worms + 1] = {slot = k * 4, team = k, alive = true, health = 100, pos = vec(k * 50)} end
+  end
+  function g.play(index, team, how)          -- a phone team's turn, played to its end
+    local T = g.turn(index, team, {pilot = true})
+    g.R.begin(T)
+    if how then how(T) end
+    g.R.acting(T, 3)
+    T.governed, T.reason = 3, "ok"
+    g.R.finish(T)
+    return T
+  end
+  function g.phones() return table.concat(g.call("state").phones, " ") end
+  return g
+end
+do
+  -- one phone team: what an old helper reads is as it was
+  local g = match()
+  local s = g.call("state")
+  check(s.team == 2 and #s.phones == 1 and s.phones[1] == 2 and s.turnTeam == nil and s.results == nil, "one phone team")
+  g.turn(1, 0)
+  s = g.call("state")
+  check(s.team == 2 and s.turnTeam == 0 and not s.yours, "a person's turn: whose")
+  check(g.published("turn").team == 2 and g.published("turn").turnTeam == 0, "published too")
+  check(is(g.call("order", {turn = "next", team = 2, weapon = "kWeaponGrenade"}), true, "ok"), "named, though there is only one")
+  check(is(g.call("order", {turn = "next", weapon = "kWeaponGrenade"}), true, "duplicate"), "or not: the same order")
+  g.R.begin(g.turn(2, 2))
+  check(g.call("state").order.weapon == "kWeaponGrenade", "and kept")
+
+  -- no phone team known yet
+  g = match()
+  g.mock.notes.mentat = {}
+  s = g.call("state")
+  check(s.team == nil and #s.phones == 0, "none yet")
+  check(is(g.call("order", {turn = "next", team = 2, weapon = "kWeaponGrenade"}), false, "not_your_turn"), "a team that is none")
+  check(g.call("order", {turn = "next", weapon = "kWeaponGrenade"}).ok, "for whoever it will be")
+  g.R.begin(g.turn(1, 2))
+  check(g.call("state").order.weapon == "kWeaponGrenade", "the only one")
+  g = match()
+  g.mock.notes.mentat = {}
+  g.call("order", {turn = "next", weapon = "kWeaponGrenade"})
+  for _, k in ipairs{2, 3} do g.mock.notes.mentat["team." .. k] = {persona = "companion"} end
+  g.R.begin(g.turn(1, 2))
+  check(g.call("state").order == nil, "but nobody's when there are two")
+end
+do
+  -- two: the turns go round, person by person, with a computer's between
+  local g = seats{2, 3}
+  check(g.phones() == "2 3" and g.call("state").team == 2, "two phone teams: the first is next")
+  g.turn(1, 0)
+  check(is(g.call("order", {turn = "next", team = 3, weapon = "kWeaponGrenade", target = 0}), true, "ok"), "the second's next order")
+  check(is(g.call("order", {turn = "next", team = 2, weapon = "kWeaponBazooka", target = 12}), true, "ok"), "the first's, at the second")
+  check(is(g.call("order", {turn = "next", team = 3, weapon = "kWeaponBazooka", target = 12}), false, "bad_target"), "not at its own worm")
+  for _, bad in ipairs{0, 1, 5, 2.5, "3", -1, {}} do
+    check(is(g.call("order", {turn = "next", team = bad, weapon = "kWeaponGrenade"}), false, "not_your_turn"), "no phone team: " .. tostring(bad))
+  end
+  local first = g.play(2, 2, function(T)
+    local s = g.call("state")
+    check(s.team == 2 and s.turnTeam == 2 and s.yours and s.order.target == 12, "the first's own order")
+    check(g.published("turn").team == 2 and g.published("turn").turnTeam == 2, "its event")
+    check(is(g.call("order", {turn = T.key, team = 3, weapon = "kWeaponGrenade"}), false, "not_your_turn"), "another team in this turn")
+    check(is(g.call("order", {turn = T.key, team = 2, weapon = "kWeaponGrenade", target = 0}), true, "ok"), "this one")
+    check(g.call("order", {turn = "next", weapon = "kWeaponBazooka", target = 0}).ok, "next, unnamed: the team whose turn it is")
+    g.R.setOptions(T.key, {{name = "kWeaponGrenade", key = "Grenade", ammo = 2, targets = {0}}})
+    check(g.published("options").team == 2 and g.call("options", {turn = T.key}).team == 2, "the options say their team")
+    check(g.call("answer", {turn = T.key, level = 3}).ok, "its answer")
+  end)
+  local s = g.call("state")
+  check(s.result.team == 2 and #s.results == 1 and s.results[1].team == 2 and g.published("result").team == 2, "its result")
+  g.play(3, 3, function(T)
+    s = g.call("state")
+    check(s.team == 3 and s.worm == 12 and s.order.weapon == "kWeaponGrenade" and s.level == nil, "the second's own order")
+    check(is(g.call("answer", {turn = first.key, level = 6}), false, "stale_turn"), "no answer to the first's turn")
+    check(is(g.call("order", {turn = first.key, weapon = "kWeaponGrenade"}), false, "stale_turn"), "no order either")
+    check(#g.call("options", {turn = T.key}).weapons == 0 and g.R.scouted(T) == nil, "nothing of the first's options or shots")
+    check(g.R.stage(3).stage == "puzzle" and g.R.stage(2) == nil, "the PC screen tells of the second")
+    g.call("order", {turn = "next", team = 2, weapon = "kWeaponBazooka", target = 0})
+  end)
+  s = g.call("state")
+  check(s.result.team == 3 and #s.results == 2 and s.results[1].turn == first.key and s.results[2].team == 3, "both results, by slot")
+  g.turn(4, 0)
+  check(g.call("state").team == 2, "round to the first again")
+  g.play(5, 2, function() check(g.call("state").order.weapon == "kWeaponBazooka", "the first's was kept through the second's turn") end)
+  g.play(6, 3, function() check(g.call("state").order == nil, "an order is used once, by its own team") end)
+  g.mock.emit("melange.match.end", {})
+  check(g.call("state").results == nil, "the match's end forgets them")
+end
+do
+  -- a missed turn never hands an order on; a numbered one is for its team; many of one team's push out no other's
+  local g = seats{2, 3, 5}
+  check(g.phones() == "2 3 5", "three")
+  g.turn(1, 0)
+  g.call("order", {turn = "next", team = 2, weapon = "kWeaponGrenade"})
+  g.call("order", {turn = "0:9", team = 5, weapon = "kWeaponGrenade"})
+  for i = 10, 30 do g.call("order", {turn = "0:" .. i, team = 3, weapon = "kWeaponBazooka"}) end
+  g.turn(2, 2, {fallback = true})
+  check(g.call("state").team == 2 and not g.call("state").yours, "the game's own AI plays the first's turn")
+  g.play(3, 5, function() check(g.call("state").order == nil, "not the first's order") end)
+  g.play(9, 3, function() check(g.call("state").order == nil, "nor the third's, though it was that turn's number") end)
+  g.play(31, 2, function() check(g.call("state").order.weapon == "kWeaponGrenade", "it is still the first's") end)
+
+  -- a team dies: the list stays as it was (it says who plays what), and it is not waited for
+  g.turn(32, 2, {pilot = true})
+  for _, w in ipairs(g.mock.worms) do if w.team == 3 then w.alive = false end end
+  g.turn(33, 0)
+  check(g.phones() == "2 3 5" and g.call("state").team == 2, "dead, and still in the list")
+  g.turn(34, 4, {pilot = false})
+  check(g.call("state").team == 5 and g.call("state").turnTeam == 4, "the next by slot")
+  g.play(35, 2)
+  g.turn(36, 1)
+  check(g.call("state").team == 2, "from below")
+  g.mock.notes.mentat["team.3"] = nil             -- whatever the notes say of it then
+  check(g.phones() == "2 3 5", "also when nothing is noted of it any more")
+  for _, w in ipairs(g.mock.worms) do if w.team == 2 then w.alive = false end end
+  check(g.call("state").team == 5, "the one left")
+  for _, w in ipairs(g.mock.worms) do w.alive = false end
+  check(g.call("state").team == 2 and g.call("state").phones[3] == 5, "none left")
+
+  -- a team of another machine is not in the list
+  g = seats{2, 3}
+  g.turn(1, 3, {pilot = false})
+  check(g.phones() == "2", "another machine plays it")
+end
+
 -- orders with stops and move only: what is taken, what is refused
 do
   local g = match()

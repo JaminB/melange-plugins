@@ -21,6 +21,9 @@
 - Phone teams: a worm that gets stuck, lands wide of its mark or slides off its route finds another way from there, round what
   stopped it. It looks at the whole step and at where walking off a ledge would take it, so it no longer walks into a fall that hurts.
 - Phone teams: the badge over a phone's team reads "Phone".
+- Phone teams: up to four people at one PC, each with a phone of their own. `mod.mentat.state` lists the phone teams (`phones`), whose
+  turn it is (`turnTeam`) and each one's last result (`results`); results and events say their `team`, and an order for the `next`
+  turn may name its `team` and is never used by another.
 - Phone teams: below zero. An answer of level 0 (a chess move that threw the game away) has the worm walk nowhere and fire at
   its own feet: straight down, at the least power and the shortest fuse, with the ordered weapon if it can hurt it, else the panel's
   explosive that would hurt it most (dynamite is put down at its feet, and it does not run from it). With nothing that can, it
