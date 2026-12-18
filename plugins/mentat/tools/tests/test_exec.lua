@@ -803,6 +803,8 @@ do
   -- two phone teams take turns: each its own order, level, shot and result; a turn cut short leaves nothing to the next
   g = phone()
   g.mock.notes.mentat["team.3"] = {persona = "companion", level = 3, seed = 5}
+  g.options = {{name = "kWeaponBazooka", key = "Bazooka", ammo = -1, targets = {0, 8, 12}},
+    {name = "kWeaponGrenade", key = "Grenade", ammo = 2, targets = {0, 8, 12}}}
   local one, two = g.me, {slot = 12, team = 3, name = "Two", alive = true, health = 100, pos = {x = 0, y = 50, z = 0},
     vel = {x = 0, y = 0, z = 0}, yaw = 0, aim = 0, physicsState = 0}
   g.mock.worms[#g.mock.worms + 1] = two
