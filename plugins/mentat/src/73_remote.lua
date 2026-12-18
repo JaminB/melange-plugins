@@ -1,6 +1,6 @@
 -- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
 -- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
--- which fires nothing) and an answer
+-- which fires nothing; an attack may also name where to hide after the shot) and an answer
 -- (the level, 1 to 6, that governs how far it walks and how well it shoots; or 0, "below zero", for a chess move that threw
 -- the game away: the worm then walks nowhere and fires at its own feet). EXEC plays the turn.
 --
@@ -28,6 +28,30 @@ do
 
   -- How far a phone team's worm may walk: 250 units at level 1 to 1000 at level 6.
   function REMOTE.walkLimit(level) return 100 + 150 * level end
+
+  -- The walk limit of each level, 1 to 6, for the phone's map: rings round the worm. Units walked, so a straight line is the
+  -- most it can ever come to ("at best"): the ground's ups and downs and the way round take their share.
+  function REMOTE.reach()
+    local out = {}
+    for level = 1, LEVELS.COUNT do out[level] = REMOTE.walkLimit(level) end
+    return out
+  end
+
+  -- The families whose shell goes off once, where it lands or on its fuse: a ring of its blast on the map means something.
+  -- Not a gun, a blow, an airstrike, bomblets or a burst after the first: those have no one ring.
+  local ONE_BLAST = {parabolic = true, ["fuse/bounce"] = true, placed = true, homing = true}
+
+  -- The radius of an item's one blast (whole units), or nil when it has none of that kind. The game's own numbers, read as a
+  -- phone's order reads them (the item's own, with its hint).
+  function REMOTE.blast(name)
+    local k = KNOW.get(name)
+    if not k or k.layer == "unknown" then return nil end
+    local _, family = FAMILY.of(k)
+    if not ONE_BLAST[family] then return nil end
+    local W = PHYS.weapon(name, k.hint)
+    if not W or W.class ~= "payload" or W.bomblets or W.bursts or (W.damageRadius or 0) <= 0 then return nil end
+    return math.floor(W.damageRadius + 0.5)
+  end
 
   -- The player's stop, in ms of the turn left (half of a turn too short for that). The wait itself ends GRACE later.
   function REMOTE.stopAt(turnMs) return turnMs > 0 and turnMs < 2 * WAIT and turnMs // 2 or WAIT end
@@ -106,7 +130,7 @@ do
   local function point(d) return {d.x, d.y, d.z} end
   local function orderOut(o)
     if not o then return nil end
-    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target}
+    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target, hide = o.hide and point(o.hide) or nil}
     if o.stops then
       out.stops = {}
       for i, s in ipairs(o.stops) do out.stops[i] = point(s) end
@@ -200,6 +224,11 @@ do
       o.move = true
       return o
     end
+    -- "Then hide here": where the worm runs to after its shot. A move only has no shot, and keeps none (above).
+    if p.hide ~= nil then
+      o.hide = place(p.hide)
+      if not o.hide then return nil, "bad_target" end
+    end
     if p.weapon ~= nil then
       if type(p.weapon) ~= "string" or #p.weapon > 64 then return nil, "bad_weapon" end
       o.weapon = p.weapon
@@ -215,7 +244,8 @@ do
   local function samePlace(x, y) return x == y or (x and y and x.x == y.x and x.y == y.y and x.z == y.z) or false end
   local function same(a, b)
     local x, y = a.stops or {}, b.stops or {}
-    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest) then
+    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest)
+      or not samePlace(a.hide, b.hide) then
       return false
     end
     for i = 1, #x do
@@ -297,8 +327,10 @@ do
 
   local function optionsBody()
     -- finds: an attack order finds its shot by itself (73_seek.lua)
+    -- reach: each level's walk limit, for the rings round the worm on the phone's map. hide: an attack order may say where to
+    -- hide after the shot
     return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
-      searched = cur.searched or nil}
+      searched = cur.searched or nil, reach = REMOTE.reach(), hide = true}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -345,6 +377,8 @@ do
     if not (cur and cur.key == key and cur.yours) then return end
     if ready == nil then ready = true end
     local out, clear = {}, 0
+    cur.blasts = cur.blasts or {}           -- the weapons' blasts are read once a turn: false for one that has none
+    local blasts = cur.blasts
     for _, e in ipairs(list) do
       -- walk: the targets it can hit after a walk, as far as is known, and the level each asks for. none: those it cannot hit
       -- from anywhere. One in no list is not known: the search has not come to it, or did not find out
@@ -358,8 +392,10 @@ do
           elseif w == false and not store.here[key] then none[#none + 1] = slot end
         end
       end
+      if blasts[e.name] == nil then blasts[e.name] = REMOTE.blast(e.name) or false end
+      -- blast: the radius of its one blast, for the circle round the target on the phone's map
       out[#out + 1] = {id = e.name, name = title(e.key or e.name), ammo = e.ammo, targets = e.targets,
-        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none}
+        here = ready and (e.here or e.targets) or nil, walk = walk, walkLevel = levels, none = none, blast = blasts[e.name] or nil}
       if ready and #(e.here or e.targets) > 0 then clear = clear + 1 end
     end
     cur.options, cur.ready, cur.searched = out, ready, store and store.done or nil
@@ -421,6 +457,8 @@ do
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
       weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, or below zero)
+    if T.hide then last.hid = T.hid == true end
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil
       if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then

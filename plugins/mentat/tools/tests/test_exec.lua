@@ -751,6 +751,56 @@ do
   check(find(g, "fire") and find(g, "hold") and g.me.pos.x > 40 and g.me.pos.x <= 91,
     "the retreat stops short of the mine: " .. g.me.pos.x)
 
+  -- "then hide here": after the shot the worm runs to the point it was told, instead of a retreat of its own, and says it got there
+  local function hideTurn(order, plans)
+    g = phone()
+    if plans then g.plans = plans end
+    g.turn(3)
+    g.frame(60)
+    local turn = g.call("state", {}).turn
+    order.turn = turn
+    local reply = g.call("order", order)
+    g.call("answer", {turn = turn, level = order.level or 6})
+    return reply, turn
+  end
+  local reply = hideTurn({weapon = "kWeaponGrenade", target = 0, hide = {210, 50, 0}},
+    {function(o) return attack{item = o.force.weapon, target = {id = "w0", slot = 0}, retreat = {id = "r", kind = "walk", pos = {x = -90, y = 50, z = 0}}} end})
+  check(reply.ok and g.call("state", {}).order.hide[1] == 210, "hide: the order takes it, and the state says it")
+  g.frame(2000)
+  g.ok("hide")
+  local fired = find(g, "fire")
+  local walkedAfter = false
+  for _, c in ipairs(g.calls) do walkedAfter = walkedAfter or (fired and c.tick > fired.tick and c[1] == "hold") end
+  r = result(g)
+  check(fired and walkedAfter and math.abs(g.me.pos.x - 210) < 31 and r.hid == true and r.fired, "hide: it runs there after the shot, not to its own retreat: x "
+    .. g.me.pos.x .. " hid " .. tostring(r.hid))
+  check(g.route and g.route.stops[1].x == 210 and g.route.direct, "hide: by the phone's way, straight there")
+  -- a mine on the way: it stops short of it, as far as is safe, and says it did not get there
+  hideTurn({weapon = "kWeaponGrenade", target = 0, hide = {270, 50, 0}})
+  g.mines = {{pos = {x = 150, y = 50, z = 0}}}
+  g.frame(2000)
+  g.ok("hide by a mine")
+  r = result(g)
+  check(find(g, "fire") and g.me.pos.x < 120 and r.hid == false, "hide: short of the mine, and not there: x " .. g.me.pos.x .. " " .. tostring(r.hid))
+  -- the same order again is a duplicate; another hiding place is a new order
+  g = phone()
+  g.turn(3)
+  g.frame(60)
+  local turn = g.call("state", {}).turn
+  check(g.call("order", {turn = turn, weapon = "kWeaponGrenade", target = 0, hide = {90, 50, 0}}).code == "ok"
+    and g.call("order", {turn = turn, weapon = "kWeaponGrenade", target = 0, hide = {90, 50, 0}}).code == "duplicate"
+    and g.call("order", {turn = turn, weapon = "kWeaponGrenade", target = 0, hide = {120, 50, 0}}).code == "ok", "hide: part of the order")
+  check(g.call("order", {turn = turn, weapon = "kWeaponGrenade", target = 0, hide = {1, 2}}).code == "bad_target", "hide: a point or nothing")
+  -- a move only has no shot, and so no hiding place; nor has a turn below zero, which walks nowhere
+  reply = hideTurn({stops = {{150, 50, 0}}, fire = false, hide = {270, 50, 0}})
+  check(reply.ok and g.call("state", {}).order.hide == nil, "hide: a move only keeps none")
+  g.frame(2000)
+  check(result(g).hid == nil and result(g).move, "hide: and its result says nothing of it")
+  -- no order to hide: nothing said
+  hideTurn({weapon = "kWeaponGrenade", target = 0})
+  g.frame(1500)
+  check(result(g).fired and result(g).hid == nil, "hide: not asked, not said")
+
   -- a steep shore beside it: the first step of a retreat goes it knows not where, and two ticks of it can be a slide into the sea.
   -- It stays. Nor does a walk start there, and the shot is made from where it stands
   -- A plateau whose steep side begins a few steps off is no such shore: the walk sets out
@@ -1298,7 +1348,7 @@ do
 
   -- the ordered grenade, with a walk and a target asked for: none of it, but the grenade at its feet on a 1 s fuse
   key = zero({kWeaponBazooka = -1, kWeaponGrenade = 2, kWeaponHolyHandGrenade = 1})
-  check(g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0}).ok, "below zero: order")
+  check(g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0, hide = {270, 50, 0}}).ok, "below zero: order")
   local a0 = g.call("answer", {turn = key, level = 0})
   check(a0.ok and a0.code == "ok", "below zero: an answer of 0 is taken")
   check(g.call("answer", {turn = key, level = 0}).code == "duplicate", "below zero: and is the answer")
@@ -1310,6 +1360,7 @@ do
   check(a.pitch == -1.3 and a.yaw == 0 and find(g, "fire")[2].holdTicks == 2, "below zero: straight down, the least power, no error: "
     .. a.yaw .. " " .. a.pitch .. " " .. find(g, "fire")[2].holdTicks)
   r = result(g)
+  check(r.hid == nil, "below zero: it never hides, and says nothing of it")
   check(r.level == 0 and r.fired and r.weapon == "kWeaponGrenade" and r.reason == "self_destruct" and not r.arrived,
     "below zero: result " .. tostring(r.reason) .. " " .. tostring(r.level))
   check(logged(g, "below zero: worm fires kWeaponGrenade at its own feet"), "below zero: the log says so")

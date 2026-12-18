@@ -11,7 +11,7 @@
 --   EXEC.call, EXEC.take, EXEC.sleep, EXEC.wait, EXEC.me   what those are made of
 --
 -- T, the turn (a phone team's also: phone, key, arrived, want, fired, reason, move, stops (reached, by stop), haul, sabotage (level 0: it
--- fires at its own feet)): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
+-- fires at its own feet), hide and hid (where it was told to hide after the shot, and whether it got there)): index, team, worm, level, lv (its table), player (PERSONAS.player), spec (PLAN.decide's), plan, from (where its shot
 -- was solved), pace and hand (RAND sources: pauses, errors), start and first (ms of the play's start and of the first input), did
 -- (the inputs, for the log).
 do
@@ -341,7 +341,9 @@ do
     EXEC.call(T, "turn", "face", {yaw = EXEC.me(T).yaw + 0.05})
   end
 
+  local hide                       -- a phone's "then hide here", instead of a retreat of its own (with the phone's turn, below)
   local function run(T, retreat)
+    if T.hide then return hide(T) end
     if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
     if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
     local ok, why = EXEC.go(T, retreat, ms() + 12000)
@@ -691,6 +693,31 @@ do
     return not all and why or nil
   end
 
+  -- "Then hide here": after its shot the worm runs to the point its phone chose, by a phone's rules (no step into the water, no
+  -- drop that hurts, nowhere near a mine), as far as those and the retreat's clock allow. The way is the shared walking code's
+  -- (MOVE.tour, EXEC.go), planned at once, while the shell is still in the air: the retreat is short. It may walk the level's
+  -- whole walk again, but the game's retreat clock ends it long before that.
+  local HIDE_MS = 10000                   -- planned this far: the clock stops the worm where it has got to, on the way there
+  function hide(T)
+    local job = think(T, {run = REMOTE.route, stops = {T.hide}, budget = REMOTE.walkLimit(T.level), maxMs = HIDE_MS, direct = true,
+      ban = T.banned, blocked = T.blocked})
+    if not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    while not job.done do frame() end
+    if not job.plan then U.log("warn", "remote: the way to the hiding place was not found (the search failed)") end
+    T.careful = true
+    for _, st in ipairs(job.plan or {}) do
+      local ok, why = EXEC.go(T, st, ms() + 12000)
+      if not ok then
+        T.did[#T.did + 1] = "hide: " .. tostring(why)
+        break
+      end
+    end
+    T.careful = false
+    local me = EXEC.me(T).pos
+    T.hid = flat(me, T.hide) <= ARRIVED and math.abs(me.y - T.hide.y) <= ARRIVED_UP
+    U.log("info", string.format("remote: turn %s hid %s, %.0f units from the place", T.key, tostring(T.hid), flat(me, T.hide)))
+  end
+
   -- ------------------------------------------------------------ below zero (level 0): the worm fires at its own feet
   -- The families whose shells go off where they land or on their fuse: a rocket fired into the ground, a grenade dropped, a
   -- stick of dynamite put down at its feet (a sentry gun is placed too, but it is no payload).
@@ -822,6 +849,7 @@ do
     end
     MOVE.jumps = EXEC.jumps
     T.arrived, T.move = true, order and order.move or false
+    if order and order.hide and not order.move then T.hide, T.hid = order.hide, false end   -- (never below zero: above)
     local walkWhy
     T.banned, T.blocked = {}, {}         -- moves and places a walk of this turn failed at
     -- an order to move to where the worm stands is one to stay there
