@@ -1727,7 +1727,10 @@ do
     return W
   end
 
-  function PHYS.weapon(name, hint)
+  -- base: the container a clone was made from. A field the clone does not give is read from it, so a clone of the bat (the Grave
+  -- Spade) is a melee weapon even where its own container does not list the accuracy meter (gt-offline-bench O5/O8: no clone and
+  -- no melee item was ever a candidate).
+  function PHYS.weapon(name, hint, base)
     local function getter(n)
       local h = wum.game.weapon(n)
       return h and function(f)
@@ -1737,6 +1740,15 @@ do
     end
     local g = getter(name)
     if not g then return nil, "unknown weapon" end
+    local b = base and base ~= name and getter(base)
+    if b then
+      local own = g
+      g = function(f)
+        local x = own(f)
+        if x == nil then return b(f) end
+        return x
+      end
+    end
     return PHYS.describe(name, g, hint, getter)
   end
 end
@@ -3448,6 +3460,12 @@ do
     local o = allowances(world, lv)
     o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 900
     local R = NAV.reach(g, start, o, world.pause)
+    -- Sandtide: how many nodes above the line this turn's walk reaches (logged with the decision; the offline bench reads it)
+    if world.line then
+      local n = 0
+      for _, node in ipairs(R.order) do if g.nodes[node][2] >= world.line then n = n + 1 end end
+      MOVE.safeReach = {n = n, here = g.nodes[start][2] >= world.line, line = world.line, clock = world.clock}
+    end
     local used, low = {[start] = true}, {}
     -- Sandtide: a route ends above the line. A node under it is kept for last, when no other place is to be had.
     local function add(node, crate, anyway)
@@ -4039,11 +4057,14 @@ do
     mine = 8, mineRange = 60,
     edge = 10,            -- the sea all round
     line = 40,            -- under Sandtide's line at the turn's end
+    lineTop = 6, lineGod = 12,   -- times that, for CPU5 and for God
     walk = 1 / 3000,      -- a point per 3 s of walking
     moveFirst = 0.25,     -- a point per point of weights.moveIfNotMoved, for any place but here (calibrated: stock's S2 move share)
     clock = 1 / 1000,     -- per ms of walking, when Sandtide's clock is nearly out
     drum = {damage = 40, damageRadius = 70, impulse = 0.15, impulseRadius = 90, impulseOffset = 0},   -- a guess, not measured
-    persona = 0.25,       -- the most a persona changes an effect's value, up or down
+    persona = 0.5,        -- the most a persona changes an effect's value, up or down (gt-offline-bench O8: at a quarter no pair of 8 personas
+                          -- differed over 100 turns each, the strike items won every plan; neutral has no style and is not touched)
+    personaGain = 2,      -- the liking's terms are this many times their face value
   }
   SCORE.C = C
 
@@ -4053,7 +4074,7 @@ do
   -- The cost of an ally's health: the level's weight, moved by loyalty, never under 1.5.
   function SCORE.ally(ctx) return math.max(1.5, ctx.lv.weights.ally * (1 + lean(ctx, "loyalty"))) end
 
-  -- A persona's liking for an effect, 0.75 .. 1.25. f: what the plan is like (SCORE.effect).
+  -- A persona's liking for an effect, 0.5 .. 1.5. f: what the plan is like (SCORE.effect).
   function SCORE.liking(ctx, item, f)
     if not ctx.style then return 1 end
     local x = 0
@@ -4070,7 +4091,7 @@ do
     if f.far then x = x + lean(ctx, "patience") * 0.3 - lean(ctx, "aggression") * 0.2 end
     if (f.drown or 0) > 0.5 or (f.hurt or 0) > 1 then x = x + lean(ctx, "showmanship") * 0.2 end
     if f.revenge then x = x + ctx.style.vengeance * 0.2 end
-    return clamp(1 + x, 1 - C.persona, 1 + C.persona)
+    return clamp(1 + x * C.personaGain, 1 - C.persona, 1 + C.persona)
   end
 
   -- What rows do: the score, what the plan is like, and the gain and harm in it. guess: a drowning no one has flown yet counts
@@ -4224,7 +4245,11 @@ do
       s = s + (j and lv.movement.hopJump or 0) + (f and lv.movement.hopFlip or 0)
     end
     local m = lv.awareness.mechanics
-    if world.line and stance.pos.y < world.line then s = s - C.line * m end
+    if world.line and stance.pos.y < world.line then
+      -- CPU5 and God (mechanics 1) weigh the line like a kill, God twice that: at 40 a plan worth 150 or more won over it and CPU5
+      -- ended under the line on 38 % of the turns that had a way above it, God on 19 % (gt-offline-bench O6: 80 % and 95 % are asked)
+      s = s - C.line * m * (m >= 1 and (lv.search.threatCheck and C.lineGod or C.lineTop) or 1)
+    end
     if world.clock and world.clock < 30000 then s = s - stance.ms * C.clock * m end
     return s
   end
@@ -4294,7 +4319,7 @@ do
       local model, family = FAMILY.of(k)
       if n ~= 0 and model and not k.taken and k.layer ~= "unknown" and wanted(ctx.force, k) then
         local own = not k.clone or aw.derived or (k.hint and aw.hints)
-        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
+        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil, own and k.clone and k.base or nil)
         if W then
           local prior = (lv.prior.item[k.share] or 1) * (lv.prior.family[k.family] or 1)
           local item = {k = k, name = name, W = W, model = model, family = family, index = #out + 1}
@@ -4696,6 +4721,21 @@ do
     return pick, pick == best and "best" or "style"
   end
 
+  -- The execution: an item that kills once a team and a worm in its reach (the Grave Spade) is taken where the level knows the
+  -- mechanic well enough. The chance is the level's mechanics share squared: CPU1 6 %, CPU2 19 %, CPU3 39 %, CPU4 66 %, CPU5
+  -- and God every time (gt-offline-bench O5: at 28 prepared chances CPU5 took 2, the stock-fitted softmax did not know a
+  -- once-only kill is worth more than its damage). Returns the candidate, or nil.
+  function PLAN.execution(lv, list, seed)
+    if not lv.awareness.hints then return nil end
+    for _, c in ipairs(list) do
+      if c.kind == "attack" and c.item and c.item.execute and c.score > 0 then
+        if RAND.new(RAND.seed(seed or 0, "execution"))() < lv.awareness.mechanics ^ 2 then return c end
+        return nil
+      end
+    end
+    return nil
+  end
+
   -- God's look one turn ahead: what an enemy's plain shell could do to this worm at a spot, in points.
   local function threat(ctx, pos, dead)
     local world, W, x, n = ctx.world, ctx.shell, 0, 0
@@ -4838,7 +4878,8 @@ do
     stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
-    local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
+    local c, why = PLAN.execution(lv, list, o.seed), "execution"
+    if not c then c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0)) end
     local plan
     if c then
       plan = {kind = c.kind, stance = c.stance, score = c.score, value = c.value, why = why}
@@ -7011,6 +7052,11 @@ do
       U.log("info", string.format("candidate %d: %s at %s from %s, score %.2f, value %.2f", i, tostring(c.item), tostring(c.target),
         tostring(c.stance), c.score or 0, c.value or 0))
     end
+    if MOVE.safeReach then
+      local r = MOVE.safeReach
+      U.log("info", string.format("safe: turn %d team %d reach %d here %s line %.1f clock %s", T.index, T.team, r.n, tostring(r.here), r.line, tostring(r.clock)))
+      MOVE.safeReach = nil
+    end
     if plan.dump then U.log("info", "dump: " .. wum.json.encode({turn = T.index, team = T.team, level = T.level, tau = T.lv.choice.temperature,
       cand = plan.dump, prior = plan.dumpPrior, base = EXEC.shadowBase, picked = plan.item, pickedTarget = plan.target and (plan.target.slot or plan.target.id), why = plan.why})) end
     if plan.rows then
@@ -7321,6 +7367,51 @@ do
     if plan.try then KNOW.markTried(plan.item) end
     run(T, retreat)
     return true
+  end
+
+  -- ------------------------------------------------------------ Sandtide: tearing a cursed tail off
+  -- A cursed worm is anchored for the match unless it breaks out: on its own turn JUMP opens a window (200 ticks), the aim picks
+  -- a technique (every band tears the same: the worm walks again at a share of its speed, for half its health), and JUMP again,
+  -- at least 25 ticks after the first, tears. The mechanic's hint (sandtide.breakout) is the plugin's own; this follows it. The
+  -- turn ends at once, so success is the turn's end (OVER).
+  EXEC.BREAK = {minHealth = 30,      -- it loses half: a worm that would be left with less than 15 stays as it is
+    shotWorth = 60,                  -- a plan worth more than this (a kill) is played first
+    minLevel = 3,                    -- CPU1 and CPU2 never think of it
+    waitMs = 700, pitch = 0}         -- the gap between the presses (the hint's minimum is 500 ms), and the aim of the Rend band
+
+  -- Whether this worm is to break out now: true, or false and why.
+  function EXEC.wantsBreakOut(T, plan)
+    local B = EXEC.BREAK
+    local me = EXEC.me(T)
+    if not me.anchored then return false, "free" end
+    if not KNOW.fact("sandtide.line") then return false, "no sandtide" end
+    if T.level < B.minLevel then return false, "level" end
+    if (me.health or 0) < B.minHealth then return false, "weak" end
+    if plan and plan.kind == "attack" and (plan.score or 0) >= B.shotWorth then return false, "shot first" end
+    return true
+  end
+
+  -- Presses JUMP, aims into the Rend band, presses JUMP again. True when the press was made (the turn then ends by itself);
+  -- nil, why when the worm had to give it up.
+  function EXEC.breakOut(T)
+    local B = EXEC.BREAK
+    local me = EXEC.me(T)
+    U.log("info", string.format("break-out: turn %d team %d worm %d level %d health %s: opening the window", T.index, T.team, T.worm,
+      T.level, tostring(me.health)))
+    local ok, why = EXEC.call(T, "break-out jump", "hold", {"Jump"}, 3)
+    if not ok then return nil, why end
+    EXEC.sleep(B.waitMs)
+    me = EXEC.me(T)
+    if not me.anchored then return nil, "free" end
+    if me.aim and (me.aim > math.rad(10) or me.aim < math.rad(-25)) then
+      ok, why = EXEC.call(T, "break-out aim", "aim", {yaw = me.yaw, pitch = B.pitch, tol = 0.01})
+      if not ok then return nil, why end
+      EXEC.sleep(200)
+    end
+    ok, why = EXEC.call(T, "break-out jump again", "hold", {"Jump"}, 3)
+    if not ok then return nil, why end
+    EXEC.wait(4000, function() return false end)     -- the turn ends under the press (OVER); this is the wait for it
+    return nil, "no break"
   end
 
   -- What the plan is made from: the roster's facts (the sim notes them a tick after the turn's start) and the test switches.
@@ -7784,6 +7875,13 @@ do
       plan = planned(T, think(T))
     end
     T.over = THINK.waited(job, T.wait + T.start - job.t0)
+    local want, whyNot = EXEC.wantsBreakOut(T, plan)
+    if want then
+      local _, why = EXEC.breakOut(T)
+      U.log("info", "break-out: not done: " .. tostring(why))
+    elseif whyNot ~= "free" and whyNot ~= "no sandtide" then
+      U.log("info", "break-out: not tried: " .. tostring(whyNot))
+    end
     for try = 1, 4 do
       tell(T, plan)
       local done, why = follow(T, plan)
@@ -9750,13 +9848,16 @@ end
 -- ROUTE: going to a stance. EXEC.go follows the stance's path of the nav graph by wum.pilot holds, a step at a time, and looks at
 -- where the worm is after every one (pure pursuit): walks, drops off an edge, forward jumps and backflips, then the crate the
 -- stance is for. What a level may do is checked here again (H1: no forward jump at CPU 1, backflips only at CPU 4 and up), and a
--- worm that is about to take a fall that hurts, or to leave the land, stops, when its level takes no such risk.
+-- worm that is about to take a fall that hurts, or to leave the land, stops, when its level takes no such risk. The sea always
+-- stops it: the whole step is looked at, a slope that slides into the sea is not stepped on, a look the game does not answer is no
+-- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
---   T.careful                     a phone's walk: at any level no step or hop that hurts, and none towards a landmine ("mine")
+--   T.careful                     a phone's walk: at any level no step or hop that hurts, none towards a landmine ("mine"), none
+--                                 that leads far below its way, and with the camera unknown a look all round
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
 --
 -- The model (re-nav, docs/re/hands-nav.md): a worm walks 1.225 units a tick; a forward jump leaves 15 ticks after the press at
@@ -9790,34 +9891,10 @@ do
     return EXEC.fallDamage(-math.sqrt(-2 * G * h), ratio)
   end
 
-  -- The height of the ground under a point; nil when there is none (the sea, a pit). Unknown (no look) reads as "here".
-  local function ground(x, y, z)
-    local ray = wum.game.landRay
-    if not ray then return y end
-    local t, a = ray(x, y + 25, z, x, y - 600, z)
-    if t == nil then
-      if a == nil then return nil end         -- no land below at all
-      return y                                -- no answer now
-    end
-    return y + 25 - t * 625
-  end
-
-  -- Looks ahead along a heading: how far the worm would fall, or "sea"; nil when the ground is safe.
-  local function dangerAhead(T, w, heading, len)
-    local water = (wum.game.match() or {}).waterLevel or -1e9
-    local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
-    local gy = ground(x, w.pos.y, z)
-    if not gy or gy < water + 4 then return "sea" end
-    local h = w.pos.y - gy
-    local ratio = 100
-    if h > 0 and EXEC.dropDamage(h, ratio) > 0 then return "fall", EXEC.dropDamage(h, ratio) end
-    return nil
-  end
-
-  -- A phone's worm looks harder (T.careful): the whole step, what lies to either side of it (the camera's heading is only known to
-  -- some degrees) and, over an edge, the flight: a worm that walks off one keeps its speed, and comes down well beyond it.
   local WALK_V = SPEED / 20        -- units per ms
-  local function depth(x, y, z)    -- how far down the ground is; math.huge: none; nil: the game gave no answer for a while
+  -- How far down the ground is under a point: math.huge when there is none (the sea, a pit); nil when the game gave no answer for
+  -- a while (a look it refuses over its budget is asked again at the next frame). With no landRay at all, 0.
+  local function depth(x, y, z)
     local ray = wum.game.landRay
     if not ray then return 0 end
     for _ = 1, 25 do
@@ -9827,59 +9904,119 @@ do
       EXEC.frame()
     end
   end
-  -- low: below that the worm has left its way, though the fall costs nothing (a cliff of 140 units does not hurt); nil: no matter
-  local function perilAt(w, heading, len, water, low)
+  -- What lies `len` units along a heading: its depth below the worm (third result), or "sea", "fall" (and its damage: a drop that
+  -- hurts), "unsure" (no answer: never read as safe).
+  local function perilAt(w, heading, len, water)
     local x, z = w.pos.x + math.sin(heading) * len, w.pos.z + math.cos(heading) * len
     local h = depth(x, w.pos.y, z)
-    if not h then return "fall" end
+    if not h then return "unsure" end
     if w.pos.y - h < water + 4 then return "sea" end
     if EXEC.dropDamage(h) > 0 then return "fall", EXEC.dropDamage(h) end
-    if low and w.pos.y - h < low then return "fall" end
-    if h > 20 and wum.game.sweep then
-      local hit = wum.game.sweep({x = x, y = w.pos.y, z = z}, {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V},
-        {x = 0, y = G, z = 0}, 4000)
-      if not hit or hit.y < water + 4 then return "sea" end
-      local dmg = EXEC.fallDamage(G * hit.t)
-      if dmg > 0 then return "fall", dmg end
-      if low and hit.y < low then return "fall" end
+    return nil, nil, h
+  end
+  -- A worm that steps off a ledge keeps its walking speed in the air, and comes down well beyond the edge (a ledge of 18 units: some
+  -- 20 units on, over a cliff behind it). Where the flight from `len` units along (the ground there `d` below the worm) comes down:
+  -- "sea", "fall" (and its damage) or nil. The game's own sweep follows it; without one nothing is said.
+  local function leavesLand(w, heading, len, d, water)
+    local sweep = wum.game.sweep
+    if not sweep then return nil end
+    local p = {x = w.pos.x + math.sin(heading) * len, y = w.pos.y - d + 1, z = w.pos.z + math.cos(heading) * len}
+    local v = {x = math.sin(heading) * WALK_V, y = 0, z = math.cos(heading) * WALK_V}
+    for _ = 1, 25 do
+      local hit, why = sweep(p, v, {x = 0, y = G, z = 0})
+      if hit then
+        if hit.y < water + 4 then return "sea" end
+        local dmg = EXEC.fallDamage(G * hit.t)
+        if dmg > 0 then return "fall", dmg end
+        return nil, nil, hit                    -- (where it comes down: a careful worm looks how far below its way)
+      end
+      if not why then return "sea" end          -- no land before the path falls to the sea
+      EXEC.frame()
     end
+    return "unsure"
   end
   -- Whether a worm that sets foot `foot` units that way slides down a steep shore into the sea: steep there already, and all the
   -- way down. (A cliff some steps further on is no reason not to set out.)
   local function slides(w, heading, water, foot)
     for _, len in ipairs{foot, 10, 20, 30, 45} do
       local h = depth(w.pos.x + math.sin(heading) * len, w.pos.y, w.pos.z + math.cos(heading) * len)
-      if not h or w.pos.y - h < water + 4 then return true end
+      if not h then return "unsure" end
+      if w.pos.y - h < water + 4 then return "sea" end
       if h < 0.8 * len then return false end
     end
     return false
+  end
+  -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP. The whole step is looked at (its middle too), and
+  -- the slope beyond it. A look that is not answered is no "safe".
+  local function walkStep(T, w, heading, ticks)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    local bad, dmg
+    local function ahead(n)
+      local len = n * SPEED + 4
+      local m = math.ceil(len / 6)                      -- a look every 6 units or so, the end of the step last
+      local before = 0                                  -- how far down the ground was at the look before
+      bad, dmg = nil, nil
+      for k = 1, m do
+        local h
+        bad, dmg, h = perilAt(w, heading, len * k / m, water)
+        if bad then break end
+        if h - before > 6 then                          -- an edge between the two looks: the worm goes on in the air
+          bad, dmg = leavesLand(w, heading, len * (k - 0.5) / m, before, water)
+          if bad then break end
+        end
+        before = h
+      end
+      if not bad then bad = slides(w, heading, water, n * SPEED + 1) or nil end
+      return bad
+    end
+    if ahead(ticks) and ticks > 5 then ticks = 5 bad, dmg = nil, nil ahead(ticks) end     -- a shorter step may still be safe
+    if bad then return nil, bad, dmg end
+    return ticks
+  end
+
+  -- A phone's worm looks harder (T.careful), on top of walkStep: what lies to either side of the step (the camera's heading is only
+  -- known to some degrees), no way down far below its way (`low`: a cliff of 140 units does not hurt, but leaves the way), and with
+  -- the camera unknown, all round it.
+  -- What lies `len` units along a heading for a careful worm: perilAt's answer, or "fall" when the ground there, or where a walk
+  -- off the edge there comes down, is below `low` (nil: no matter).
+  local function carefulAt(w, heading, len, water, low)
+    local bad, dmg, h = perilAt(w, heading, len, water)
+    if bad then return bad, dmg end
+    if low and w.pos.y - h < low then return "fall" end
+    if h > 20 then
+      local hit
+      bad, dmg, hit = leavesLand(w, heading, len, 0, water)
+      if bad then return bad, dmg end
+      if low and hit and hit.y < low then return "fall" end
+    end
   end
   -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP.
   local function carefulStep(T, w, heading, ticks, low)
     local water = (wum.game.match() or {}).waterLevel or -1e9
     if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
       for k = 0, 7 do
-        if slides(w, k * math.pi / 4, water, 4) then return nil, "sea" end
+        local s = slides(w, k * math.pi / 4, water, 4)
+        if s then return nil, s end
       end
       for k = 0, 7 do
-        local bad, dmg = perilAt(w, k * math.pi / 4, 9, water, low)
+        local bad, dmg = carefulAt(w, k * math.pi / 4, 9, water, low)
         if bad and phase() == "retreat" then return nil, bad, dmg end      -- no need to go anywhere: it stays
         if bad then return 2 end
       end
       return ticks
     end
-    local function ahead(n, off) return perilAt(w, heading + off, n * SPEED + 4, water, low) end
-    if ticks > 5 then
-      local ok = not ahead(ticks, 0) and not ahead(ticks // 2, 0) and not ahead(ticks, 0.35) and not ahead(ticks, -0.35)
-      if ok then return ticks end
-      ticks = 5
+    local n, bad, dmg = walkStep(T, w, heading, ticks)
+    if not n then return nil, bad, dmg end
+    local function ahead(m, off) return carefulAt(w, heading + off, m * SPEED + 4, water, low) end
+    if n > 5 then
+      if not ahead(n, 0) and not ahead(n // 2, 0) and not ahead(n, 0.35) and not ahead(n, -0.35) then return n end
+      n, bad, dmg = walkStep(T, w, heading, 5)
+      if not n then return nil, bad, dmg end
     end
-    local bad, dmg = ahead(ticks, 0)
-    if not bad and slides(w, heading, water, ticks * SPEED + 1) then bad = "sea" end
+    bad, dmg = ahead(n, 0)
     if bad then return nil, bad, dmg end
-    return ticks
+    return n
   end
-
   -- Whether going from `from` to `to` closes in on a landmine.
   local function mined(from, to)
     for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
@@ -9938,19 +10075,18 @@ do
       k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
-    local bad, dmg
+    local n, bad, dmg
     if T.careful then
-      local n
       n, bad, dmg = carefulStep(T, w, heading, ticks, y and math.min(y, w.pos.y) - 30)
-      ticks = n or ticks
       w = EXEC.me(T)
     else
-      bad, dmg = dangerAhead(T, w, heading, ticks * SPEED + 4)
+      n, bad, dmg = walkStep(T, w, heading, ticks)
     end
+    ticks = n or ticks
     if bad then
-      if bad == "sea" or T.careful or T.lv.movement.fallRisk <= 0 then
+      if bad ~= "fall" or T.careful or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
-        return nil, bad == "sea" and "sea" or "fall"
+        return nil, bad == "sea" and "sea" or bad == "unsure" and "look" or "fall"
       end
     end
     local reach = ticks * SPEED + 4
@@ -10019,7 +10155,7 @@ do
       if not T.forceArc then          -- (a test can ask for the hop anyway, to see where it really goes)
         if not land then return false, "arc" end
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
-        if T.careful and not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
+        if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
         if T.careful and mined(w.pos, land) then return false, "mine" end
       end

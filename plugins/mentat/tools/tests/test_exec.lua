@@ -462,6 +462,100 @@ do
     g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = function(g) g.wum.game.landRay = function() return nil end end})
     check(g.me.pos.x < 4 and not find(g, "hold"), "level " .. lv .. " does not walk into the sea: x " .. g.me.pos.x)
   end
+  -- the same, whatever the land beneath is (y at x): land at 50 here, the sea at 0
+  local function shape(fn)
+    return function(g)
+      g.wum.game.match = function() return {turnMs = 30000, turnMsLeft = 25000, waterLevel = 0} end
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+        local gy = fn(x0, z0)
+        if gy == nil then return nil end
+        return (y0 - gy) / (y0 - y1), 0, 1, 0
+      end
+    end
+  end
+  -- a look the game does not answer is not "safe": a refusal is asked again, and when none comes the worm stays
+  for _, lv in ipairs{1, 3, 6} do
+    local asked = 0
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = function(g)
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1) asked = asked + 1 return nil, "budget" end
+    end})
+    check(g.me.pos.x < 4 and not find(g, "hold") and asked > 20, "level " .. lv .. " takes no step on no answer: x " .. g.me.pos.x .. " asked " .. asked)
+    check(find(g, "fire"), "and still shoots from there")
+    local n = 0
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = function(g)
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+        n = n + 1
+        if n % 4 ~= 0 then return nil, "budget" end
+        return (y0 - 50) / (y0 - y1), 0, 1, 0
+      end
+    end})
+    g.ok("refusals")
+    check(g.me.pos.x > 100, "level " .. lv .. " asks again and goes on: x " .. g.me.pos.x)
+  end
+  -- sea between here and the end of a step, though the end is land
+  for _, lv in ipairs{1, 3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = shape(function(x) if x > 14 and x < 22 then return nil end return 50 end)})
+    check(g.me.pos.x < 14, "level " .. lv .. " does not step over a gap of sea: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = shape(function(x) return 50 end)})
+    check(g.me.pos.x > 100, "level " .. lv .. " walks on dry land: x " .. g.me.pos.x)
+  end
+  -- a steep shore that slides into the sea (every look shows land), and a gentle one that does not
+  for _, lv in ipairs{1, 3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = shape(function(x) return x > 3 and 50 - 1.5 * (x - 3) or 50 end)})
+    check(g.me.pos.x < 6, "level " .. lv .. " takes no step onto a slide into the sea: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = shape(function(x) return x > 3 and 50 - 0.3 * (x - 3) or 50 end)})
+    check(g.me.pos.x > 100, "level " .. lv .. " walks a gentle slope: x " .. g.me.pos.x)
+  end
+  -- a low ledge (18 units down: no harm) with a cliff behind it: a worm that steps off the ledge goes on in the air at its walking
+  -- speed and comes down beyond the cliff's edge; the game's sweep is what says where. Ground by x: 50 at x < 2, 32 up to x 20,
+  -- then `bottom`; water at `water`.
+  local function cliff(bottom, water)
+    return function(g)
+      local function ground(x) return x < 2 and 50 or x < 20 and 32 or bottom end
+      g.wum.game.match = function() return {turnMs = 30000, turnMsLeft = 25000, waterLevel = water} end
+      g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
+        local gy = ground(x0)
+        if gy < y1 then return nil end
+        return (y0 - gy) / (y0 - y1), 0, 1, 0
+      end
+      g.wum.game.sweep = function(p, v, a)
+        for t = 0, 8000, 5 do
+          local x, y = p.x + v.x * t, p.y + v.y * t + a.y * t * t / 2
+          if y < ground(x) then return {t = t, x = x, y = ground(x), z = p.z + v.z * t} end
+        end
+        return nil
+      end
+    end
+  end
+  -- (fallRisk is 0 at level 4 and up: nothing that hurts; at 3 and below the fall is the level's own risk, but the sea is never)
+  g = route(6, {"walk", "walk", "walk"}, nodes, {setup = cliff(-240, -400)})
+  check(g.me.pos.x < 8, "God does not step off a ledge into a flight over a cliff: x " .. g.me.pos.x)
+  g = route(3, {"walk", "walk", "walk"}, nodes, {setup = cliff(-240, -400)})
+  check(g.me.pos.x > 100, "CPU 3 takes a fall that hurts: x " .. g.me.pos.x)
+  for _, lv in ipairs{3, 6} do
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = cliff(-300, -200)})
+    check(g.me.pos.x < 8, "level " .. lv .. " does not step off a ledge into a flight that ends in the sea: x " .. g.me.pos.x)
+    g = route(lv, {"walk", "walk", "walk"}, nodes, {setup = cliff(0, -200)})
+    check(g.me.pos.x > 100, "level " .. lv .. " goes on over a drop that does not hurt: x " .. g.me.pos.x)
+  end
+  -- a ledge: a jump whose side arcs meet the lip is not tried; one that has the room is
+  local function ledge(narrow)
+    return function(g)
+      g.wum.game.sweep = function(p, v, a, maxMs)
+        local n = math.sqrt(v.x * v.x + v.z * v.z)
+        local reach = (narrow and math.abs(p.z) > 3) and 20 or 80
+        return {x = p.x + v.x / n * reach, y = reach == 80 and 75 or 50, z = p.z + v.z / n * reach, t = 1000}
+      end
+    end
+  end
+  local up = {{30, 50, 0}, {110, 75, 0}, {140, 75, 0}, {0, 50, 0}}
+  for _, lv in ipairs{3, 6} do
+    g = route(lv, {"walk", "jump", "walk"}, up, {setup = ledge(true)})
+    check((g.jumps or 0) == 0, "level " .. lv .. " does not try a jump its width does not fit ")
+    check(find(g, "fire"), "and shoots all the same")
+    g = route(lv, {"walk", "jump", "walk"}, up, {setup = ledge(false)})
+    check(g.jumps == 1, "level " .. lv .. " jumps where it fits")
+  end
   -- a drop of 300 units: God stops before it, CPU 3 takes it
   local function pit(g)
     g.wum.game.landRay = function(x0, y0, z0, x1, y1, z1)
@@ -592,27 +686,27 @@ do
     check(not free[n], n .. " has a model")
   end
   local used = {}
-  for i = 1, 52 do
+  for i = 1, 26 do            -- (every level four times; each search is a third of a second)
     for _, it in ipairs(mine) do
-      local w = PW.world(i)
-      for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
-      w.flightOff = true      -- the search for a flight spends the shots' work: of 6000 it can leave nothing to force with
-      local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000,
-        force = {weapon = it, stance = "here"}}) end)
-      if it ~= "kUtilitySkipGo" then check(p.kind == "attack" and p.item == it, "forced " .. it .. " in world " .. i .. ": " .. ns.PLAN.text(p)) end
+      if it ~= "kUtilitySkipGo" then
+        local w = PW.world(i, nil, nil, true)
+        for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
+        local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000,
+          force = {weapon = it, stance = "here"}}) end)
+        check(p.kind == "attack" and p.item == it, "forced " .. it .. " in world " .. i .. ": " .. ns.PLAN.text(p))
+      end
     end
   end
   -- unforced, Surrender only when the side cannot win
   local never = 0
   for i = 1, 52 do
-    local w = PW.world(i)
+    local w = PW.world(i, nil, nil, true)
     for k in pairs(ns.KNOW.STOCK) do w.ammo[k] = 5 end
-    w.flightOff = true
     local p = PW.run(function() return ns.PLAN.decide(w, {level = PW.level(i), persona = "neutral", seed = i, work = 6000}) end)
     if p.item == "kUtilitySurrender" then never = never + 1 end
   end
   check(never == 0, "no surrender in a fair fight: " .. never)
-  local w = PW.world(1)
+  local w = PW.world(1, nil, nil, true)
   check(not ns.UTIL.hopeless(w), "a fair fight is not hopeless")
   for _, r in ipairs(w.worms) do r.health = r.side == w.side and 10 or 100 end
   check(ns.UTIL.hopeless(w), "a side of dying worms against full ones is")
@@ -621,12 +715,11 @@ do
   for _, r in ipairs(w.worms) do r.health = r.side == w.side and 10 or 100 end
   w.me.health = 60
   check(not ns.UTIL.hopeless(w), "nor with one worm that stands")
-  local p = PW.run(function() return ns.PLAN.decide(PW.world(1), {level = 3, persona = "neutral", seed = 1, work = 6000}) end)
-  local hw = PW.world(1)
+  local p = PW.run(function() return ns.PLAN.decide(PW.world(1, nil, nil, true), {level = 3, persona = "neutral", seed = 1, work = 6000}) end)
+  local hw = PW.world(1, nil, nil, true)
   for k in pairs(ns.KNOW.STOCK) do hw.ammo[k] = 5 end
   for _, r in ipairs(hw.worms) do r.health = r.side == hw.side and 10 or 100 end
   hw.ammo.kUtilitySkipGo = 0
-  hw.flightOff = true
   p = PW.run(function() return ns.PLAN.decide(hw, {level = 3, persona = "neutral", seed = 1, work = 9000, force = {ban = {}}}) end)
   check(p.kind ~= nil, "a hopeless world is planned")
 end
@@ -1160,7 +1253,7 @@ do
       return h and (y - h) / (y - y2) or nil
     end
     g.wum.game.sweep = function(p, v, a, maxMs)
-      for t = 0, maxMs, 10 do
+      for t = 0, maxMs or 4000, 10 do         -- (the game's own sweep has a limit of its own)
         local x, y = p.x + v.x * t, p.y + v.y * t + a.y * t * t / 2
         local h = x < 100 and 50 or x < 125 and 25 or beyond
         if h and y < h then return {x = x, y = h, z = p.z, t = t} end
@@ -1477,6 +1570,47 @@ do
   g.turn(1)
   g.frame(400)
   check(g.names() == "select aim fire" and #g.mock.published > 0 and not g.mock.methods["mod.mentat.state"]({}).yours, "others")
+end
+
+-- Sandtide: a cursed (anchored) worm tears its tail off: JUMP, a gap, the aim into the Rend band, JUMP; levels 1 and 2 never do
+do
+  local function cursed(level, more)
+    local g = game({level = level})
+    g.mock.notes.sandtide = {line = {y = 40}}
+    g.me.anchored = true
+    for k, v in pairs(more or {}) do g.me[k] = v end
+    g.plans = {attack()}
+    g.turn(3)
+    g.frame(700)
+    g.ok("break-out")
+    return g
+  end
+  local g = cursed(5, {aim = 0.9})
+  local names = g.names()
+  check(names:find("^hold aim hold") ~= nil, "CPU5 anchored: jump, aim, jump first: " .. names)
+  local h1, h2 = g.calls[1], g.calls[3]
+  check(h1[2][1] == "Jump" and h2[2][1] == "Jump", "both presses are JUMP")
+  check((h2.tick - h1.tick) * 20 >= 500 and (h2.tick - h1.tick) * 20 <= 4000, "the second press is 25 to 200 ticks after the first: " .. (h2.tick - h1.tick))
+  check(g.calls[2][2].pitch >= math.rad(-25) and g.calls[2][2].pitch <= math.rad(10), "the aim lies in a band")
+  check(logged(g, "break-out: turn 3 team 2 worm 8 level 5"), "the log says so")
+  g = cursed(5)    -- aim 0 is in the band already: no aim call
+  check(g.names():find("^hold hold") ~= nil, "no aim when it is in the band: " .. g.names())
+  g = cursed(2)
+  check(not find(g, "hold") and logged(g, "break-out: not tried: level"), "CPU2 stays as it is")
+  g = cursed(5, {health = 20})
+  check(not find(g, "hold") and logged(g, "break-out: not tried: weak"), "a weak worm stays as it is")
+  g = game({level = 5})
+  g.mock.notes.sandtide = {line = {y = 40}}
+  g.plans = {attack()}
+  g.turn(3)
+  g.frame(500)
+  check(g.names() == "select aim fire", "a free worm shoots: " .. g.names())
+  g = game({level = 5})
+  g.me.anchored = true
+  g.plans = {attack()}
+  g.turn(3)
+  g.frame(500)
+  check(g.names() == "select aim fire", "anchored without Sandtide: no break-out: " .. g.names())
 end
 
 H.finish("exec")

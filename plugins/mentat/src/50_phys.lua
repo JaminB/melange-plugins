@@ -249,7 +249,10 @@ do
     return W
   end
 
-  function PHYS.weapon(name, hint)
+  -- base: the container a clone was made from. A field the clone does not give is read from it, so a clone of the bat (the Grave
+  -- Spade) is a melee weapon even where its own container does not list the accuracy meter (gt-offline-bench O5/O8: no clone and
+  -- no melee item was ever a candidate).
+  function PHYS.weapon(name, hint, base)
     local function getter(n)
       local h = wum.game.weapon(n)
       return h and function(f)
@@ -259,6 +262,15 @@ do
     end
     local g = getter(name)
     if not g then return nil, "unknown weapon" end
+    local b = base and base ~= name and getter(base)
+    if b then
+      local own = g
+      g = function(f)
+        local x = own(f)
+        if x == nil then return b(f) end
+        return x
+      end
+    end
     return PHYS.describe(name, g, hint, getter)
   end
 end

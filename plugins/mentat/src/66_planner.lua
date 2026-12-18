@@ -53,7 +53,7 @@ do
       local model, family = FAMILY.of(k)
       if n ~= 0 and model and not k.taken and k.layer ~= "unknown" and wanted(ctx.force, k) then
         local own = not k.clone or aw.derived or (k.hint and aw.hints)
-        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil)
+        local W = PHYS.weapon(own and name or k.base, aw.hints and k.hint or nil, own and k.clone and k.base or nil)
         if W then
           local prior = (lv.prior.item[k.share] or 1) * (lv.prior.family[k.family] or 1)
           local item = {k = k, name = name, W = W, model = model, family = family, index = #out + 1}
@@ -455,6 +455,21 @@ do
     return pick, pick == best and "best" or "style"
   end
 
+  -- The execution: an item that kills once a team and a worm in its reach (the Grave Spade) is taken where the level knows the
+  -- mechanic well enough. The chance is the level's mechanics share squared: CPU1 6 %, CPU2 19 %, CPU3 39 %, CPU4 66 %, CPU5
+  -- and God every time (gt-offline-bench O5: at 28 prepared chances CPU5 took 2, the stock-fitted softmax did not know a
+  -- once-only kill is worth more than its damage). Returns the candidate, or nil.
+  function PLAN.execution(lv, list, seed)
+    if not lv.awareness.hints then return nil end
+    for _, c in ipairs(list) do
+      if c.kind == "attack" and c.item and c.item.execute and c.score > 0 then
+        if RAND.new(RAND.seed(seed or 0, "execution"))() < lv.awareness.mechanics ^ 2 then return c end
+        return nil
+      end
+    end
+    return nil
+  end
+
   -- God's look one turn ahead: what an enemy's plain shell could do to this worm at a spot, in points.
   local function threat(ctx, pos, dead)
     local world, W, x, n = ctx.world, ctx.shell, 0, 0
@@ -597,7 +612,8 @@ do
     stage.searched = world.now and world.now()
     local list = choices(ctx, found)
     if god and #list > 0 then answer(ctx, list) end
-    local c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0))
+    local c, why = PLAN.execution(lv, list, o.seed), "execution"
+    if not c then c, why = PLAN.pick(lv, list, RAND.new(o.seed or 0)) end
     local plan
     if c then
       plan = {kind = c.kind, stance = c.stance, score = c.score, value = c.value, why = why}

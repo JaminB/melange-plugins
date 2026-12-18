@@ -36,6 +36,12 @@ do
     local o = allowances(world, lv)
     o.maxMs, o.maxDist, o.max = maxMs, lv.movement.walkBudget, 900
     local R = NAV.reach(g, start, o, world.pause)
+    -- Sandtide: how many nodes above the line this turn's walk reaches (logged with the decision; the offline bench reads it)
+    if world.line then
+      local n = 0
+      for _, node in ipairs(R.order) do if g.nodes[node][2] >= world.line then n = n + 1 end end
+      MOVE.safeReach = {n = n, here = g.nodes[start][2] >= world.line, line = world.line, clock = world.clock}
+    end
     local used, low = {[start] = true}, {}
     -- Sandtide: a route ends above the line. A node under it is kept for last, when no other place is to be had.
     local function add(node, crate, anyway)
