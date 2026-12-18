@@ -36,9 +36,11 @@ do
     return "MENTAT " .. UI.levelText(t.level) .. (p and (" " .. p) or "")
   end
 
-  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!" or "Below zero!" for a phone team's stage (see REMOTE.stage).
+  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!", "Below zero!" or "out of time, level 1" for a phone team's stage
+  -- (see REMOTE.stage).
   function UI.stageText(st)
     if st.stage == "level" then
+      if st.answered == false then return "out of time, level " .. tostring(st.level) end
       if st.level == 0 then return "Below zero!" end
       return "Level " .. tostring(st.level) .. "!"
     elseif st.stage == "puzzle" then

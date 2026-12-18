@@ -459,12 +459,15 @@ do
   check(g.call("order", {turn = T.key, weapon = "kWeaponBazooka"}).ok, "an order")
   st = g.R.stage(2)
   check(st.stage == "puzzle" and type(st.msLeft) == "number", "an order is in: the puzzle")
+  -- the phone's clock: the time to the player's stop, not to the turn's end
+  check(st.msLeft == math.max(0, g.call("state").msLeft - g.R.stopAt(g.turnMs)), "the puzzle's clock is the phone's: " .. st.msLeft)
   for k in pairs(st) do check(k == "stage" or k == "msLeft", "nothing of the order leaks: " .. k) end
   check(g.call("answer", {turn = T.key, level = 5}).ok, "answered")
   st = g.R.stage(2)
-  check(st.stage == "level" and st.level == 5, "the level, as soon as it is chosen")
+  check(st.stage == "level" and st.level == 5 and st.answered == true, "the level, as soon as it is chosen")
+  for k in pairs(st) do check(k == "stage" or k == "level" or k == "answered", "nothing of the order leaks: " .. k) end
   g.R.acting(T, 5)
-  check(g.R.stage(2).level == 5, "and while acting")
+  check(g.R.stage(2).level == 5 and g.R.stage(2).answered == true, "and while acting")
   g.R.finish(T)
   check(g.R.stage(2) == nil, "gone when the turn is done")
   -- below zero
@@ -476,7 +479,7 @@ do
   local V = g.turn(4, 2)
   g.R.begin(V)
   g.R.acting(V, 1)
-  check(g.R.stage(2).level == 1, "an unanswered turn plays level 1")
+  check(g.R.stage(2).level == 1 and g.R.stage(2).answered == false, "an unanswered turn plays level 1, and says it was not answered")
   -- a fallback turn is the game's own AI: no stage
   g.turn(5, 2, {fallback = true})
   check(g.R.stage(2) == nil, "fallback has no stage")

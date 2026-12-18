@@ -726,6 +726,9 @@ do
   check(math.abs(told - (6000 - past)) <= 100, "no clock: the phone is told the time to answer: " .. told .. " at " .. past)
   key = g.call("state", {}).turn
   g.call("order", {turn = key, dest = {150, 50, 0}, weapon = "kWeaponGrenade", target = 0})
+  -- the PC screen's puzzle clock is the phone's: to the player's stop
+  local st = g.ns.REMOTE.stage(2)
+  check(st.stage == "puzzle" and math.abs(st.msLeft - (6000 - past)) <= 100, "no clock: the PC shows the phone's clock: " .. st.msLeft)
   check(g.call("answer", {turn = key, level = 6}).ok, "no clock: the answer is taken")
   g.frame(600)
   g.ok("no clock")
@@ -800,6 +803,32 @@ do
   hideTurn({weapon = "kWeaponGrenade", target = 0})
   g.frame(1500)
   check(result(g).fired and result(g).hid == nil, "hide: not asked, not said")
+  -- no way there (the search found nothing to walk, or could not start): it takes its own retreat instead, and has not hid
+  local retreatPlan = {function(o) return attack{item = o.force.weapon, target = {id = "w0", slot = 0},
+    retreat = {id = "r", kind = "walk", pos = {x = -90, y = 50, z = 0}}} end}
+  for _, how in ipairs{"empty", "no world"} do
+    hideTurn({weapon = "kWeaponGrenade", target = 0, hide = {210, 50, 0}}, retreatPlan)
+    local real = g.ns.THINK.start
+    g.ns.THINK.start = function(o)
+      if o.run == g.ns.REMOTE.route then
+        if how == "empty" then return {done = true, plan = {}} end
+        return nil, "no active worm"
+      end
+      return real(o)
+    end
+    g.frame(2000)
+    g.ok("hide, " .. how)
+    r = result(g)
+    check(find(g, "fire") and r.fired and g.me.pos.x < -20 and r.hid == false and r.reason == "ok",
+      "hide, " .. how .. ": the retreat instead: x " .. g.me.pos.x .. " hid " .. tostring(r.hid) .. " " .. tostring(r.reason))
+  end
+  -- nothing fired: no shot to hide from, and nothing said of hiding
+  hideTurn({weapon = "kWeaponGrenade", target = 0, hide = {210, 50, 0}})
+  g.seek = function() return nil end
+  g.frame(2000)
+  g.ok("hide, no shot")
+  r = result(g)
+  check(not r.fired and r.hid == nil, "hide: no shot, not said: " .. tostring(r.hid) .. " " .. tostring(r.reason))
 
   -- a steep shore beside it: the first step of a retreat goes it knows not where, and two ticks of it can be a slide into the sea.
   -- It stays. Nor does a walk start there, and the shot is made from where it stands
@@ -1330,6 +1359,9 @@ do
       MinAimAngle = -1.4, MaxAimAngle = 1.5, WormDamageMagnitude = 20, WormDamageRadius = 40, DetonatesOnExpiry = true,
       NumBomblets = 5, BombletWeaponName = "kWeaponClusterBomblet"}
     weapons.kWeaponClusterBomblet = {BasePower = 0.1, WormDamageMagnitude = 30, WormDamageRadius = 40, DetonatesOnLandImpact = true}
+    weapons.kWeaponBananaBomb = {IsAimedWeapon = true, IsPoweredWeapon = true, BasePower = 0.1, MaxPower = 0.6,
+      MinAimAngle = -1.4, MaxAimAngle = 1.5, WormDamageMagnitude = 80, WormDamageRadius = 100, DetonatesOnExpiry = true,
+      NumBomblets = 5, BombletWeaponName = "kWeaponClusterBomblet"}
     weapons.kWeaponDynamite = {BasePower = 0.01, MaxPower = 0.01, WormDamageMagnitude = 75, WormDamageRadius = 100,
       DetonatesOnExpiry = true, LifeTime = 5000, RetreatTimeOverride = 5000}
     g.mock.weapons = weapons
@@ -1366,16 +1398,37 @@ do
   check(logged(g, "below zero: worm fires kWeaponGrenade at its own feet"), "below zero: the log says so")
   check(g.call("state", {}).level == 0, "below zero: the state's level")
 
-  -- a move only, and a gun ordered before: the panel's item that would hurt it most (cluster: 20 + 5 bomblets of 30)
+  -- a move only, and a gun ordered before: the panel's item whose main blast would hurt it most (the holy hand grenade, 100;
+  -- the cluster's 20 and its bomblets are not counted, for those scatter and may land on others)
   key = zero({kWeaponBazooka = -1, kWeaponShotgun = 1, kWeaponHolyHandGrenade = 1, kWeaponClusterGrenade = 1, kWeaponGrenade = 0})
   check(g.call("order", {turn = key, stops = {{150, 50, 0}}, fire = false}).ok, "below zero: move order")
   g.call("answer", {turn = key, level = 0})
   g.frame(1500)
   g.ok("below zero, move")
   r = result(g)
-  check(not find(g, "hold") and g.me.pos.x == 0 and r.fired and r.weapon == "kWeaponClusterGrenade" and r.reason == "self_destruct",
-    "below zero, a move order: no walk, the cluster: " .. g.names() .. " " .. tostring(r.weapon))
-  check(find(g, "aim")[2].pitch == -1.4, "below zero: as low as the cluster goes")
+  check(not find(g, "hold") and g.me.pos.x == 0 and r.fired and r.weapon == "kWeaponHolyHandGrenade" and r.reason == "self_destruct",
+    "below zero, a move order: no walk, the holy hand grenade: " .. g.names() .. " " .. tostring(r.weapon))
+  check(find(g, "aim")[2].pitch == -1.4, "below zero: as low as it goes")
+  -- what scatters bomblets comes last, however big its own blast (banana 80 against a grenade's 50)
+  key = zero({kWeaponBananaBomb = 1, kWeaponGrenade = 1})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  g.ok("below zero, bomblets last")
+  check(result(g).weapon == "kWeaponGrenade", "below zero: the grenade before the banana bomb: " .. tostring(result(g).weapon))
+  -- but it is still fired when nothing else will do
+  key = zero({kWeaponClusterGrenade = 1, kWeaponShotgun = 1})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  check(result(g).weapon == "kWeaponClusterGrenade" and result(g).fired, "below zero: the cluster when there is nothing else: "
+    .. tostring(result(g).weapon))
+  -- a panel that cannot be read and no weapon ordered: the bazooka
+  key = zero({})
+  g.call("answer", {turn = key, level = 0})
+  g.frame(1500)
+  g.ok("below zero, no panel")
+  r = result(g)
+  check(r.fired and r.weapon == "kWeaponBazooka" and r.reason == "self_destruct",
+    "below zero, no panel, no order: the bazooka: " .. g.names() .. " " .. tostring(r.weapon))
 
   key = zero({kWeaponShotgun = 1, kWeaponHolyHandGrenade = 1, kWeaponBazooka = 3},
     {{name = "kWeaponShotgun", key = "Shotgun", ammo = 1, targets = {0}}})

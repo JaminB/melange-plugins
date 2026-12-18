@@ -93,6 +93,13 @@ do
   H.check(shows("House Varkesh: Level 5!"), "level")
   ns.REMOTE.acting(T, 0)
   H.check(shows("House Varkesh: Below zero!"), "below zero")
+  H.check(ns.UI.stageText{stage = "level", level = 1, answered = false} == "out of time, level 1", "out of time")
+  local V = {index = 5, team = 1, worm = 4, key = ns.REMOTE.key(5), phone = true}
+  ns.REMOTE.finish(T)
+  mock.emit("melange.turn", {index = 5, team = 1, worm = 4, ai = true, pilot = true})
+  ns.REMOTE.begin(V)
+  ns.REMOTE.acting(V, 1)
+  H.check(shows("House Varkesh: out of time, level 1") and not has("Level 1!"), "unanswered: " .. table.concat(texts, " | "))
   H.check(#mock.logsOf("error") == 0, "no error")
 end
 

@@ -312,16 +312,20 @@ do
   -- What the PC screen may say of the phone's turn: only the stage, and the level once it is chosen, never the weapon, the target
   -- or the points (opponents in the room can see this screen). Returns nil when the turn on this machine is not a phone's.
   --   {stage = "planning"}                 no order yet
-  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not
-  --   {stage = "level", level = 0 to 6}    the level is chosen (0 is "below zero"); it stays until the turn is over
+  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not; ms: to the player's stop, as the phone shows it
+  --   {stage = "level", level = 0 to 6, answered = bool}  the level is chosen (0 is "below zero"); it stays until the turn is
+  --                                        over. answered: false when no answer came in time and the turn plays level 1
   function REMOTE.stage(team)
     if not (cur and cur.yours and (team == nil or cur.team == team)) then return nil end
     if cur.phase == "ordering" then
-      if cur.answer then return {stage = "level", level = cur.answer} end
-      if cur.order then return {stage = "puzzle", msLeft = msLeft()} end
+      if cur.answer then return {stage = "level", level = cur.answer, answered = true} end
+      if cur.order then
+        local m = match()
+        return {stage = "puzzle", msLeft = math.max(0, msLeft() - REMOTE.stopAt(m and m.turnMs or 0))}
+      end
       return {stage = "planning"}
     end
-    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level} end
+    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level, answered = cur.answer ~= nil} end
     return nil
   end
 
@@ -457,8 +461,9 @@ do
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
       weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
-    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, or below zero)
-    if T.hide then last.hid = T.hid == true end
+    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, below zero,
+    -- or when nothing was fired: there was no shot to hide from)
+    if T.hide and fired then last.hid = T.hid == true end
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil
       if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then

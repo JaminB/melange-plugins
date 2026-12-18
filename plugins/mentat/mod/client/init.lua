@@ -5599,9 +5599,11 @@ do
     return "MENTAT " .. UI.levelText(t.level) .. (p and (" " .. p) or "")
   end
 
-  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!" or "Below zero!" for a phone team's stage (see REMOTE.stage).
+  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!", "Below zero!" or "out of time, level 1" for a phone team's stage
+  -- (see REMOTE.stage).
   function UI.stageText(st)
     if st.stage == "level" then
+      if st.answered == false then return "out of time, level " .. tostring(st.level) end
       if st.level == 0 then return "Below zero!" end
       return "Level " .. tostring(st.level) .. "!"
     elseif st.stage == "puzzle" then
@@ -6001,16 +6003,20 @@ do
   -- What the PC screen may say of the phone's turn: only the stage, and the level once it is chosen, never the weapon, the target
   -- or the points (opponents in the room can see this screen). Returns nil when the turn on this machine is not a phone's.
   --   {stage = "planning"}                 no order yet
-  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not
-  --   {stage = "level", level = 0 to 6}    the level is chosen (0 is "below zero"); it stays until the turn is over
+  --   {stage = "puzzle", msLeft = ms}      an order is in, the level is not; ms: to the player's stop, as the phone shows it
+  --   {stage = "level", level = 0 to 6, answered = bool}  the level is chosen (0 is "below zero"); it stays until the turn is
+  --                                        over. answered: false when no answer came in time and the turn plays level 1
   function REMOTE.stage(team)
     if not (cur and cur.yours and (team == nil or cur.team == team)) then return nil end
     if cur.phase == "ordering" then
-      if cur.answer then return {stage = "level", level = cur.answer} end
-      if cur.order then return {stage = "puzzle", msLeft = msLeft()} end
+      if cur.answer then return {stage = "level", level = cur.answer, answered = true} end
+      if cur.order then
+        local m = match()
+        return {stage = "puzzle", msLeft = math.max(0, msLeft() - REMOTE.stopAt(m and m.turnMs or 0))}
+      end
       return {stage = "planning"}
     end
-    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level} end
+    if cur.phase == "acting" and cur.level then return {stage = "level", level = cur.level, answered = cur.answer ~= nil} end
     return nil
   end
 
@@ -6146,8 +6152,9 @@ do
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
       weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
-    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, or below zero)
-    if T.hide then last.hid = T.hid == true end
+    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, below zero,
+    -- or when nothing was fired: there was no shot to hide from)
+    if T.hide and fired then last.hid = T.hid == true end
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil
       if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then
@@ -6974,13 +6981,19 @@ do
   local function gap(T) EXEC.sleep(SKILL.gap(T.lv, T.pace)) end
 
   -- ------------------------------------------------------------ thinking
-  local function think(T, more)
+  -- A search with the turn's own settings and `more`; nil, why when there is no world to search (no match, no active worm).
+  local function start(T, more)
     local o = {}
     for k, v in pairs(T.spec) do o[k] = v end
     for k, v in pairs(more or {}) do o[k] = v end
     local job, why = THINK.start(o)
-    if not job then error("no plan: " .. tostring(why), 0) end
+    if not job then return nil, why end
     job.from = EXEC.me(T).pos
+    return job
+  end
+  local function think(T, more)
+    local job, why = start(T, more)
+    if not job then error("no plan: " .. tostring(why), 0) end
     return job
   end
   local function planned(T, job)
@@ -7195,13 +7208,17 @@ do
     EXEC.call(T, "turn", "face", {yaw = EXEC.me(T).yaw + 0.05})
   end
 
-  local hide                       -- a phone's "then hide here", instead of a retreat of its own (with the phone's turn, below)
-  local function run(T, retreat)
-    if T.hide then return hide(T) end
-    if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+  -- The retreat itself, once the retreat clock runs.
+  local function retire(T, retreat)
     if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
     local ok, why = EXEC.go(T, retreat, ms() + 12000)
     if not ok then T.did[#T.did + 1] = "retreat: " .. tostring(why) end
+  end
+  local hide                       -- a phone's "then hide here", instead of a retreat of its own (with the phone's turn, below)
+  local function run(T, retreat)
+    if T.hide then return hide(T, retreat) end
+    if not retreat or not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
+    retire(T, retreat)
   end
 
   -- Takes a weapon. A worm's data still names its last one while its hands are empty, and then wum.pilot.select (0.21) does
@@ -7552,21 +7569,33 @@ do
   -- (MOVE.tour, EXEC.go), planned at once, while the shell is still in the air: the retreat is short. It may walk the level's
   -- whole walk again, but the game's retreat clock ends it long before that.
   local HIDE_MS = 10000                   -- planned this far: the clock stops the worm where it has got to, on the way there
-  function hide(T)
-    local job = think(T, {run = REMOTE.route, stops = {T.hide}, budget = REMOTE.walkLimit(T.level), maxMs = HIDE_MS, direct = true,
-      ban = T.banned, blocked = T.blocked})
+  -- A way that is not there (no search, or one that found nothing to walk) or that fails at its first step before the worm has
+  -- moved is no hiding place: the worm takes its own retreat instead (as a phone's worm does without one), and has not hid.
+  function hide(T, retreat)
+    local job, none = start(T, {run = REMOTE.route, stops = {T.hide}, budget = REMOTE.walkLimit(T.level), maxMs = HIDE_MS,
+      direct = true, ban = T.banned, blocked = T.blocked})
+    if not job then U.log("warn", "remote: the way to the hiding place was not planned: " .. tostring(none)) end
     if not EXEC.wait(4000, function() return phase() ~= "play" end) then return end
-    while not job.done do frame() end
-    if not job.plan then U.log("warn", "remote: the way to the hiding place was not found (the search failed)") end
+    if job then while not job.done do frame() end end
+    if job and not job.plan then U.log("warn", "remote: the way to the hiding place was not found (the search failed)") end
+    local plan, from, went = job and job.plan or {}, EXEC.me(T).pos, false
     T.careful = true
-    for _, st in ipairs(job.plan or {}) do
+    for i, st in ipairs(plan) do
       local ok, why = EXEC.go(T, st, ms() + 12000)
+      went = true
       if not ok then
         T.did[#T.did + 1] = "hide: " .. tostring(why)
+        if i == 1 and flat(from, EXEC.me(T).pos) <= 5 and math.abs(from.y - EXEC.me(T).pos.y) <= 5 then went = false end
         break
       end
     end
     T.careful = false
+    if not went then
+      T.hid = false
+      U.log("info", "remote: turn " .. T.key .. ": no way to the hiding place, " .. (retreat and "its own retreat instead" or "and no retreat"))
+      if retreat then retire(T, retreat) end
+      return
+    end
     local me = EXEC.me(T).pos
     T.hid = flat(me, T.hide) <= ARRIVED and math.abs(me.y - T.hide.y) <= ARRIVED_UP
     U.log("info", string.format("remote: turn %s hid %s, %.0f units from the place", T.key, tostring(T.hid), flat(me, T.hide)))
@@ -7586,15 +7615,16 @@ do
     local W = PHYS.weapon(name, k.hint)
     if not W or W.class ~= "payload" then return nil end
     if not (W.onLand or W.onExpiry or W.atRest) then return nil end      -- nothing sets it off at the feet
+    -- ranked by its main blast only: bomblets and later bursts scatter, and may land on others (REMOTE.blast's one-blast rule)
     local harm = W.damageRadius > 0 and W.damage or 0
-    local b = W.bomblets
-    if b and b.weapon and b.weapon.damageRadius > 0 then harm = harm + b.n * b.weapon.damage end
-    if harm <= 0 then return nil end
-    return harm, W, k
+    local b, split = W.bomblets, (W.bomblets or W.bursts) and true or false
+    if harm <= 0 and not (b and b.weapon and b.weapon.damageRadius > 0 and b.weapon.damage > 0) then return nil end
+    return harm, W, k, split
   end
 
   -- The items to fire at its feet, the best first: the ordered one when it can do it, then the rest of the panel by the harm
-  -- each would do. A panel that cannot be read holds the ordered weapon and the bazooka, as an order is checked against it.
+  -- its main blast would do, with those that scatter bomblets or bursts last. A panel that cannot be read holds the ordered
+  -- weapon (when there is one) and the bazooka, as an order is checked against it.
   local function feet(T, ordered)
     local ammo, names = panel(T), {}
     if next(ammo) then
@@ -7602,18 +7632,20 @@ do
         if n ~= 0 then names[#names + 1] = name end
       end
     else
-      names = {ordered, REMOTE.DEFAULT}
+      if ordered then names[#names + 1] = ordered end
+      names[#names + 1] = REMOTE.DEFAULT
     end
     local out, seen = {}, {}
     for _, name in ipairs(names) do
-      local harm, W, k = selfHarm(name)
+      local harm, W, k, split = selfHarm(name)
       if harm and not seen[name] then
         seen[name] = true
-        out[#out + 1] = {item = name, harm = harm, W = W, k = k, ordered = name == ordered}
+        out[#out + 1] = {item = name, harm = harm, W = W, k = k, split = split, ordered = name == ordered}
       end
     end
     table.sort(out, function(a, b)
       if a.ordered ~= b.ordered then return a.ordered end
+      if a.split ~= b.split then return b.split end
       if a.harm ~= b.harm then return a.harm > b.harm end
       return a.item < b.item
     end)
