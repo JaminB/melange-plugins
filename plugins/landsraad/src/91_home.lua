@@ -433,7 +433,8 @@ do
       end
       return {{label = "Someone on this PC (pass it round)", value = "here", enabled = R.offlineHumans() < R.MAX_HUMANS},
         {label = "Someone on a phone", value = "phone", enabled = R.phoneReady()},
-        {label = "Me, from my phone", value = "me", enabled = R.ownRefusal() == nil, on = R.ownSeat(ST.doc()) ~= nil}}
+        {label = "Me, from my phone", value = "me", enabled = R.ownRefusal() == nil, on = R.ownSeat(ST.doc()) ~= nil},
+        {label = "For more people on phones, start a phone party from your phone.", value = "", enabled = false}}
     end, {size = 19 * s, icon = "add", title = "Add a person"})
     if v == "here" then R.addPerson()
     elseif v == "me" then R.setOwn(R.ownSeat(ST.doc()) == nil)

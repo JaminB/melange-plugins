@@ -364,6 +364,12 @@ do
   end
   openTab(mock, ns)
   check(turn() == 45000, "the mode's turn")
+  check(press(mock, ns, "home.person") and anywhere(mock, ns, "start a phone party from your phone"), "the list says how more people play on phones")
+  mock.frame()
+  H.press(mock, "home.person#4")
+  mock.frames(2)
+  check(ns.W.popoverOpen() and ns.ST.doc().teams == nil, "which is a hint, not a choice")
+  check(press(mock, ns, "home.person") and not ns.W.popoverOpen(), "closed again")
   check(person(mock, ns, 2), "Someone on a phone")
   local a = ns.ST.doc().teams.ai[1]
   check(a.persona == "companion" and a.level == 1 and a.name == "Phone" and a.owner == nil and a.worms == 4, "the entry: " .. dump(a))
