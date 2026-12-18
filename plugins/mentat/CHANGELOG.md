@@ -24,6 +24,9 @@
   ends its turn. The result's reason is `self_destruct` or `self_destruct_failed`.
 - Phone teams: the options say each level's walk limit (`reach`) and, for a weapon whose shell goes off once, the radius of its
   blast (`blast`), for the rings on the phone's map. Never for a gun, a blow, bomblets or a strike.
+- Phone teams: "then hide here". An attack order may name `hide`, a point the worm runs to after its shot instead of a retreat of
+  its own, by a phone walk's rules (no water, no drop that hurts, no mine) and as far as those and the retreat's clock allow. The
+  options say `hide` = true; the result says `hid`, whether it got there. A move only keeps no such point, and below zero never hides.
 - Phone teams: online, a phone only plays a team that runs on its own PC.
 - Phone teams: the land seen from above is mapped for the phone's map, and followed as it changes (`mod.mentat.terrain`).
 - Phone teams: a turn whose clock never starts still waits for the phone, walks and shoots instead of being skipped.

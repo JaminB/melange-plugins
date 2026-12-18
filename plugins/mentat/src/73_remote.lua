@@ -1,6 +1,6 @@
 -- REMOTE: the game's side of the phone controller (Melange docs/phone-protocol.md, sections 5 and 6). A roster team of the
 -- persona `companion` is played from a phone: its turn waits for an order (where to go, what to fire, at whom; or a move only,
--- which fires nothing) and an answer
+-- which fires nothing; an attack may also name where to hide after the shot) and an answer
 -- (the level, 1 to 6, that governs how far it walks and how well it shoots; or 0, "below zero", for a chess move that threw
 -- the game away: the worm then walks nowhere and fires at its own feet). EXEC plays the turn.
 --
@@ -130,7 +130,7 @@ do
   local function point(d) return {d.x, d.y, d.z} end
   local function orderOut(o)
     if not o then return nil end
-    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target}
+    local out = {turn = o.turn, dest = o.dest and point(o.dest) or nil, weapon = o.weapon, target = o.target, hide = o.hide and point(o.hide) or nil}
     if o.stops then
       out.stops = {}
       for i, s in ipairs(o.stops) do out.stops[i] = point(s) end
@@ -224,6 +224,11 @@ do
       o.move = true
       return o
     end
+    -- "Then hide here": where the worm runs to after its shot. A move only has no shot, and keeps none (above).
+    if p.hide ~= nil then
+      o.hide = place(p.hide)
+      if not o.hide then return nil, "bad_target" end
+    end
     if p.weapon ~= nil then
       if type(p.weapon) ~= "string" or #p.weapon > 64 then return nil, "bad_weapon" end
       o.weapon = p.weapon
@@ -239,7 +244,8 @@ do
   local function samePlace(x, y) return x == y or (x and y and x.x == y.x and x.y == y.y and x.z == y.z) or false end
   local function same(a, b)
     local x, y = a.stops or {}, b.stops or {}
-    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest) then
+    if a.weapon ~= b.weapon or a.target ~= b.target or a.move ~= b.move or #x ~= #y or not samePlace(a.dest, b.dest)
+      or not samePlace(a.hide, b.hide) then
       return false
     end
     for i = 1, #x do
@@ -305,9 +311,10 @@ do
 
   local function optionsBody()
     -- finds: an attack order finds its shot by itself (73_seek.lua)
-    -- reach: each level's walk limit, for the rings round the worm on the phone's map
+    -- reach: each level's walk limit, for the rings round the worm on the phone's map. hide: an attack order may say where to
+    -- hide after the shot
     return {turn = cur.key, worm = cur.worm, ready = cur.ready or false, weapons = cur.options or {}, stops = REMOTE.STOPS, finds = true,
-      searched = cur.searched or nil, reach = REMOTE.reach()}
+      searched = cur.searched or nil, reach = REMOTE.reach(), hide = true}
   end
   function REMOTE.options(p)
     local turn = type(p) == "table" and type(p.turn) == "string" and p.turn or nil
@@ -434,6 +441,8 @@ do
     last = {turn = T.key, level = T.governed or 1, arrived = T.stops ~= nil and T.arrived or false, fired = fired ~= nil,
       weapon = fired or T.want, reason = reason, move = T.move or nil,
       stops = T.stops and {table.unpack(T.stops)} or nil}
+    -- hid: an order that said where to hide after the shot; whether the worm got there (nil when it said nothing, or below zero)
+    if T.hide then last.hid = T.hid == true end
     if shot then
       last.target, last.closer = shot.slot, T.closer or nil
       if T.asked and (T.asked.weapon and T.asked.weapon ~= shot.item or T.asked.target and T.asked.target ~= shot.slot) then
