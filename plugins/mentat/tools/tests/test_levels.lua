@@ -9,6 +9,7 @@ local function copy(v)
   return t
 end
 
+local CPU_DIGEST = 4192206441
 local base = LEVELS.data
 H.check(#base == 6, "6 levels")
 
@@ -42,5 +43,30 @@ bad("unknown value", "level 6.awareness.unknown", function(d) d[6].awareness.unk
 bad("bad prior", "level 1.prior.item.Prod", function(d) d[1].prior.item.Prod = -1 end)
 bad("a level short", "6 tables", function(d) d[6] = nil end)
 H.check(LEVELS.data == base, "a refused table leaves the loaded one alone")
+
+-- fix-god: God's crate is worth a little more than CPU5's, not a detour: 500 = 9.3 points (CPU5 3.6; the old 60000 was 33.3, half a
+-- typical 70-point attack); and its own worms' loss counts three times over
+do
+  local god = LEVELS.get(LEVELS.GOD)
+  H.check(god.weights.crate >= 300 and god.weights.crate <= 1000, "God's crate weight 300..1000: " .. god.weights.crate)
+  local pts = ns.SCORE.C.crate * math.log(1 + god.weights.crate / 100, 10)
+  H.check(pts > 7 and pts < 13, "God's crate is 7 to 13 points: " .. pts)
+  H.check(god.weights.wormExchange >= 1.5, "God weighs its own loss at 2.5x")
+  -- CPU1..CPU5 are untouched: a digest of every key of their tables (taken at mentat-1.0-fix-drown 18fa717)
+  local function ser(v)
+    if type(v) ~= "table" then return tostring(v) end
+    local ks = {}
+    for k in pairs(v) do ks[#ks + 1] = k end
+    table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+    local out = {}
+    for _, k in ipairs(ks) do out[#out + 1] = tostring(k) .. "=" .. ser(v[k]) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  local s = ""
+  for i = 1, 5 do s = s .. ser(LEVELS.get(i)) end
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+  H.check(h == CPU_DIGEST, "CPU1..CPU5 tables are unchanged (digest " .. h .. ")")
+end
 
 H.finish("levels")

@@ -220,10 +220,10 @@ return {
       temperature = 0, styleMargin = 0.05,
     },
     weights = {
-      attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 0.5, lastInTeam = 2,
+      attack = 2, damage = 0.04, kill = 200, wormValue = 1, wormVital = 1000, wormExchange = 1.5, lastInTeam = 2,
       poisoned = 0.08, nearbyWorms = 0.02, distance = 0.1, ally = 3, nearbyTargets = 0, humans = 1.8,
       explosiveSecondary = 1, explosiveThreat = 4, strikeSecondary = 1, punchThroughLand = 10, multipleUse = 1.5,
-      variety = 0, crate = 60000, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
+      variety = 0, crate = 500, crateWeapon = 1, crateHealth = 1, crateHealthPoisoned = 3, crateUtility = 1,
       move = 10, moveIfNotMoved = 0, teleport = 1, retreatDefensive = 1, retreatOffensive = 0,
     },
     error = {
