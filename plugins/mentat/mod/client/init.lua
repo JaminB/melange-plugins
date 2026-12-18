@@ -7821,7 +7821,7 @@ end
 -- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "mine" (a step or a landing that closes in on a landmine), "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
@@ -7940,6 +7940,20 @@ do
     return ticks
   end
 
+  -- Whether going from `from` to `to` closes in on a landmine: it ends within MINE - 10 of one and nearer than it began (a worm
+  -- that starts beside a mine may still walk away from it). A mine on a walk's way blew a worm into the sea (fix-drown).
+  local MINE = 60                  -- no nearer a landmine than this (the phone's careful walk uses the same)
+  local function mined(from, to)
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
+      local m = e.pos
+      if m and math.abs(m.y - from.y) < 60 then
+        local d = flat(to, m)
+        if d < MINE - 10 and d < flat(from, m) then return true end
+      end
+    end
+    return false
+  end
+
   -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
   local function observe()
     local T = watch
@@ -7992,6 +8006,10 @@ do
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
         return nil, bad == "sea" and "sea" or bad == "unsure" and "look" or "fall"
       end
+    end
+    if mined(w.pos, {x = w.pos.x + math.sin(heading) * (ticks * SPEED + 4), z = w.pos.z + math.cos(heading) * (ticks * SPEED + 4)}) then
+      T.did[#T.did + 1] = "stopped before a mine"
+      return nil, "mine"
     end
     local x0, z0 = w.pos.x, w.pos.z
     local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
@@ -8056,6 +8074,7 @@ do
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
         if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+        if mined(w.pos, land) then return false, "mine" end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
@@ -8629,6 +8648,27 @@ do
     return best
   end
 
+  -- Whether a plan's landing is one to fly to (fix-drown): near the target (MISS, the bound the destinations are picked by), on land
+  -- that is there (the model's touch-down is not a crash into a roof, and the land under the landing and under the target is at
+  -- the height they are said to be at), and not in the sea. A crate that hangs in the air, or sits where the cast finds no ground
+  -- under it, lands the worm at its height in the model and drops it into the sea in the game (Diner: planned y 120, ground y 53).
+  -- Returns true, or false and why.
+  FLIGHT.MISS, FLIGHT.HEIGHT = 4, 24
+  function FLIGHT.sound(plan, dest, env)
+    local land = plan.land
+    if not land or land.how ~= "land" or land.crash then return false, "no landing" end
+    if plan.miss > FLIGHT.MISS then return false, string.format("miss %.1f", plan.miss) end
+    if land.y < env.water + 8 then return false, "low landing" end
+    local gl = env.ground(land.x, land.y + 30, land.z)
+    if not gl or abs(gl - land.y) > FLIGHT.HEIGHT then return false, "no ground at the landing" end
+    if dest.y then
+      local gd = env.ground(dest.x, dest.y + 30, dest.z)
+      if not gd or abs(gd - dest.y) > FLIGHT.HEIGHT then return false, "no ground at the target" end
+      if abs(land.y - dest.y) > FLIGHT.HEIGHT then return false, "landing height" end
+    end
+    return true
+  end
+
   -- ------------------------------------------------------------ the parachute
   -- One fall and glide. s: {x, y, z, vx, vy, vz (units/ms)}; yaw: where the canopy faces once open; openAt: the tick (from the
   -- start; 0 = the first) at which a press opens it (nil: it opens by itself). The canopy opens at a press or below K.auto, and
@@ -8836,6 +8876,10 @@ do
     end
     local plan, pwhy = FLIGHT.jetPlan(s, pdest, env, po)
     if not plan then return nil, pwhy end
+    if not opt.anyLanding then
+      local sound, swhy = FLIGHT.sound(plan, dest, env)
+      if not sound then return nil, "unsound landing: " .. swhy end
+    end
     local steps = FLIGHT.steps(plan)
     local lastY = w.pos.y
     local info = {camYaw = camYaw, from = {x = s.x, y = s.y, z = s.z}, to = {x = dest.x, y = dest.y, z = dest.z}, yaw = s.yaw, face = faceTo, fuel = s.fuel,
@@ -9185,8 +9229,10 @@ do
   local function reach(me, dest, env, fuel, pause)
     local s = {x = me.pos.x, y = me.pos.y, z = me.pos.z, yaw = atan(dest.x - me.pos.x, dest.z - me.pos.z), fuel = fuel or K.fuelFull - 250, off = 0}
     local plan = FLIGHT.jetPlan(s, dest, env, {ups = {0, 30, 70}, tol = 6, max = 420, pause = pause})
-    if plan and plan.miss <= 8 and plan.land.how == "land" and not plan.land.crash then return plan end
+    if plan and plan.miss <= 8 and plan.land.how == "land" and not plan.land.crash and FLIGHT.sound({land = plan.land, miss = 0}, dest, env) then return plan end
   end
+
+  FLIGHT.reach = reach
 
   local function spots(world, me, env, e)
     local out = {}

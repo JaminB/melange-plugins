@@ -6,7 +6,7 @@
 -- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "mine" (a step or a landing that closes in on a landmine), "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
@@ -125,6 +125,20 @@ do
     return ticks
   end
 
+  -- Whether going from `from` to `to` closes in on a landmine: it ends within MINE - 10 of one and nearer than it began (a worm
+  -- that starts beside a mine may still walk away from it). A mine on a walk's way blew a worm into the sea (fix-drown).
+  local MINE = 60                  -- no nearer a landmine than this (the phone's careful walk uses the same)
+  local function mined(from, to)
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
+      local m = e.pos
+      if m and math.abs(m.y - from.y) < 60 then
+        local d = flat(to, m)
+        if d < MINE - 10 and d < flat(from, m) then return true end
+      end
+    end
+    return false
+  end
+
   -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
   local function observe()
     local T = watch
@@ -177,6 +191,10 @@ do
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
         return nil, bad == "sea" and "sea" or bad == "unsure" and "look" or "fall"
       end
+    end
+    if mined(w.pos, {x = w.pos.x + math.sin(heading) * (ticks * SPEED + 4), z = w.pos.z + math.cos(heading) * (ticks * SPEED + 4)}) then
+      T.did[#T.did + 1] = "stopped before a mine"
+      return nil, "mine"
     end
     local x0, z0 = w.pos.x, w.pos.z
     local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
@@ -241,6 +259,7 @@ do
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
         if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
         if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+        if mined(w.pos, land) then return false, "mine" end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})

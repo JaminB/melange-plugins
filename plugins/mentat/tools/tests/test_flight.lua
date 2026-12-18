@@ -86,4 +86,25 @@ do   -- the opening tick is found, and the yaw is turned against the wind
   check(short ~= nil and short.open == 0 and short.miss > 100, "too far: the press at once, and the miss said")
 end
 
+do   -- fix-drown: a flight to a crate is only taken to a landing with real ground under it, near the crate, inside the usual miss
+  local me = {pos = {x = 0, y = 0, z = 0}}
+  local flat0 = flatEnv()
+  -- a crate on the ground 400 units off: the flight is offered
+  check(F.reach(me, {x = 0, y = 0, z = 400}, flat0, 7250, function() end) ~= nil, "a crate on the ground is reached")
+  -- the crate at height 126 with the ground at 53 under it (Diner L5 m1 turn 11): the model lands at 53, the crate is not on it
+  local low = flatEnv({ground = function(x, y, z) return 53 end})
+  local me2 = {pos = {x = 0, y = 53, z = 0}}
+  check(F.reach(me2, {x = 0, y = 126, z = 400}, low, 7250, function() end) == nil, "no flight to a crate with no ground under it")
+  check(F.reach(me2, {x = 0, y = 53, z = 400}, low, 7250, function() end) ~= nil, "the same place at ground height is reached")
+  -- the soundness itself: miss bound, ground at the landing and at the target
+  local plan = {miss = 15.9, land = {how = "land", x = 0, y = 26, z = 0}}
+  check(not F.sound(plan, {x = 0, y = 26, z = 0}, flatEnv({ground = function() return 26 end})), "a miss of 15.9 is refused")
+  plan.miss = 2
+  check(F.sound(plan, {x = 0, y = 26, z = 0}, flatEnv({ground = function() return 26 end})), "a miss of 2 over ground is taken")
+  check(not F.sound(plan, {x = 0, y = 126, z = 0}, flatEnv({ground = function() return 26 end})), "the target 100 above the ground is refused")
+  check(not F.sound(plan, {x = 0, y = 26, z = 0}, flatEnv({ground = function() return nil end})), "no ground answer is no ground")
+  plan.land.crash = true
+  check(not F.sound(plan, {x = 0, y = 26, z = 0}, flatEnv({ground = function() return 26 end})), "a landing at a rising path is refused")
+end
+
 H.finish("flight")
