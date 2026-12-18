@@ -644,4 +644,45 @@ do
   check(p.kind ~= nil, "a hopeless world is planned")
 end
 
+-- Sandtide: a cursed (anchored) worm tears its tail off: JUMP, a gap, the aim into the Rend band, JUMP; levels 1 and 2 never do
+do
+  local function cursed(level, more)
+    local g = game({level = level})
+    g.mock.notes.sandtide = {line = {y = 40}}
+    g.me.anchored = true
+    for k, v in pairs(more or {}) do g.me[k] = v end
+    g.plans = {attack()}
+    g.turn(3)
+    g.frame(700)
+    g.ok("break-out")
+    return g
+  end
+  local g = cursed(5, {aim = 0.9})
+  local names = g.names()
+  check(names:find("^hold aim hold") ~= nil, "CPU5 anchored: jump, aim, jump first: " .. names)
+  local h1, h2 = g.calls[1], g.calls[3]
+  check(h1[2][1] == "Jump" and h2[2][1] == "Jump", "both presses are JUMP")
+  check((h2.tick - h1.tick) * 20 >= 500 and (h2.tick - h1.tick) * 20 <= 4000, "the second press is 25 to 200 ticks after the first: " .. (h2.tick - h1.tick))
+  check(g.calls[2][2].pitch >= math.rad(-25) and g.calls[2][2].pitch <= math.rad(10), "the aim lies in a band")
+  check(logged(g, "break-out: turn 3 team 2 worm 8 level 5"), "the log says so")
+  g = cursed(5)    -- aim 0 is in the band already: no aim call
+  check(g.names():find("^hold hold") ~= nil, "no aim when it is in the band: " .. g.names())
+  g = cursed(2)
+  check(not find(g, "hold") and logged(g, "break-out: not tried: level"), "CPU2 stays as it is")
+  g = cursed(5, {health = 20})
+  check(not find(g, "hold") and logged(g, "break-out: not tried: weak"), "a weak worm stays as it is")
+  g = game({level = 5})
+  g.mock.notes.sandtide = {line = {y = 40}}
+  g.plans = {attack()}
+  g.turn(3)
+  g.frame(500)
+  check(g.names() == "select aim fire", "a free worm shoots: " .. g.names())
+  g = game({level = 5})
+  g.me.anchored = true
+  g.plans = {attack()}
+  g.turn(3)
+  g.frame(500)
+  check(g.names() == "select aim fire", "anchored without Sandtide: no break-out: " .. g.names())
+end
+
 H.finish("exec")

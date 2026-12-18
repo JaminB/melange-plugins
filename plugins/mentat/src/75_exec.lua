@@ -433,6 +433,51 @@ do
     return true
   end
 
+  -- ------------------------------------------------------------ Sandtide: tearing a cursed tail off
+  -- A cursed worm is anchored for the match unless it breaks out: on its own turn JUMP opens a window (200 ticks), the aim picks
+  -- a technique (every band tears the same: the worm walks again at a share of its speed, for half its health), and JUMP again,
+  -- at least 25 ticks after the first, tears. The mechanic's hint (sandtide.breakout) is the plugin's own; this follows it. The
+  -- turn ends at once, so success is the turn's end (OVER).
+  EXEC.BREAK = {minHealth = 30,      -- it loses half: a worm that would be left with less than 15 stays as it is
+    shotWorth = 60,                  -- a plan worth more than this (a kill) is played first
+    minLevel = 3,                    -- CPU1 and CPU2 never think of it
+    waitMs = 700, pitch = 0}         -- the gap between the presses (the hint's minimum is 500 ms), and the aim of the Rend band
+
+  -- Whether this worm is to break out now: true, or false and why.
+  function EXEC.wantsBreakOut(T, plan)
+    local B = EXEC.BREAK
+    local me = EXEC.me(T)
+    if not me.anchored then return false, "free" end
+    if not KNOW.fact("sandtide.line") then return false, "no sandtide" end
+    if T.level < B.minLevel then return false, "level" end
+    if (me.health or 0) < B.minHealth then return false, "weak" end
+    if plan and plan.kind == "attack" and (plan.score or 0) >= B.shotWorth then return false, "shot first" end
+    return true
+  end
+
+  -- Presses JUMP, aims into the Rend band, presses JUMP again. True when the press was made (the turn then ends by itself);
+  -- nil, why when the worm had to give it up.
+  function EXEC.breakOut(T)
+    local B = EXEC.BREAK
+    local me = EXEC.me(T)
+    U.log("info", string.format("break-out: turn %d team %d worm %d level %d health %s: opening the window", T.index, T.team, T.worm,
+      T.level, tostring(me.health)))
+    local ok, why = EXEC.call(T, "break-out jump", "hold", {"Jump"}, 3)
+    if not ok then return nil, why end
+    EXEC.sleep(B.waitMs)
+    me = EXEC.me(T)
+    if not me.anchored then return nil, "free" end
+    if me.aim and (me.aim > math.rad(10) or me.aim < math.rad(-25)) then
+      ok, why = EXEC.call(T, "break-out aim", "aim", {yaw = me.yaw, pitch = B.pitch, tol = 0.01})
+      if not ok then return nil, why end
+      EXEC.sleep(200)
+    end
+    ok, why = EXEC.call(T, "break-out jump again", "hold", {"Jump"}, 3)
+    if not ok then return nil, why end
+    EXEC.wait(4000, function() return false end)     -- the turn ends under the press (OVER); this is the wait for it
+    return nil, "no break"
+  end
+
   -- What the plan is made from: the roster's facts (the sim notes them a tick after the turn's start) and the test switches.
   local function setup(T)
     for _ = 1, 100 do
@@ -483,6 +528,13 @@ do
       plan = planned(T, think(T))
     end
     T.over = THINK.waited(job, T.wait + T.start - job.t0)
+    local want, whyNot = EXEC.wantsBreakOut(T, plan)
+    if want then
+      local _, why = EXEC.breakOut(T)
+      U.log("info", "break-out: not done: " .. tostring(why))
+    elseif whyNot ~= "free" and whyNot ~= "no sandtide" then
+      U.log("info", "break-out: not tried: " .. tostring(whyNot))
+    end
     for try = 1, 4 do
       tell(T, plan)
       local done, why = follow(T, plan)
