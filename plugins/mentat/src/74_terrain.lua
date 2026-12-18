@@ -92,7 +92,7 @@ do
   -- One frame of mapping.
   function TERRAIN.step()
     frame = frame + 1
-    if not (wum.game and wum.game.landRay and REMOTE.team()) then return end
+    if not (wum.game and wum.game.landRay and REMOTE.any()) then return end
     if not grid then
       create()
       if not grid then return end
