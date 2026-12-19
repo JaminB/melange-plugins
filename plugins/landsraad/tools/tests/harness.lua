@@ -50,6 +50,14 @@ function H.press(mock, id)
   return true
 end
 
+-- "home.r3.yes" (the third row of the line-up, as the tests count) -> the id its control has: that goes by the team.
+function H.rowId(ns, id)
+  return (id:gsub("^home%.r(%d+)", function(i)
+    local e = ns.SHELL.homePage.rows(ns.ST.view())[tonumber(i)]
+    return e and e.key or ("home.r" .. i)
+  end))
+end
+
 function H.finish(name)
   if H.fails > 0 then
     io.stderr:write(H.fails .. " check(s) failed\n")

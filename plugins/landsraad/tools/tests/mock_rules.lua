@@ -175,6 +175,7 @@ function M.install(mock, wum)
     {id = "sardaukar", label = "Sardaukar", teamNames = {"Iron Legion", "Grey Cohort"}},
     {id = "tactician", label = "Tactician", teamNames = {"Cold Calculus", "Quiet Ledger"}},
     {id = "smuggler", label = "Smuggler", teamNames = {"Night Cargo", "Dune Runners"}},
+    {id = "companion", label = "Phone", teamNames = {}},
     {id = "random", label = "Random", teamNames = {}},
     {id = "neutral", label = "Neutral", teamNames = {"Nobody"}, hidden = true}}}
   for i = 1, 6 do CATALOG.levels[i] = {level = i, label = i == 6 and "God" or ("CPU " .. i), god = i == 6} end
@@ -202,7 +203,7 @@ function M.install(mock, wum)
       end
     end
     if #ai > 0 and r.noBrain then bad("teams.ai", "ai_unavailable", "no brain mod") end
-    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1}
+    local FIELD = {name = 1, owner = 1, level = 1, persona = 1, seed = 1, worms = 1, side = 1, brain = 1, seat = 1}
     for i, a in ipairs(ai) do
       local p = "teams.ai[" .. (i - 1) .. "]"
       local function int(k, lo, hi, need)
@@ -219,12 +220,15 @@ function M.install(mock, wum)
       if not known then bad(p .. ".persona", "enum", "not a persona") end
     end
     if type(t.takeover) == "table" and t.takeover.on and r.noBrain then bad("teams.takeover", "ai_unavailable", "no brain mod") end
-    local teams = #ai + math.max(1, humans)
-    if #ai > 0 and teams > max then bad("teams.ai", "too_many_teams", teams .. " teams; the match holds " .. max) end
+    -- a seat plays its owner's own team: it adds none
+    local added = {}
+    for _, a in ipairs(ai) do if not a.seat then added[#added + 1] = a end end
+    local teams = #added + math.max(1, humans)
+    if #added > 0 and teams > max then bad("teams.ai", "too_many_teams", teams .. " teams; the match holds " .. max) end
     if teams > 4 then
       local used, n, own = {}, #sides, #sides == 0 and 1 or 0
       for i = 1, #sides do used[i] = true end
-      for _, a in ipairs(ai) do
+      for _, a in ipairs(added) do
         if not a.side then own = own + 1 elseif not used[a.side] then used[a.side] = true; n = n + 1 end
       end
       if n + own > 4 then bad("teams.sides", "too_many_sides", (n + own) .. " sides") end
@@ -297,6 +301,9 @@ function M.install(mock, wum)
     local cap = slots == 32 and 32 or 16
     local humans = n
     if ai then
+      local all = ai
+      ai = {}
+      for _, a in ipairs(all) do if not a.seat then ai[#ai + 1] = a end end
       w = copy(w)
       for i, a in ipairs(ai) do w[n + i] = a.worms end
       n = n + #ai
@@ -333,6 +340,33 @@ function M.install(mock, wum)
       return nil, "invalid", {{path = "teams.ai", code = "too_many_teams", message = "too many teams"}}
     end
     return plan(spec.worms, lobby, n, spec.slots, r.v21 and spec.ai or nil)
+  end
+
+  -- Kanly's second mode and a Sandworms preset that changes nothing, as the real mods have them (mock.rules.addMelee())
+  function r.addMelee()
+    DEFAULTS["kanly/kanly-melee"] = {scheme = {TurnTime = 45000, WormHealth = 100, RoundTime = 300000, SuddenDeath = 0, Wins = 1}, lock = {Wins = 1}}
+    table.insert(modes, 4, {id = "kanly/kanly-melee", title = "Kanly Melee", kind = "declared", mod = "kanly", lock = {Wins = 1}, hasCard = true,
+      featured = {{field = "TurnTime", label = "Turn time"}}, blurb = "Bats and punches."})
+    table.insert(modes[5].presets, 1, {id = "chess", label = "Chess", values = {teamClockMs = 180000}})
+  end
+
+  -- wum.rules.start and its two companions (Melange 0.21): mock.rules.startApi(). mock.rules.started lists the calls with the
+  -- draft they used; mock.rules.startCan and startError are what startStatus says.
+  function r.startApi()
+    r.started, r.startCan, r.startSeq = {}, "", 0
+    function api.start(o)
+      if r.startCan ~= "" then return false, r.startCan, "refused" end
+      r.startSeq = r.startSeq + 1
+      r.started[#r.started + 1] = {humans = o.humans, map = o.map, doc = copy(r.draft), active = r.active}
+      r.startPending, r.startError = true, ""
+      return true
+    end
+    function api.startStatus()
+      return {can = r.startCan, pending = r.startPending == true, error = r.startError or "", detail = "", seq = r.startSeq}
+    end
+    function api.maps()
+      return {{id = "Multi/Two", title = "Two Towers", mod = false}, {id = "Multi/Bay", title = "Quiet Bay", mod = false}, {id = "dunes", title = "Dunes", mod = true}}
+    end
   end
 
   function api.registry()
@@ -516,7 +550,7 @@ function M.install(mock, wum)
   function api.lobby() return copy(r.lobbyTable) end
   function api.match()
     if not r.matchDoc then return nil end
-    return copy(r.matchDoc), "0123456789abcdef", "draft"
+    return copy(r.matchDoc), "0123456789abcdef", r.matchSource or "draft"
   end
   -- A small panel: Bazooka at cell 0, a clone-only cell, the HHG, Sheep, a renamed weapon, utilities, crate-only items
   -- and mysteries. mock.rules.weaponRows replaces it; weapons(modeId) answers with the mode's base values.

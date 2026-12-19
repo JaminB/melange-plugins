@@ -97,19 +97,16 @@ do
   local wum, mock, ns = H.load()
   open(mock)
   local ST = ns.ST
-  check(next(ns.SHELL.tabCounts((ST.changes(ST.view())))) == nil, "no counts without changes")
+  check(select(2, ST.ruleChanges(ST.view())) == 0, "no count without changes")
   ST.setField("TurnTime", 30000)
   ST.setField("WormHealth", 150)
   ns.WPN.set(ST.weaponRows().byKey.Sheep, "ammo", 3)
+  ns.SHELL.selectTab("rules")
   mock.frame()
-  local counts = ns.SHELL.tabCounts((ST.changes(ST.view())))
-  check(counts.rules == 2 and counts.weapons == 1 and counts.mode == nil, "two rules, one weapon: " .. tostring(counts.rules) .. "/" .. tostring(counts.weapons))
-  local two, one = false, false
-  for _, c in ipairs(mock.drawOf("hudText")) do
-    if c.args[3] == "2" then two = true end
-    if c.args[3] == "1" then one = true end
-  end
-  check(two and one, "the counts are drawn on the tabs")
+  check(select(2, ST.ruleChanges(ST.view())) == 3, "two rules and a weapon")
+  local three = false
+  for _, c in ipairs(mock.drawOf("hudText")) do three = three or c.args[3] == "3" end
+  check(three and H.drawn(mock, "3 changes"), "the count is on the views and in the foot")
   check(H.drawn(mock, "was 45 s") and H.drawn(mock, "was 100 hp"), "a changed row says the mode's value")
   check(H.drawn(mock, "1 changed"), "a group's header counts its changed rows")
   ST.setField("TurnTime", nil)
@@ -118,19 +115,18 @@ do
   H.noErrors(mock, "marks")
 end
 
--- 5. the chosen segment of a choice wears an outline (a read-only row draws its segments alike)
+-- 5. the chosen one of a choice is bright for a guest too, and takes no click there
 do
   local doc = {format = FORMAT, mode = STD, scheme = {SuddenDeath = 2}}
   local wum, mock, ns = H.load(function(_, m) m.rules.lobby(false, doc, MEMBERS) end)
   mock.frames(30)
   open(mock)
-  local r = H.region(mock, "rules.SuddenDeath.o3")
-  check(r ~= nil, "the third option of Sudden death is on screen")
-  local outlined = 0
-  for _, c in ipairs(mock.drawOf("hudRect")) do
-    if r and c.args[6] == false and math.abs(c.args[1] - r.x0) < 4 and math.abs(c.args[2] - r.y0) < 4 then outlined = outlined + 1 end
-  end
-  check(outlined == 1, "the chosen option (Draw round) is outlined for a peer: " .. outlined)
+  ns.SHELL.selectTab("rules")
+  mock.frames(20)
+  local rgb = {}
+  for _, c in ipairs(mock.drawOf("hudText")) do rgb[c.args[3]] = c.args[4] end
+  check(rgb["Draw round"] == ns.SKIN.col(ns.SKIN.C.title) and rgb["Raise water"] ~= rgb["Draw round"], "the chosen option (Draw round) stands out")
+  check(H.region(mock, "rules.SuddenDeath.o.1") == nil, "a guest has nothing to press there")
   H.noErrors(mock, "chosen")
 end
 
@@ -151,11 +147,11 @@ do
   check(seen and seen.text == "Host changed Worm health: 100 hp to 150 hp", "one change reads from and to: " .. tostring(seen and seen.text))
   open(mock)
   check(ns.LOBBY.newLine(2) == "Worm health 150 hp", "the new changes in one line: " .. tostring(ns.LOBBY.newLine(2)))
-  check(H.drawn(mock, "New from the host: Worm health 150 hp"), "the footer tells what is new")
+  check(H.drawn(mock, "1 new: Worm health 150 hp"), "the match card tells what is new")
   key(mock, "ESCAPE")
   mock.frame()
   open(mock)
-  check(ns.LOBBY.newLine(2) == nil and H.drawn(mock, "Read-only: the host decides these rules."), "seen once, the footer is back to read-only")
+  check(ns.LOBBY.newLine(2) == nil and not H.drawn(mock, " new: "), "seen once, it is no longer new")
   -- many weapons at once read as one part of the toast
   key(mock, "ESCAPE")
   mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 150},
@@ -184,17 +180,18 @@ do
   end
   mock.rules.lobby(false, {format = FORMAT, mode = "sandtide/sandworms"}, MEMBERS)
   mock.frames(30)
-  check(lastToast() == "Host turned its rules on: Sandworms, the mode's own values", "rules on, no changes: " .. tostring(lastToast()))
+  check(lastToast() == "The host plays Sandworms, unchanged", "rules on, no changes: " .. tostring(lastToast()))
   mock.rules.lobbyTable = none
   mock.frames(30)
-  check(lastToast() == "Host turned its rules off: the standard rules apply", "rules off: " .. tostring(lastToast()))
+  check(lastToast() == "The host plays the normal game now", "rules off: " .. tostring(lastToast()))
   mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 150, TurnTime = 20000}}, MEMBERS)
   mock.frames(30)
-  check(lastToast() == "Host turned its rules on: Standard, 2 changes: Turn time 20 s, Worm health 150 hp",
+  check(lastToast() == "The host plays Normal Worms, Standard, 2 changes: Turn time 20 s, Worm health 150 hp",
     "rules on with changes: " .. tostring(lastToast()))
   open(mock)
-  check(H.region(mock, "shell.reset") == nil and H.region(mock, "shell.revert") == nil, "a peer's footer has no Reset or Revert button")
-  check(H.region(mock, "shell.active") ~= nil and H.drawn(mock, "The host's rules apply"), "it still says whose rules apply")
+  check(not H.region(mock, "home.putback") and not H.region(mock, "home.start") and not H.region(mock, "home.match") and not H.region(mock, "home.normal"),
+    "a guest has no button that is the host's")
+  check(H.drawn(mock, "The host sets the rules"), "it says whose rules apply")
   -- opening the panel took the host's-change toast away, and a change under the open panel makes none: the panel
   -- itself tells it
   local function hostToasts()
@@ -205,17 +202,17 @@ do
   check(hostToasts() == 0, "the open panel has no host-changed toast over it")
   mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 200, TurnTime = 20000}}, MEMBERS)
   mock.frames(30)
-  local told = H.drawn(mock, "New from the host:")
+  local told = H.drawn(mock, " new: ")
   -- (this player last looked while the host played Sandworms: the footer names the mode, not each value it moved)
-  check(hostToasts() == 0 and told == "New from the host: the mode is now Standard (2 changes)",
-    "a change under the open panel is told by the footer, not a toast: " .. tostring(told))
+  check(hostToasts() == 0 and told and told:find("the match is now Normal Worms, Standard (2 changes)", 1, true),
+    "a change under the open panel is told on the page, not a toast: " .. tostring(told))
   key(mock, "ESCAPE")
   mock.frame()
   open(mock)
   mock.rules.lobby(false, {format = FORMAT, mode = STD, scheme = {WormHealth = 250, TurnTime = 20000}}, MEMBERS)
   mock.frames(30)
-  told = H.drawn(mock, "New from the host:")
-  check(hostToasts() == 0 and told == "New from the host: Worm health 250 hp", "and a value changed in the same mode by its name: " .. tostring(told))
+  told = H.drawn(mock, " new: ")
+  check(hostToasts() == 0 and told == "1 new: Worm health 250 hp", "and a value changed in the same mode by its name: " .. tostring(told))
   -- any other toast sits under the open panel, never over it
   ns.MAIN.toast("something else", "info", 5000)
   mock.frames(20)
@@ -258,7 +255,7 @@ do
   end)
   mock.hotkey("F8")
   mock.frame()
-  ns.SHELL.selectTab("mode")
+  ns.SHELL.selectTab("gear")
   mock.frames(12)
   local own
   for _, g in ipairs(ns.ST.MODE.playerGroups()) do
