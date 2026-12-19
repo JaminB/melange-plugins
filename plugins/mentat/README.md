@@ -3,9 +3,6 @@
 Computer teams for Worms Ultimate Mayhem, as allies or opponents, online and offline. A content mod: in an online match
 every player needs it. Needs Melange 0.21.0 and Landsraad 1.3.0.
 
-**Status: in development.** This folder holds the catalogue, the level tables and the empty client and sim. Nothing here
-plays a turn yet.
-
 ## Levels
 
 | Level | Plays like |
@@ -53,6 +50,11 @@ goes back or moves to another machine.
 **Take back.** The player whose seat a Mentat plays sees a note and can take it back with F8, the button in Mods > Mentat >
 Seats, or Mods > Mentat > Take back my seat. During another player's turn it says "Queued until your next turn", and the seat
 returns at the end of the player's own next turn.
+
+## Play from your phone
+
+With Melange's phone companion, up to four people at one PC play a team of their own, each from their phone. Mentat carries
+out their orders, at the level their chess move earned. [docs/phone.md](docs/phone.md) has the details.
 
 ## Other plugins' weapons
 
