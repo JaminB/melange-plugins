@@ -47,7 +47,7 @@ do
 
   local function forced(ctx, item)
     local f = ctx.force
-    return f and f.weapon and (f.weapon == item.name or f.weapon == item.k.key)
+    return f and not f.order and f.weapon and (f.weapon == item.name or f.weapon == item.k.key)
   end
 
   -- Rows of what a bomb of W does at epi, for every worm: merged over the bombs of a run.

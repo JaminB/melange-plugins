@@ -29,6 +29,11 @@
       "wum.sim.every", "wum.sim.after", "wum.sim.weapons", "wum.sim.weapons.on"
     ]
   },
+  "phone": {
+    "about": "The phone controller (a person plays that team, with what the seat sees): the only files that may talk to it, and the only names. Nothing else of Mentat may.",
+    "files": ["73_remote.lua", "74_terrain.lua"],
+    "allowed": ["wum.web", "wum.web.method", "wum.web.channel"]
+  },
   "never": [
     "wum.unsafe", "wum.ai", "wum.input", "wum.net", "wum.peer", "wum.lobby", "wum.web", "wum.sim.setHealth", "wum.sim.damage", "wum.sim.kill",
     "wum.sim.teleport", "wum.sim.give", "wum.sim.spawn", "wum.sim.set"

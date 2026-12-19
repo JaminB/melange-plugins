@@ -10,7 +10,7 @@ the turn utilities. Cursor items, walkers, rope and flight belong to their own t
 |---|---|---|
 | fuse/bounce | Grenade, Cluster Grenade, Holy Hand Grenade, Banana Bomb | picks the fuse the solver chose (`wum.pilot.fuse`, 1 to 5 s), always the low bounce (`wum.pilot.bounce("lo")`: the game has no other), aims, holds the charge, fires; a weapon with `HasAdjustableHerd` gets the most it has ammo for (`wum.pilot.herd`; no stock item has one) |
 | parabolic | Bazooka, Gas Canister, Poison Arrow, the Weapon Factory weapon (as its base) | aim, charge, fire |
-| hitscan | Shotgun (two shots, each aimed anew), Sniper Rifle | aim, fire; the second shot after the first's victims have come to rest |
+| hitscan | Shotgun (two shots, each aimed anew), Sniper Rifle | aim, fire; the second shot after the first's victims have come to rest, and 4 s after a shot that hit (an earlier press is lost); with no second shot to make, Skip Go ends the turn |
 | melee | Baseball Bat, Fire Punch, Prod, No More Nails | walk to reach, face (or aim), one press |
 | placed | Dynamite, Landmine, Sentry Gun | one press; then the retreat the planner chose, as far as the item's delay allows |
 

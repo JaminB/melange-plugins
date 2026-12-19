@@ -31,8 +31,23 @@ do
     return label("personas", "id", id) or id
   end
   function UI.badge(t)
+    if t.persona == "companion" then return "Phone" end   -- a person plays it: its level only stands in for them
     local p = UI.personaText(t.persona)
     return "MENTAT " .. UI.levelText(t.level) .. (p and (" " .. p) or "")
+  end
+
+  -- "choosing a plan", "solving the puzzle, 0:34", "Level 5!", "Below zero!" or "out of time, level 1" for a phone team's stage
+  -- (see REMOTE.stage).
+  function UI.stageText(st)
+    if st.stage == "level" then
+      if st.answered == false then return "out of time, level " .. tostring(st.level) end
+      if st.level == 0 then return "Below zero!" end
+      return "Level " .. tostring(st.level) .. "!"
+    elseif st.stage == "puzzle" then
+      local secs = math.max(0, math.ceil((st.msLeft or 0) / 1000))
+      return string.format("solving the puzzle, %d:%02d", secs // 60, secs % 60)
+    end
+    return "choosing a plan"
   end
 
   -- The line the machine that plays a team shows, or nil: it is the machine's own, never the others'.
@@ -43,6 +58,9 @@ do
     name = name or "Your computer team"
     local lock = "Your keys and weapon panel are locked while " .. name .. " plays"
     if turn.fallback then return name .. " is on autopilot", lock end
+    -- a phone's turn: its stage and its level, nothing of the plan itself
+    local st = REMOTE and REMOTE.stage and REMOTE.stage(turn.team)
+    if st then return name .. ": " .. UI.stageText(st), lock end
     if exec and exec.team == turn.team and exec.started then return name .. " is playing", lock end
     return name .. " is thinking...", lock
   end

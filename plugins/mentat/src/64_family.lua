@@ -71,8 +71,8 @@ do
   -- A test forces this item (MENTAT_TEST.exec): it is used even where it does nothing (a Prod hurts nobody). Never in a real match.
   local FORCED = 1000
   local function forced(ctx, item)
-    local f = ctx.force and ctx.force.weapon
-    return f ~= nil and (f == item.name or f == item.k.key)
+    local f = ctx.force and not ctx.force.order and ctx.force.weapon     -- a player's order gets no test bonus
+    return f ~= nil and f ~= false and (f == item.name or f == item.k.key)
   end
 
   function SOLVED.estimate(ctx, item, target)
@@ -84,6 +84,7 @@ do
     else
       v = (SCORE.effect(ctx, item, direct(ctx, item, target), nil, true))
     end
+    if ctx.force and ctx.force.order then return math.max(v, 1) end    -- a player's order: every way to it is looked at
     return forced(ctx, item) and math.max(v, 1) + FORCED or v
   end
 

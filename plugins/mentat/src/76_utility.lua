@@ -39,7 +39,7 @@ do
   local function here(stance) return stance.kind == "here" end
   -- A test forced this item (MENTAT_TEST.exec{weapon = ...}): it is used wherever it can be, whatever it is worth there.
   local FORCED = 10000
-  local function forced(ctx, item) return ctx.force.weapon ~= nil and (ctx.force.weapon == item.name or ctx.force.weapon == item.k.key) end
+  local function forced(ctx, item) return not ctx.force.order and ctx.force.weapon ~= nil and (ctx.force.weapon == item.name or ctx.force.weapon == item.k.key) end
   local function bonus(ctx, item) return forced(ctx, item) and FORCED or 0 end
 
   local MODELS = {}
@@ -184,7 +184,7 @@ do
     estimate = function(ctx, item, target)
       local rows = starburstRows(ctx, target)
       if not rows then return nil end
-      return math.max(0, (SCORE.effect(ctx, item, rows, 0, false))) + bonus(ctx, item) + (forced(ctx, item) and 1 or 0)
+      return math.max(ctx.force.order and 1 or 0, (SCORE.effect(ctx, item, rows, 0, false))) + bonus(ctx, item) + (forced(ctx, item) and 1 or 0)
     end,
     solve = function(ctx, stance, item, target)
       if not here(stance) or not (forced(ctx, item) or clear(ctx, target)) then return {} end

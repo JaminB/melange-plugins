@@ -12,6 +12,7 @@ allow = json.loads((PLUGIN / "tools" / "wum_allowlist.json").read_text(encoding=
 client = {n for names in allow["client"].values() for n in names}
 sim = set(allow["sim"]["allowed"])
 never = allow["never"]
+phone, phone_files = set(allow["phone"]["allowed"]), set(allow["phone"]["files"])
 NAME = re.compile(r"\bwum(?:\.[A-Za-z_][A-Za-z_0-9]*)+")
 
 
@@ -33,6 +34,8 @@ def scan(files, allowed, where):
             for m in NAME.finditer(line):
                 name = m.group(0)
                 used.add(name)
+                if f.name in phone_files and name in phone:
+                    continue
                 if any(name == v or name.startswith(v + ".") for v in never):
                     bad.append(f"{f.name}:{n}: {name} is on the never list")
                 elif name not in allowed and not any(a.startswith(name + ".") for a in allowed):

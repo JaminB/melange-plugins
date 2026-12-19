@@ -2,7 +2,8 @@
 -- think time has passed AND the job is done.
 --
 --   THINK.want = true       this machine plays an AI team in this match: the routes are prepared from its start
---   THINK.start(o) -> job   o: PLAN.decide's; the world is read now. nil, why: there is no turn to plan
+--   THINK.start(o) -> job   o: PLAN.decide's; the world is read now. nil, why: there is no turn to plan. o.run(world, o): another
+--                           search in the decision's place (the phone's); job.plan is what it returns, nil after an error
 --   job.plan                the plan, once job.done; job.ms: the sim time it took
 --   THINK.deadline(job, ms) the plan is due at this sim time: the search stops there with its best
 --   THINK.waited(job, thinkMs) -> overrun ms     logs the turn's line; call it when the wait ends
@@ -21,11 +22,12 @@ do
       if #none > 0 then U.log("info", string.format("no family plays %d panel items yet: %s", #none, table.concat(none, " "))) end
     end
     world.now, world.t0 = ms, ms()
-    job = {o = o, world = world, t0 = ms(), frames = 0, co = coroutine.create(function() return PLAN.decide(world, o) end)}
+    job = {o = o, world = world, t0 = ms(), frames = 0, co = coroutine.create(function() return (o.run or PLAN.decide)(world, o) end)}
     return job
   end
 
   function THINK.cancel() job = nil end
+  function THINK.busy() return job ~= nil end
 
   -- The plan has until sim time `at` (ms): the search stops there with the best it has (PLAN: the anytime rule).
   function THINK.deadline(j, at)
@@ -48,12 +50,12 @@ do
     if coroutine.status(j.co) ~= "dead" then return end
     if not ok then
       U.log("error", "plan", tostring(r))
-      r = {kind = (j.world.ammo.kUtilitySkipGo or 0) ~= 0 and "skip" or "pass", score = 0, level = j.o.level, seed = j.o.seed,
-        work = j.world.work, why = "error"}
+      r = not j.o.run and {kind = (j.world.ammo.kUtilitySkipGo or 0) ~= 0 and "skip" or "pass", score = 0, level = j.o.level, seed = j.o.seed,
+        work = j.world.work, why = "error"} or nil
     end
     j.plan, j.done, j.ms = r, true, ms() - j.t0
     j.co, j.world, job = nil, nil, nil
-    U.log("info", "plan: " .. PLAN.text(r))
+    if not j.o.run then U.log("info", "plan: " .. PLAN.text(r)) end
   end
 
   function THINK.waited(j, thinkMs)

@@ -13,6 +13,7 @@
 --   mock.weapons          {container = {field = value}}: what wum.game.weapon reads; mock.weaponRows: wum.rules.weapons()
 --   mock.worms, mock.turn, mock.ui, mock.notes, mock.testing   what the reads of those names return
 --   mock.stored           wum.storage; mock.env: the mod's environment
+--   mock.methods          wum.web.method by full name; mock.published: what went out on wum.web.channel
 --   mock.faults           errors that escaped a callback: the real game disables a callback after 3
 
 local M = {}
@@ -198,6 +199,14 @@ function M.new()
   wum.storage = {
     get = function(k) return copy(mock.stored[k]) end,
     set = function(k, v) mock.stored[k] = copy(v) end,
+  }
+  mock.methods, mock.published = {}, {}
+  wum.web = {
+    method = function(name, fn) mock.methods["mod.mentat." .. name] = fn end,
+    channel = function(name)
+      return {publish = function(_, t) mock.published[#mock.published + 1] = copy(t) end,
+        subscribers = function() return 1 end, name = "mod.mentat." .. name}
+    end,
   }
   local subs = {}
   wum.events = {on = function(name, fn) subs[#subs + 1] = {name, fn} return #subs end}

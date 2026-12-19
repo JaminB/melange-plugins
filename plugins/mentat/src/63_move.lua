@@ -120,6 +120,214 @@ do
     return out
   end
 
+  -- ------------------------------------------------------------ a phone's way (73_remote)
+  local AT, AT_UP = 30, 40      -- a crate this near a chosen point is what the point is for
+  local DETOUR = 150            -- a crate on nobody's order is worth this much extra walk
+  local SAFE_DROP = 175         -- a fall hurts from 180
+  local MINE = 60               -- no nearer a landmine than this
+  MOVE.MINE, MOVE.SAFE_DROP = MINE, SAFE_DROP
+
+  local function flat(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+
+  -- The nodes a route keeps off, and what one answer costs (NAV.reach's avoidLoad). One that starts beside a mine may still
+  -- walk away from it. It is asked for every way into a node, over and over: each node is worked out once, without a table
+  -- made for it.
+  local function keepClear(g, mines, from)
+    local near = {}           -- {x, y, z, r^2}: a node within r is off
+    for _, m in ipairs(mines) do
+      local r = math.min(MINE, flat(from, m) - 1)
+      if r > 0 then near[#near + 1] = {m.x, m.y, m.z, r * r} end
+    end
+    if #near == 0 then return nil end
+    local known = {}
+    return function(i)
+      local v = known[i]
+      if v ~= nil then return v end
+      local n = g.nodes[i]
+      local x, y, z = n[1], n[2], n[3]
+      v = false
+      for k = 1, #near do
+        local m = near[k]
+        local dx, dz = x - m[1], z - m[3]
+        if dx * dx + dz * dz < m[4] and math.abs(y - m[2]) < 60 then
+          v = true
+          break
+        end
+      end
+      known[i] = v
+      return v
+    end, 0.1 + 0.02 * #near
+  end
+
+  -- Everything a phone's worm can walk to: NAV.reach's table, by the rules of a phone's walk (no mine, no water, no drop that
+  -- hurts). o: level (what it may do: jumps), budget (units), maxMs, ban and blocked (T's: see EXEC.walk). nil: nowhere.
+  function MOVE.ways(world, o)
+    local me, g = world.me, world.nav
+    if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return nil end
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
+    if not start then return nil end
+    local a = allowances(world, LEVELS.get(o.level))
+    a.avoid, a.avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    a.avoid = MOVE.around(g, o.blocked, a.avoid, start)
+    if o.blocked then a.avoidLoad = (a.avoidLoad or 0) + 0.1 * #o.blocked end
+    a.maxDist, a.maxMs, a.max, a.maxDrop, a.ban = o.budget, o.maxMs, #g.nodes, SAFE_DROP, o.ban
+    local R = NAV.reach(g, start, a, world.pause)
+    R.start, R.avoid, R.avoidLoad, R.budget, R.level = start, a.avoid, a.avoidLoad, o.budget, o.level
+    return R
+  end
+  function MOVE.stanceOf(world, R, node)
+    return {id = "n" .. node, kind = "walk", node = node, pos = at(world.nav, node), ms = R.ms[node], dist = R.dist[node],
+      path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = R.start, limit = R.budget, avoid = R.avoid, avoidLoad = R.avoidLoad,
+      maxDrop = SAFE_DROP, level = R.level}
+  end
+
+  -- Places where the worm got stuck ({x, y, z, from = where it stood}) are walked round: off every node beside one that lies
+  -- ahead of where it stood. nil: none.
+  local function stuckAt(g, blocked)
+    if not blocked or #blocked == 0 then return nil end
+    local r2 = (1.1 * g.cell) ^ 2
+    return function(n)
+      for _, p in ipairs(blocked) do
+        if (n[1] - p.x) ^ 2 + (n[3] - p.z) ^ 2 < r2 and math.abs(n[2] - p.y) < 30
+          and (n[1] - p.from.x) * (p.x - p.from.x) + (n[3] - p.from.z) * (p.z - p.from.z) > 0 then return true end
+      end
+      return false
+    end
+  end
+  function MOVE.around(g, blocked, avoid, start)
+    local off = stuckAt(g, blocked)
+    if not off then return avoid end
+    return function(i) return (avoid and avoid(i)) or (i ~= start and off(g.nodes[i])) or false end
+  end
+
+  -- The node a phone's walk starts from: the nearest, as ever; for a worm that slid or fell off the graph, or stands against
+  -- something it got stuck at, the nearest within 3 cells and 40 up or down that is not in that place.
+  function MOVE.start(g, pos, pause, blocked)
+    local off = stuckAt(g, blocked)
+    local near = NAV.nearest(g, pos, pause)
+    if near and not (off and off(g.nodes[near])) then return near end
+    local best, bestD = nil, (3 * g.cell) ^ 2
+    for i, n in ipairs(g.nodes) do
+      local d = (n[1] - pos.x) ^ 2 + (n[3] - pos.z) ^ 2
+      if d < bestD and math.abs(n[2] - pos.y) < 40 and not (off and off(n)) then best, bestD = i, d end
+      if i % 150 == 0 then pause(2) end
+    end
+    return best or near
+  end
+
+  -- A stance planned without a phone's rules, under them: another way to it keeps off the landmines and the drops that hurt.
+  function MOVE.safe(stance, from)
+    local mines, out = {}, {}
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do mines[#mines + 1] = e.pos end
+    for k, v in pairs(stance) do out[k] = v end
+    out.avoid, out.maxDrop = NAV.graph and keepClear(NAV.graph, mines, from), SAFE_DROP
+    return out
+  end
+
+  -- The walk to o.stops[1], with o.stops[2..] still to come: up to three crates that are a small detour, then the stop. A list
+  -- of stances, to be walked in order (empty: stay). o: {stops = {pos, ...}, budget (units left), maxMs (left for walking),
+  -- direct (no detour), ban and blocked (moves and places an earlier try failed at: EXEC.walk)}.
+  -- A detour is taken only when every stop is still in reach and on time after it. No route goes near a mine, into the water
+  -- or down a drop that hurts.
+  function MOVE.tour(world, lv, o)
+    local me, g = world.me, world.nav
+    if not g or not canWalk(me) or o.maxMs <= 0 or o.budget <= 0 then return {} end
+    local start = MOVE.start(g, me.pos, world.pause, o.blocked)
+    if not start then return {} end
+    local avoid, avoidLoad = keepClear(g, world.mines or {}, me.pos)
+    avoid = MOVE.around(g, o.blocked, avoid, start)
+    if o.blocked then avoidLoad = (avoidLoad or 0) + 0.1 * #o.blocked end
+    local function reach(node, dist, ms)
+      local a = allowances(world, lv)
+      a.maxDist, a.maxMs, a.max, a.avoid, a.avoidLoad, a.maxDrop, a.ban = dist, ms, #g.nodes, avoid, avoidLoad, SAFE_DROP, o.ban
+      return NAV.reach(g, node, a, world.pause)
+    end
+    local function closest(R, pos)
+      local best, bestD = R.order[1], math.huge
+      for i, node in ipairs(R.order) do
+        local d = PHYS.dist(at(g, node), pos)
+        if d < bestD then best, bestD = node, d end
+        if i % 20 == 0 then world.pause(1) end
+      end
+      return best
+    end
+    local function near(node, pos) local p = at(g, node) return flat(p, pos) <= AT and math.abs(p.y - pos.y) <= AT_UP end
+
+    -- what each stop is for: the crate lying there, else the point
+    local target, crate, taken = {}, {}, {}
+    for i, stop in ipairs(o.stops) do
+      local best, bestD = nil, AT
+      for ci, c in ipairs(world.crates) do
+        local d = flat(c.pos, stop)
+        if d <= bestD and math.abs(c.pos.y - stop.y) <= AT_UP then best, bestD = ci, d end
+      end
+      crate[i] = best and world.crates[best].pos
+      target[i] = crate[i] or stop
+      if best then taken[best] = true end
+    end
+
+    local here = reach(start, o.budget, o.maxMs)
+    local goal = closest(here, target[1])
+    if not crate[1] and PHYS.dist(at(g, goal), target[1]) >= PHYS.dist(me.pos, target[1]) then goal = start end
+
+    -- what is left over once the stops have what they need
+    local spare, spareMs = o.budget - here.dist[goal], o.maxMs - here.ms[goal]
+    local all, from = near(goal, target[1]), goal
+    for i = 2, #o.stops do
+      if not all then break end
+      local R = reach(from, math.max(0, spare), math.max(0, spareMs))
+      local node = closest(R, target[i])
+      all, from = near(node, target[i]), node
+      spare, spareMs = spare - R.dist[node], spareMs - R.ms[node]
+    end
+
+    local out, cur = {}, start
+    local function stance(R, node, cratePos)
+      return {id = "n" .. node, kind = "walk", node = node, pos = at(g, node), ms = R.ms[node], dist = R.dist[node],
+        path = NAV.path(R, node), kinds = NAV.kinds(R, node), from = cur, cratePos = cratePos, limit = o.budget,
+        avoid = avoid, avoidLoad = avoidLoad, maxDrop = SAFE_DROP}
+    end
+    while all and not o.direct and #out < 3 do
+      local list = {}
+      for ci, c in ipairs(world.crates) do
+        if not taken[ci] and not (world.line and c.pos.y < world.line) then
+          local node, bestD = nil, PICK
+          for i, n in ipairs(here.order) do
+            local p = at(g, n)
+            local d = flat(p, c.pos)
+            if d < bestD and math.abs(p.y - c.pos.y) < 20 then node, bestD = n, d end
+            if i % 20 == 0 then world.pause(1) end
+          end
+          if node and here.dist[node] <= here.dist[goal] + DETOUR then list[#list + 1] = {ci = ci, node = node} end
+        end
+      end
+      table.sort(list, function(a, b)
+        if here.dist[a.node] ~= here.dist[b.node] then return here.dist[a.node] < here.dist[b.node] end
+        return a.ci < b.ci
+      end)
+      local best
+      for k = 1, math.min(#list, 4) do
+        local c = list[k]
+        local R = reach(c.node, o.budget, o.maxMs)
+        if R.dist[goal] then
+          local extra = here.dist[c.node] + R.dist[goal] - here.dist[goal]
+          local extraMs = here.ms[c.node] + R.ms[goal] - here.ms[goal]
+          -- half as long again: a worm walks slower than the graph's estimate
+          if extra <= math.min(DETOUR, spare) and extraMs * 1.5 <= spareMs and (not best or extra < best.extra) then
+            best = {ci = c.ci, node = c.node, R = R, extra = extra, extraMs = extraMs}
+          end
+        end
+      end
+      if not best then break end
+      out[#out + 1] = stance(here, best.node, world.crates[best.ci].pos)
+      taken[best.ci] = true
+      spare, spareMs = spare - best.extra, spareMs - best.extraMs
+      cur, here = best.node, best.R
+    end
+    if goal ~= cur or crate[1] then out[#out + 1] = stance(here, goal, crate[1]) end
+    return out
+  end
+
   -- More ways to a place (rope, flight): MOVE.extra(fn) adds fn(world, lv, out), which appends stances to the list the walk made.
   local extras = {}
   function MOVE.extra(fn) extras[#extras + 1] = fn end

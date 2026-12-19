@@ -6,9 +6,11 @@
 -- "safe", and a hop up a ledge the worm's width does not fit is not tried.
 --
 --   EXEC.go(T, stance, untilMs)   true when there, else false, why: "phase", "time", "stuck", "allowance", "fall", "arc", "landing",
---                                 "no-jump", "crate", "sea", "look" (no answer to a look), or a pilot call's refusal
+--                                 "no-jump", "crate", "sea", "mine" (a step or a landing that closes in on a landmine), "look" (no answer to a look), or a pilot call's refusal
 --   EXEC.jumps = true             the planner may plan routes with jumps
 --   T.moves                       what the route did: {walk (units), jumps, backflips, falls, hurt (HP the falls cost), crates}
+--   T.careful                     a phone's walk: at any level no step or hop that hurts, none towards a landmine ("mine"), none
+--                                 that leads far below its way, and with the camera unknown a look all round
 --   MENTAT_TEST.exec{route = {...}}   a test turn that only goes to a place: see EXEC.routeTurn
 --
 -- The model (re-nav, docs/re/hands-nav.md): a worm walks 1.225 units a tick; a forward jump leaves 15 ticks after the press at
@@ -79,7 +81,7 @@ do
         if hit.y < water + 4 then return "sea" end
         local dmg = EXEC.fallDamage(G * hit.t)
         if dmg > 0 then return "fall", dmg end
-        return nil
+        return nil, nil, hit                    -- (where it comes down: a careful worm looks how far below its way)
       end
       if not why then return "sea" end          -- no land before the path falls to the sea
       EXEC.frame()
@@ -125,6 +127,63 @@ do
     return ticks
   end
 
+  -- A phone's worm looks harder (T.careful), on top of walkStep: what lies to either side of the step (the camera's heading is only
+  -- known to some degrees), no way down far below its way (`low`: a cliff of 140 units does not hurt, but leaves the way), and with
+  -- the camera unknown, all round it.
+  -- What lies `len` units along a heading for a careful worm: perilAt's answer, or "fall" when the ground there, or where a walk
+  -- off the edge there comes down, is below `low` (nil: no matter).
+  local function carefulAt(w, heading, len, water, low)
+    local bad, dmg, h = perilAt(w, heading, len, water)
+    if bad then return bad, dmg end
+    if low and w.pos.y - h < low then return "fall" end
+    if h > 20 then
+      local hit
+      bad, dmg, hit = leavesLand(w, heading, len, 0, water)
+      if bad then return bad, dmg end
+      if low and hit and hit.y < low then return "fall" end
+    end
+  end
+  -- The step that is safe to take: its ticks (fewer by an edge), or nil, why, HP.
+  local function carefulStep(T, w, heading, ticks, low)
+    local water = (wum.game.match() or {}).waterLevel or -1e9
+    if not T.camera then             -- it may go any way: the least that shows which, where some way is not safe
+      for k = 0, 7 do
+        local s = slides(w, k * math.pi / 4, water, 4)
+        if s then return nil, s end
+      end
+      for k = 0, 7 do
+        local bad, dmg = carefulAt(w, k * math.pi / 4, 9, water, low)
+        if bad and phase() == "retreat" then return nil, bad, dmg end      -- no need to go anywhere: it stays
+        if bad then return 2 end
+      end
+      return ticks
+    end
+    local n, bad, dmg = walkStep(T, w, heading, ticks)
+    if not n then return nil, bad, dmg end
+    local function ahead(m, off) return carefulAt(w, heading + off, m * SPEED + 4, water, low) end
+    if n > 5 then
+      if not ahead(n, 0) and not ahead(n // 2, 0) and not ahead(n, 0.35) and not ahead(n, -0.35) then return n end
+      n, bad, dmg = walkStep(T, w, heading, 5)
+      if not n then return nil, bad, dmg end
+    end
+    bad, dmg = ahead(n, 0)
+    if bad then return nil, bad, dmg end
+    return n
+  end
+  -- Whether going from `from` to `to` closes in on a landmine: it ends within MINE - 10 of one and nearer than it began (a worm
+  -- that starts beside a mine may still walk away from it). A mine on a walk's way blew a worm into the sea (fix-drown).
+  local MINE = 60                  -- no nearer a landmine than this (the phone's careful walk uses the same)
+  local function mined(from, to)
+    for _, e in ipairs(wum.game.entities and wum.game.entities("mine") or {}) do
+      local m = e.pos
+      if m and math.abs(m.y - from.y) < 60 then
+        local d = flat(to, m)
+        if d < MINE - 10 and d < flat(from, m) then return true end
+      end
+    end
+    return false
+  end
+
   -- What a worm's own steps are, as a group: a frame of watching tells jumps, flips and falls by the engine's move state.
   local function observe()
     local T = watch
@@ -158,7 +217,8 @@ do
   -- The Move inputs go by the camera, which a mod cannot read. So each step shows which way its inputs went, and the next takes the
   -- best of the eight directions there are. Before the first one has shown it, the directions are tried in turn.
   -- One step towards x, z. Returns how far it got, or nil and why.
-  local function stepTo(T, x, z, ticks)
+  -- y: how high the way is there (a careful worm steps off no edge that leads far below both ends).
+  local function stepTo(T, x, z, ticks, y)
     local w = EXEC.me(T)
     local want, k = math.atan(x - w.pos.x, z - w.pos.z), 0
     local heading = want
@@ -170,13 +230,24 @@ do
       k = (T.probe or 0) % 8
     end
     -- an edge the step would go over: a fall that hurts, or the sea
-    local n, bad, dmg = walkStep(T, w, heading, ticks)
+    local n, bad, dmg
+    if T.careful then
+      n, bad, dmg = carefulStep(T, w, heading, ticks, y and math.min(y, w.pos.y) - 30)
+      w = EXEC.me(T)
+    else
+      n, bad, dmg = walkStep(T, w, heading, ticks)
+    end
     ticks = n or ticks
     if bad then
-      if bad ~= "fall" or T.lv.movement.fallRisk <= 0 then
+      if bad ~= "fall" or T.careful or T.lv.movement.fallRisk <= 0 then
         T.did[#T.did + 1] = "stopped before " .. bad .. (dmg and (" (" .. dmg .. " HP)") or "")
         return nil, bad == "sea" and "sea" or bad == "unsure" and "look" or "fall"
       end
+    end
+    local reach = ticks * SPEED + 4
+    if mined(w.pos, {x = w.pos.x + math.sin(heading) * reach, z = w.pos.z + math.cos(heading) * reach}) then
+      T.did[#T.did + 1] = "stopped before a mine"
+      return nil, "mine"
     end
     local x0, z0 = w.pos.x, w.pos.z
     local ok, why = EXEC.call(T, table.concat(STEPS[k], "+") .. " " .. ticks, "hold", STEPS[k], ticks)
@@ -240,7 +311,8 @@ do
         if not land then return false, "arc" end
         if flat(land, to) > 1.35 * cell or math.abs(land.y - to.y) > 40 then return false, "arc" end
         if not EXEC.hopFits(kind, w.pos, yaw, land) then return false, "arc" end
-        if land.damage > 0 and (m.fallRisk or 0) <= 0 then return false, "fall" end
+        if land.damage > 0 and (T.careful or (m.fallRisk or 0) <= 0) then return false, "fall" end
+        if mined(w.pos, land) then return false, "mine" end
       end
     end
     local ok, why = EXEC.call(T, string.format("face %.3f", yaw), "face", {yaw = yaw, tol = 0.004})
@@ -340,27 +412,37 @@ do
       return true
     end
     if not allowed() then return false, "allowance" end
-    local fromNode = stance.from
+    local fromNode, goal = stance.from, stance.goal or stance.node
     local i, stuck, best = 1, 0, nil
-    local banned, reroutes = {}, 0
+    local careful = T.careful
+    local banned, reroutes = careful and T.banned or {}, 0        -- a phone's are kept for the rest of its turn
     local function result(ok, why)
       watch = nil
       return ok, why
     end
     -- the way from where the worm is, when the one planned has failed
-    local function ban()
+    local function ban(why)
       local a = pts[i - 1] and pts[i - 1].node or fromNode
       if a and pts[i] and pts[i].node then banned[a * 65536 + pts[i].node] = true end
+      -- what stopped it is wider than one link of the graph: a phone's worm goes round the place
+      if careful and T.blocked and pts[i] and (why == "stuck" or why == "mine") then 
+        local p = EXEC.me(T).pos
+        T.blocked[#T.blocked + 1] = {x = pts[i].x, y = pts[i].y, z = pts[i].z, from = {x = p.x, y = p.y, z = p.z}}
+      end
     end
     local function reroute(why)
-      if reroutes >= 3 or not (g and stance.node) then return false end
+      if reroutes >= (careful and 5 or 3) or not (g and goal) then return false end
       reroutes = reroutes + 1
-      local start = NAV.nearest(g, EXEC.me(T).pos, pauser())
+      local start
+      if careful then start = MOVE.start(g, EXEC.me(T).pos, pauser(), T.blocked) else start = NAV.nearest(g, EXEC.me(T).pos, pauser()) end
       if not start then return false end
+      local avoid, load = stance.avoid, stance.avoidLoad
+      if careful and T.blocked and #T.blocked > 0 then avoid, load = MOVE.around(g, T.blocked, avoid, start), (load or 0) + 0.1 * #T.blocked end
       local water = (wum.game.match() or {}).waterLevel or -1e9
-      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500}, pauser())
-      if not R.ms[stance.node] then return false end
-      pts = points(g, NAV.path(R, stance.node), NAV.kinds(R, stance.node))
+      local R = NAV.reach(g, start, {jump = m.jump, backflip = m.backflip, floor = water + 8, max = 3000, ban = banned, hopMs = 2500, maxDist = stance.limit,
+        avoid = avoid, avoidLoad = load, maxDrop = stance.maxDrop}, pauser())
+      if not R.ms[goal] then return false end
+      pts = points(g, NAV.path(R, goal), NAV.kinds(R, goal))
       fromNode, i, stuck, best = start, 1, 0, nil
       T.moves.reroutes = T.moves.reroutes + 1
       T.did[#T.did + 1] = "another way (" .. why .. ")"
@@ -382,7 +464,7 @@ do
           best = d0
           if stuck == 3 then T.camera = nil end
           if stuck > 7 then return "stuck" end
-          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, d0 // SPEED, (untilMs - ms()) // 20)))
+          local moved, why = stepTo(T, a.x, a.z, math.max(1, math.min(15, d0 // SPEED, (untilMs - ms()) // 20)), a.y)
           return not moved and why or nil
         end
         local ok, why = hop(T, q.kind, q, cell)
@@ -412,15 +494,15 @@ do
       if stuck == 3 then T.camera = nil end             -- look again which way the inputs go
       if stuck > 7 then return "stuck" end
       local ticks = math.max(1, math.min(15, d // SPEED, (untilMs - ms()) // 20))
-      local moved, why = stepTo(T, q.x, q.z, math.floor(ticks))
+      local moved, why = stepTo(T, q.x, q.z, math.floor(ticks), q.y)
       return not moved and why or nil
     end
 
     while i <= #pts do
       local why = step()
       if why then
-        if not REROUTE[why] then return result(false, why) end
-        ban()
+        if not REROUTE[why] and not (careful and (why == "sea" or why == "mine")) then return result(false, why) end
+        ban(why)
         if not reroute(why) then return result(false, why) end
       end
     end
@@ -431,6 +513,19 @@ do
     return result(true)
   end
   EXEC.go = EXEC.walk
+
+  -- The last few units to an exact spot, straight and carefully: as near as it gets.
+  function EXEC.reach(T, to, untilMs)
+    local stuck = 0
+    for _ = 1, 14 do
+      local d = flat(EXEC.me(T).pos, to)
+      if d < 2.5 or stuck > 2 or phase() ~= "play" or ms() >= untilMs then return d < 6 end
+      local moved = stepTo(T, to.x, to.z, math.max(1, math.min(8, math.floor(d / SPEED))))
+      if not moved then return false end
+      stuck = moved < 0.5 and stuck + 1 or 0
+    end
+    return false
+  end
   EXEC.fetch = fetch
 
   -- ------------------------------------------------------------ a test turn that only goes to a place
