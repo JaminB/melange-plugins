@@ -7279,31 +7279,39 @@ do
     return false
   end
 
-  -- An aim that hurts nobody: steeply up, where no worm and, if there is such a way, no land is near the line. nil: there is none.
+  -- An aim that hurts nobody: as steeply up as there is a way with no worm near the line or where it hits the land, and no land close by, else lower, down to the
+  -- ground some way off. nil: there is none.
   local function away(T, W)
-    local me, best = EXEC.me(T), nil
+    local me = EXEC.me(T)
     local x, y, z = me.pos.x, me.pos.y + PHYS.K.eye + W.yOff, me.pos.z
     local range = math.min(W.range, 2000)
-    local pitch = math.min(W.aimMax, 1.2)
-    for i = 0, 7 do
-      local yaw = wrap(me.yaw + i * math.pi / 4)
-      local ux, uy, uz = math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)
-      local t = wum.game.landRay and wum.game.landRay(x, y, z, x + ux * range, y + uy * range, z + uz * range)
-      local free = t and t * range or range
-      local safe = free >= 100
-      for _, w in ipairs(wum.game.worms() or {}) do
-        if w.alive and w.slot ~= T.worm then
-          local dx, dy, dz = w.pos.x - x, w.pos.y - y, w.pos.z - z
-          local along = math.max(0, math.min(free, dx * ux + dy * uy + dz * uz))
-          if (dx - along * ux) ^ 2 + (dy - along * uy) ^ 2 + (dz - along * uz) ^ 2 < 60 * 60 then safe = false end
+    local clear, near = W.damageRadius + 60, PHYS.K.wormHit + W.radius + 15      -- from where it hits the land, and from its line
+    for _, pitch in ipairs{1.2, 0.8, 0.4, 0, -0.4} do
+      pitch = math.max(W.aimMin, math.min(W.aimMax, pitch))
+      local best
+      for i = 0, 7 do
+        local yaw = wrap(me.yaw + i * math.pi / 4)
+        local ux, uy, uz = math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+        local t = wum.game.landRay and wum.game.landRay(x, y, z, x + ux * range, y + uy * range, z + uz * range)
+        local free = t and t * range or range
+        local safe = free >= clear
+        for _, w in ipairs(wum.game.worms() or {}) do
+          if w.alive and w.slot ~= T.worm then
+            local dx, dy, dz = w.pos.x - x, w.pos.y + PHYS.K.wormUp - y, w.pos.z - z
+            local along = dx * ux + dy * uy + dz * uz          -- (one beside or behind it is in no danger)
+            if along > 0 and along < free + near and dx * dx + dy * dy + dz * dz - along * along < near * near then safe = false end
+            if t and (dx - free * ux) ^ 2 + (dy - free * uy) ^ 2 + (dz - free * uz) ^ 2 < clear * clear then safe = false end
+          end
         end
+        if safe and (not best or free > best.free) then best = {yaw = yaw, pitch = pitch, free = free} end
       end
-      if safe and (not best or free > best.free) then best = {yaw = yaw, pitch = pitch, free = free} end
+      if best then return best end
     end
-    return best
+    return nil
   end
 
-  -- Ends the play of a gun that still has shots: Skip Go, and where that is refused the shots go into the air.
+  -- Ends the play of a gun that still has shots: Skip Go, and where that is refused the shots go where they hurt nobody.
+  -- (Another item taken is no way out: the phase reads "retreat" then, and the turn still runs to the end of its clock.)
   local function spend(T, W, left)
     if phase() ~= "play" then return end
     if EXEC.call(T, "skip the rest", "skip") and EXEC.wait(TAKEN, function() return phase() ~= "play" end) then return end
@@ -7313,7 +7321,7 @@ do
       local a = away(T, W)
       if not a or not aim(T, a.yaw, a.pitch) then break end
       T.pressAt = ms()
-      if not EXEC.call(T, "fire into the air", "fire", {holdTicks = TAP}) then break end
+      if not EXEC.call(T, "fire at nobody", "fire", {holdTicks = TAP}) then break end
       if EXEC.wait(TAKEN, function() return phase() ~= "play" end) then return end
     end
     if phase() == "play" then U.log("warn", "gun: the rest of the turn could not be ended") end

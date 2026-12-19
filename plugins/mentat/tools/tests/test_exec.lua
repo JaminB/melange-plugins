@@ -594,7 +594,7 @@ do
     g.gun, g.after = {left = o.shots or 2, presses = 0, taken = 0, at = {}}, "play"
     if o.shots then g.mock.weapons = setmetatable({kWeaponShotgun = setmetatable({NumberOfBullets = o.shots}, {__index = WEAPONS.kWeaponShotgun})}, {__index = WEAPONS}) end
     if o.bystander then g.mock.worms[3] = {slot = 5, team = 2, alive = true, health = 100, pos = o.bystander, vel = Z, yaw = 0} end
-    if o.roof then g.wum.game.landRay = function() return o.roof end end
+    if o.roof then g.wum.game.landRay = function(_, y0, _, _, y1) return (not o.open or y1 > y0 + 1300) and o.roof or nil end end
     g.refuse = o.refuse and {skip = "no-ammo"} or nil
     g.plans = {function()
       if not foe.alive or o.reach and #g.specs >= o.reach then return {kind = "skip", ranked = {}} end
@@ -605,7 +605,7 @@ do
       G.presses = G.presses + 1
       if G.hit and g.tick - G.hit < 200 or o.lost and G.taken > 0 then return end
       G.taken, G.left, G.hit, G.at[#G.at + 1] = G.taken + 1, G.left - 1, nil, g.tick
-      if o.hits and g.me.aim < 0.5 then
+      if o.hits and G.taken <= (o.kills or 9) then
         G.hit, foe.health = g.tick, foe.health - 25
         if o.kills == G.taken then foe.health, foe.alive = 0, false end
       end
@@ -648,10 +648,14 @@ do
   local yaw = g.me.yaw
   g = play{hits = true, kills = 1, refuse = true, bystander = {x = 80 * math.sin(yaw), y = 250, z = 80 * math.cos(yaw)}}
   check(g.gun.taken == 2 and math.abs(g.ns.EXEC.wrap(g.me.yaw - yaw)) > 0.5, "gun, not past its own: " .. g.me.yaw .. " " .. yaw)
+  g = play{hits = true, kills = 1, refuse = true, bystander = {x = 20, y = 50, z = 20}}
+  check(g.gun.taken == 2 and g.sec < 2, "gun, a worm right beside it: " .. g.names())
+  g = play{hits = true, kills = 1, refuse = true, roof = 0.01, open = true}
+  check(g.gun.taken == 2 and g.me.aim <= 0.4 and g.me.aim >= 0 and g.sec < 2, "gun, a roof overhead: lower: " .. g.me.aim .. " " .. g.names())
   g = play{hits = true, kills = 1, refuse = true, roof = 0.01}
-  check(g.gun.taken == 1 and g.n == 1 and skips(g) == 1, "gun, a roof overhead: no shot, no loop: " .. g.names())
+  check(g.gun.taken == 1 and g.n == 1 and skips(g) == 1, "gun, walled in: no shot, no loop: " .. g.names())
   g = play{lost = true, refuse = true}
-  check(g.n <= 5 and skips(g) == 1, "gun, nothing is taken: it gives up: " .. g.n)
+  check(g.n <= 5 and skips(g) == 1, "gun, no press is taken: it gives up: " .. g.n .. " " .. g.names())
 end
 
 -- a shotgun's second shot is aimed anew
