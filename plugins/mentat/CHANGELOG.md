@@ -18,6 +18,8 @@
 - Phone teams: places to shoot from are looked for all over the worm's reach, not only close by, and a weapon is only said to reach
   nobody when every place was tried. Poison counts as hitting an enemy, and as harm to the own team; the Sentry Gun can be ordered;
   the Starburst, which kills the worm that rides it, no longer. A press the game does not take no longer ends the order.
+- Guns with two or three shots: when the target is dead or out of reach after the first, the turn ends at once instead of waiting
+  for the clock (two minutes for a phone). The second shot after a hit waits until the game takes it; before, it could be lost.
 - Phone teams: a worm that gets stuck, lands wide of its mark or slides off its route finds another way from there, round what
   stopped it. It looks at the whole step and at where walking off a ledge would take it, so it no longer walks into a fall that hurts.
 - Phone teams: the badge over a phone's team reads "Phone".

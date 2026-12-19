@@ -582,12 +582,85 @@ do
   check(g.me.pos.x > 100, "CPU 3 goes on: x " .. g.me.pos.x)
 end
 
+-- a gun's later shots: the engine waits in "play" for them all, so the turn is ended whatever becomes of them. As measured, a
+-- press less than 4 s after a shot that hit is lost, and the play ends a second after the last shot
+do
+  local Z = {x = 0, y = 0, z = 0}
+  -- o: shots, hits (of each shot), kills (by that shot), reach (from this plan on there is no shot), lost (no later press is taken),
+  -- refuse (Skip Go is), roof, bystander, team
+  local function play(o)
+    local g = game{level = 6}
+    local foe = g.mock.worms[2]
+    g.gun, g.after = {left = o.shots or 2, presses = 0, taken = 0, at = {}}, "play"
+    if o.shots then g.mock.weapons = setmetatable({kWeaponShotgun = setmetatable({NumberOfBullets = o.shots}, {__index = WEAPONS.kWeaponShotgun})}, {__index = WEAPONS}) end
+    if o.bystander then g.mock.worms[3] = {slot = 5, team = 2, alive = true, health = 100, pos = o.bystander, vel = Z, yaw = 0} end
+    if o.roof then g.wum.game.landRay = function() return o.roof end end
+    g.refuse = o.refuse and {skip = "no-ammo"} or nil
+    g.plans = {function()
+      if not foe.alive or o.reach and #g.specs >= o.reach then return {kind = "skip", ranked = {}} end
+      return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan", option = {yaw = 1.5, pitch = 0.1}}
+    end}
+    g.onFire = function()
+      local G = g.gun
+      G.presses = G.presses + 1
+      if G.hit and g.tick - G.hit < 200 or o.lost and G.taken > 0 then return end
+      G.taken, G.left, G.hit, G.at[#G.at + 1] = G.taken + 1, G.left - 1, nil, g.tick
+      if o.hits and g.me.aim < 0.5 then
+        G.hit, foe.health = g.tick, foe.health - 25
+        if o.kills == G.taken then foe.health, foe.alive = 0, false end
+      end
+      if G.left == 0 then G.over = g.tick + 53 end
+    end
+    g.turn(1)
+    for _ = 1, 3000 do
+      g.frame()
+      if g.gun.over and g.tick >= g.gun.over then g.phase = "retreat" end
+      if g.gun.taken > 0 and g.phase ~= "play" then break end
+    end
+    g.sec = (g.tick - (g.gun.at[#g.gun.at] or g.tick)) * 0.02
+    g.n = g.gun.presses
+    g.frame(300)
+    g.ok("gun")
+    check(g.gun.presses == g.n, "gun: nothing after the turn's end")
+    return g
+  end
+  local function skips(g) local n = 0 for _, c in ipairs(g.calls) do if c[1] == "skip" then n = n + 1 end end return n end
+
+  local g = play{hits = true}
+  check(g.gun.taken == 2 and g.n == 2 and skips(g) == 0 and g.gun.at[2] - g.gun.at[1] >= 200 and g.sec < 2,
+    "gun, two hits: " .. g.names() .. " " .. g.sec)
+  g = play{}
+  check(g.gun.taken == 2 and g.n == 2 and skips(g) == 0 and g.gun.at[2] - g.gun.at[1] < 120, "gun, a miss: no long wait: " .. g.gun.at[2] - g.gun.at[1])
+  g = play{hits = true, kills = 1}
+  check(g.gun.taken == 1 and skips(g) == 1 and g.sec < 6, "gun, dead after the first: " .. g.names() .. " " .. g.sec)
+  g = play{hits = true, reach = 2}
+  check(g.gun.taken == 1 and skips(g) == 1 and g.sec < 6, "gun, out of reach: " .. g.names() .. " " .. g.sec)
+  g = play{lost = true}
+  check(g.gun.taken == 1 and g.n == 3 and skips(g) == 1 and g.sec < 10, "gun, presses not taken: " .. g.n .. " " .. g.sec)
+  g = play{shots = 3, hits = true}
+  check(g.gun.taken == 3 and skips(g) == 0, "gun, three shots: " .. g.names())
+  g = play{shots = 3, hits = true, kills = 2}
+  check(g.gun.taken == 2 and skips(g) == 1 and g.sec < 6, "gun, three shots, dead after two: " .. g.names())
+
+  -- Skip Go refused: the rest goes into the air, clear of worms; with no such way it does nothing, and ends
+  g = play{hits = true, kills = 1, refuse = true}
+  check(g.gun.taken == 2 and g.n == 2 and g.me.aim >= 1 and g.sec < 2, "gun, into the air: " .. g.names() .. " " .. g.me.aim)
+  local yaw = g.me.yaw
+  g = play{hits = true, kills = 1, refuse = true, bystander = {x = 80 * math.sin(yaw), y = 250, z = 80 * math.cos(yaw)}}
+  check(g.gun.taken == 2 and math.abs(g.ns.EXEC.wrap(g.me.yaw - yaw)) > 0.5, "gun, not past its own: " .. g.me.yaw .. " " .. yaw)
+  g = play{hits = true, kills = 1, refuse = true, roof = 0.01}
+  check(g.gun.taken == 1 and g.n == 1 and skips(g) == 1, "gun, a roof overhead: no shot, no loop: " .. g.names())
+  g = play{lost = true, refuse = true}
+  check(g.n <= 5 and skips(g) == 1, "gun, nothing is taken: it gives up: " .. g.n)
+end
+
 -- a shotgun's second shot is aimed anew
 do
   local g = game()
   g.after = "play"
   local function gun(o) return attack{item = "kWeaponShotgun", key = "Shotgun", family = "hitscan", option = {yaw = #g.specs, pitch = 0.1}} end
   g.plans = {gun}
+  g.onFire = function() if g.fired == 2 then g.phase = "retreat" end end      -- the engine ends the play with the last shot
   g.turn(1)
   g.frame(900)
   g.ok("shotgun")
@@ -1467,6 +1540,7 @@ do
     end}
     g.mock.worms[3] = {slot = 1, team = 0, alive = true, health = 100, pos = {x = 90, y = 50, z = 0}, vel = {x = 0, y = 0, z = 0}}
     g.onFire = function()
+      if g.fired == 2 then g.phase = "retreat" end      -- the engine ends the play with the last shot
       if dies then
         for _, w in ipairs(g.mock.worms) do
           if w.slot == 0 then w.alive = false end
@@ -1477,6 +1551,7 @@ do
     g.frame(600)
     g.ok("second shot")
     check(g.fired == (dies and 2 or 1), "another target only for a dead one: " .. tostring(g.fired) .. " " .. tostring(dies))
+    check((find(g, "skip") ~= nil) == not dies, "the shot not made is skipped: " .. g.names())
   end
 
   -- the worm dies between a gun's shots: the first was fired, and the result says so

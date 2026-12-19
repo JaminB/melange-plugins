@@ -7192,6 +7192,13 @@ do
     return nil, why
   end
 
+  -- Each worm's health, by slot.
+  local function healths()
+    local out = {}
+    for _, w in ipairs(wum.game.worms() or {}) do out[w.slot] = w.alive and w.health or 0 end
+    return out
+  end
+
   -- One press of fire along the plan's option, with the level's error. True when it was made.
   local function shot(T, plan, W)
     local c = plan.option
@@ -7224,6 +7231,7 @@ do
     local before = shells()
     -- the engine's charge starts a tick after the press
     local had = W.class == "sentry" and wum.game.ammo and (wum.game.ammo(T.team) or {})[plan.item]
+    T.pressAt, T.healths = ms(), W.class == "gun" and healths() or nil
     ok, why = EXEC.call(T, "fire " .. ticks, "fire", {holdTicks = c.hold and W.powered and ticks + 1 or ticks})
     if not ok then return nil, why end
     -- The game stands a sentry gun only on flat, free ground in front of the worm: turn until it is taken.
@@ -7250,16 +7258,86 @@ do
     return true
   end
 
-  -- A gun with two or three shots: each later one is aimed anew, for the first throws its victim about.
-  local function rest(T, plan, W)
-    for _ = 2, W.shots do
-      EXEC.sleep(1200)
-      EXEC.wait(5000, function()
-        for _, w in ipairs(wum.game.worms() or {}) do
-          if w.alive and math.abs(w.vel.x) + math.abs(w.vel.y) + math.abs(w.vel.z) > 1 then return false end
+  -- Ends a turn that nothing is done with. A worm that cannot skip turns a little: without any input, the turn would count as
+  -- that of a dead pilot.
+  local function pass(T, skip)
+    if skip and EXEC.call(T, "skip", "skip") then return end
+    EXEC.call(T, "turn", "face", {yaw = EXEC.me(T).yaw + 0.05})
+  end
+
+  -- A gun with two or three shots. The engine ends the turn's play only once all of them are fired: one that is not made has to be
+  -- ended here, or everybody waits for the clock. Measured: after a shot that hit a worm, a press 1.1 to 2 s later is lost and one
+  -- 4 s later is taken; after a miss one is taken at once; the play ends 1.1 s after the last; Skip Go is taken between two shots.
+  local HIT_GAP, MISS_GAP = 4000, 1200      -- ms from one press to the next
+  local TAKEN = 2000                        -- ms after the last press in which the play ends
+
+  -- Whether the last press hit somebody.
+  local function hurt(T)
+    for slot, h in pairs(healths()) do
+      if h < (T.healths and T.healths[slot] or h) then return true end
+    end
+    return false
+  end
+
+  -- An aim that hurts nobody: steeply up, where no worm and, if there is such a way, no land is near the line. nil: there is none.
+  local function away(T, W)
+    local me, best = EXEC.me(T), nil
+    local x, y, z = me.pos.x, me.pos.y + PHYS.K.eye + W.yOff, me.pos.z
+    local range = math.min(W.range, 2000)
+    local pitch = math.min(W.aimMax, 1.2)
+    for i = 0, 7 do
+      local yaw = wrap(me.yaw + i * math.pi / 4)
+      local ux, uy, uz = math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+      local t = wum.game.landRay and wum.game.landRay(x, y, z, x + ux * range, y + uy * range, z + uz * range)
+      local free = t and t * range or range
+      local safe = free >= 100
+      for _, w in ipairs(wum.game.worms() or {}) do
+        if w.alive and w.slot ~= T.worm then
+          local dx, dy, dz = w.pos.x - x, w.pos.y - y, w.pos.z - z
+          local along = math.max(0, math.min(free, dx * ux + dy * uy + dz * uz))
+          if (dx - along * ux) ^ 2 + (dy - along * uy) ^ 2 + (dz - along * uz) ^ 2 < 60 * 60 then safe = false end
         end
-        return true
-      end)
+      end
+      if safe and (not best or free > best.free) then best = {yaw = yaw, pitch = pitch, free = free} end
+    end
+    return best
+  end
+
+  -- Ends the play of a gun that still has shots: Skip Go, and where that is refused the shots go into the air.
+  local function spend(T, W, left)
+    if phase() ~= "play" then return end
+    if EXEC.call(T, "skip the rest", "skip") and EXEC.wait(TAKEN, function() return phase() ~= "play" end) then return end
+    for _ = 1, left + 1 do
+      EXEC.wait(HIT_GAP, function() return phase() ~= "play" or ms() >= T.pressAt + HIT_GAP end)
+      if phase() ~= "play" then return end
+      local a = away(T, W)
+      if not a or not aim(T, a.yaw, a.pitch) then break end
+      T.pressAt = ms()
+      if not EXEC.call(T, "fire into the air", "fire", {holdTicks = TAP}) then break end
+      if EXEC.wait(TAKEN, function() return phase() ~= "play" end) then return end
+    end
+    if phase() == "play" then U.log("warn", "gun: the rest of the turn could not be ended") end
+  end
+
+  -- Whether every worm is at rest.
+  local function calm()
+    for _, w in ipairs(wum.game.worms() or {}) do
+      if w.alive and math.abs(w.vel.x) + math.abs(w.vel.y) + math.abs(w.vel.z) > 1 then return false end
+    end
+    return true
+  end
+
+  -- Each later shot is aimed anew, for the first throws its victim about.
+  local function rest(T, plan, W)
+    local left, tries = W.shots - 1, 2 * (W.shots - 1)
+    while left > 0 and tries > 0 do
+      tries = tries - 1
+      EXEC.sleep(math.max(0, T.pressAt + MISS_GAP - ms()))
+      EXEC.wait(5000, calm)
+      if hurt(T) then                       -- (told up to 1.5 s after the shot)
+        EXEC.sleep(math.max(0, T.pressAt + HIT_GAP - ms()))
+        EXEC.wait(5000, calm)
+      end
       if phase() ~= "play" then return end
       -- (a phone's second shot goes elsewhere only when its target is gone, and then only where it hurts none of its own)
       local p = again(T, plan)
@@ -7267,8 +7345,14 @@ do
         local w = T.phone and plan.target and REMOTE.enemies(T.team)[plan.target.slot]
         if not (w and w.health > 0) then p = again(T, plan, true) end
       end
-      if not p or not shot(T, p, W) then return end
+      if not p or not shot(T, p, W) then break end
+      left = left - 1
+      if left == 0 then
+        if EXEC.wait(TAKEN, function() return phase() ~= "play" end) then return end
+        left = 1                            -- a press was not taken: once more
+      end
     end
+    spend(T, W, left)
   end
 
   -- The common items: shells, grenades, guns, melee, things put down. True when the item was used; nil, why when not.
@@ -7306,13 +7390,6 @@ do
   end
 
   -- ------------------------------------------------------------ the turn
-  -- Ends a turn that nothing is done with. A worm that cannot skip turns a little: without any input, the turn would count as
-  -- that of a dead pilot.
-  local function pass(T, skip)
-    if skip and EXEC.call(T, "skip", "skip") then return end
-    EXEC.call(T, "turn", "face", {yaw = EXEC.me(T).yaw + 0.05})
-  end
-
   -- The retreat itself, once the retreat clock runs.
   local function retire(T, retreat)
     if T.phone then T.careful, retreat = true, MOVE.safe(retreat, EXEC.me(T).pos) end    -- a phone's worm, after its shot too
