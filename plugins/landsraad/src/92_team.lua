@@ -7,7 +7,7 @@ do
   local R, TEAMS = ST.ROSTER, ST.TEAMS
   local HOME = SHELL.homePage
 
-  local LEVELS = {{"Easy", 1}, {"Easy +", 2}, {"Medium", 3}, {"Medium +", 4}, {"Hard", 5}, {"Expert", 6}}
+  local LEVELS = {{"Easy", 1}, {"Easy +", 2}, {"Medium", 3}, {"Medium +", 4}, {"Hard", 5}}
   local SAYS = {"Misses often. Good for a first match.", "Misses a little less.", "Misses now and then.", "Hits more than it misses.",
     "Rarely misses and plans ahead.", "Hardly ever misses. Be warned."}
   -- What a character likes to do, in plain words (the mod that plays them gives names only; this follows its play styles).
@@ -41,7 +41,7 @@ do
   end
 
   local function levelRow(px, y, s, level, set, ro)
-    local v = KIT.seg("team.lvl", px + 298 * s, y, px + 938 * s, y + 42 * s, LEVELS, level, {size = 17 * s, widths = {96, 98, 112, 122, 96, 116}, enabled = not ro})
+    local v = KIT.seg("team.lvl", px + 298 * s, y, px + 938 * s, y + 42 * s, LEVELS, level, {size = 17 * s, widths = {118, 122, 134, 146, 120}, enabled = not ro})
     if v then set(v) end
     SKIN.text(px + 954 * s, y, SAYS[level] or "", 16 * s, C.gold, {vcenter = 42 * s, maxWidth = 284 * s})
   end

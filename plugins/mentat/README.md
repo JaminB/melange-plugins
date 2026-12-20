@@ -8,7 +8,7 @@ every player needs it. Needs Melange 0.21.0 and Landsraad 1.3.0.
 | Level | Plays like |
 | --- | --- |
 | CPU 1 to CPU 5 | The game's own CPU players of those levels. |
-| God | Perfect within what a person could see and press. |
+| God | Not offered for computer players yet. The best chess move on a phone earns it. |
 
 Every level plays through the same inputs a person's machine sends. None reads what a person could not see (what is in a
 crate, whether a mine is a dud, an enemy's weapons).

@@ -210,11 +210,16 @@ do
 
   -- How good a computer player is, in words (the phone's own set-up says Easy, Medium and Hard for 1, 3 and 5 too).
   local LEVELS = {"Easy", "Easy +", "Medium", "Medium +", "Hard", "Expert"}
+  -- The best a computer player can be set to. Expert (6) is held back until it plays better than Hard: nothing offers it, and
+  -- a request, a proposal or a saved match that asks for it gets Hard. A phone's team is not held to it.
+  R.TOP = 5
 
   function R.levels()
     local out = {}
     local b = R.brain()
-    for _, l in ipairs(b and b.levels or {}) do out[#out + 1] = {level = l.level, label = LEVELS[l.level] or l.label or tostring(l.level)} end
+    for _, l in ipairs(b and b.levels or {}) do
+      if l.level <= R.TOP then out[#out + 1] = {level = l.level, label = LEVELS[l.level] or l.label or tostring(l.level)} end
+    end
     return out
   end
 
@@ -371,7 +376,7 @@ do
     local pid = resolvePersona(listedPersona(spec.persona) and spec.persona or "random", ai)
     local name = type(spec.name) == "string" and U.trim(spec.name) or ""
     if name == "" or #name > MAX_NAME then name = pickName(pid, ai) end
-    return {name = name, level = U.clamp(math.floor(U.num(spec.level) or DEF_LEVEL), 1, 6), persona = pid, seed = rand(MAX_SEED),
+    return {name = name, level = U.clamp(math.floor(U.num(spec.level) or DEF_LEVEL), 1, R.TOP), persona = pid, seed = rand(MAX_SEED),
       worms = U.clamp(math.floor(U.num(spec.worms) or DEF_WORMS), 1, 8), owner = spec.owner}
   end
 
@@ -495,6 +500,9 @@ do
   function R.tidy(t)
     if not R.has(t) then return t end
     if type(t.ai) ~= "table" or #t.ai == 0 then t.ai = nil end
+    for _, a in ipairs(t.ai or {}) do
+      if not R.isPhone(a) and (U.num(a.level) or 0) > R.TOP then a.level = R.TOP end
+    end
     local humans = R.humans()
     local teams = loadSides(t, humans)
     fitSides(t, teams)
@@ -689,7 +697,7 @@ do
         return refuse(string.format("%s's PC runs %d computer player%s already, the most allowed", R.nameOf(v), n, n == 1 and "" or "s"))
       end
       a.owner = v
-    elseif field == "level" then a.level = U.clamp(math.floor(v), 1, 6)
+    elseif field == "level" then a.level = U.clamp(math.floor(v), 1, R.TOP)
     elseif field == "worms" then a.worms = U.clamp(math.floor(v), 1, 8)
     else return false, "field" end
     return commit(nd, "Computer player " .. a.name, "m" .. i .. "." .. field)
@@ -797,7 +805,7 @@ do
         local id, level, worms = int(e[1], 1, 999), int(e[2], 1, 6), int(e[4], 1, 8)
         if id and level and worms and not seen[id] and listedPersona(e[3]) then
           seen[id] = true
-          out[#out + 1] = {id = id, level = level, persona = e[3], worms = worms, withMe = e[5] == 1}
+          out[#out + 1] = {id = id, level = math.min(level, R.TOP), persona = e[3], worms = worms, withMe = e[5] == 1}
         end
       end
     end
@@ -911,7 +919,7 @@ do
     if why then return refuse(why) end
     local id = (setting("roster.ask", 0, 0, 999) % 999) + 1
     pcall(wum.storage.set, "roster.ask", id)
-    asks[#asks + 1] = {id = id, level = int(spec.level, 1, 6) or DEF_LEVEL, persona = listedPersona(spec.persona) and spec.persona or "random",
+    asks[#asks + 1] = {id = id, level = math.min(int(spec.level, 1, 6) or DEF_LEVEL, R.TOP), persona = listedPersona(spec.persona) and spec.persona or "random",
       worms = int(spec.worms, 1, 8) or DEF_WORMS, withMe = spec.withMe == true}
     if not publish() then
       table.remove(asks)

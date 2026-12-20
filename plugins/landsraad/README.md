@@ -13,7 +13,7 @@ not by this plugin: Landsraad edits a draft and turns it on. The label in the co
 | Part | What it does |
 | --- | --- |
 | The match | Its name and version, the rules people change most, the map, and what you changed. **Change match** opens the other matches and the ones you saved. |
-| Who's playing | One row per team. The letter is the side: press it to put teams together. A computer player's strength is on its row; a press on the row shows the rest (six strengths, character, side, worms, name). |
+| Who's playing | One row per team. The letter is the side: press it to put teams together. A computer player's strength is on its row; a press on the row shows the rest (five strengths, character, side, worms, name). |
 | + Computer player | Adds one: Medium, with a character. In a lobby the other players can ask for one and the host says yes or no. |
 | + Person | Somebody who passes the mouse round, somebody on a phone, or you from your own phone. |
 | Worms each, More | Worms for every team; under More, worms by start order, safe places, the most teams, computer players per person, and whether a computer takes over for somebody who leaves. |

@@ -119,7 +119,7 @@ do
   check(press(mock, ns, "home.r3.side") and ns.W.popoverOpen(), "its side from the letter")
   mock.click(3, 3) mock.frames(40)
   check(openRow(mock, ns, 3), "the row opens the team")
-  check(H.press(mock, "team.lvl.4") and ns.ST.doc().teams.ai[1].level == 4, "all six strengths there")
+  check(H.press(mock, "team.lvl.4") and ns.ST.doc().teams.ai[1].level == 4, "all five strengths there")
   check(H.press(mock, "team.worms.inc") and ns.ST.doc().teams.ai[1].worms == 5, "its worms")
   local was = ns.ST.doc().teams.ai[1].name
   check(H.press(mock, "team.rename") and ns.ST.doc().teams.ai[1].name ~= was, "another name")
@@ -137,11 +137,14 @@ do
   R.update(1, "worms", 8)
   R.update(2, "persona", "smuggler")
   t = ns.ST.doc().teams
-  check(t.ai[1].level == 6 and t.ai[1].worms == 8 and t.ai[2].persona == "smuggler", "fields edited")
+  check(t.ai[1].level == 5 and t.ai[1].worms == 8 and t.ai[2].persona == "smuggler", "fields edited")
   check(t.ai[2].name == "Night Cargo" or t.ai[2].name == "Dune Runners", "the name follows the persona: " .. t.ai[2].name)
   R.update(2, "persona", "random")
   check(ns.ST.doc().teams.ai[2].persona ~= "random", "random is resolved")
-  check(anywhere(mock, ns, "Expert") and not anywhere(mock, ns, "God"), "level 6 reads Expert")
+  check(not anywhere(mock, ns, "Expert") and not anywhere(mock, ns, "God"), "Expert is offered nowhere")
+  check(#R.levels() == 5 and R.levels()[5].label == "Hard", "nor listed for the tools")
+  local kept = R.tidy{ai = {{name = "Old", level = 6, persona = "smuggler", seed = 1, worms = 4}, {name = "Phone", level = 6, persona = "companion", seed = 1, worms = 4}}}
+  check(kept.ai[1].level == 5 and kept.ai[2].level == 6, "a saved Expert loads as Hard, a phone's team is left alone")
   -- slots: 2 players at the lobby's (6 each) + 8 + 4 = 24 > 16
   check(t.slots == 32, "slots 32 past 16 worms")
   R.update(1, "worms", 1)
@@ -341,6 +344,7 @@ do
   mock.frames(60)
   local doc = ns.ST.doc()
   local nd, why = R.apply(doc, {mentats = {{level = 6, worms = 8, with = "Player2"}, {owner = "Player2", persona = "smuggler"}}, takeover = true})
+  check(nd and nd.teams.ai[1].level == 5, "a proposal for Expert gets Hard")
   check(nd and wum.rules.validate(nd) == true, "applies: " .. tostring(why))
   check(nd.teams.ai[1].owner == key(A) and nd.teams.ai[1].side == 1 and nd.teams.ai[2].owner == key(B) and nd.teams.ai[2].side == nil, dump(nd.teams))
   check(nd.teams.takeover.on and nd.teams.slots == 32 and doc.teams == nil, "takeover, slots; the source is untouched")

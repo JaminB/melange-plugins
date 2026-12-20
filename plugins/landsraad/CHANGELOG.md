@@ -3,7 +3,7 @@
 - One page instead of six tabs. F8 shows what you play on the left, who plays on the right, and **Start match**. Rules and weapons, saved matches, Ask Claude and your own settings are one step in, with Back.
 - **Start match** starts a local game from the panel, with 1 to 4 people and a map you pick or a surprise. **Same again** repeats the last match; **Me against a computer** starts one right away. These need Melange 0.21; on an older version the panel says what to press in the game's own menu.
 - **Choose a match**: one card for each kind, with its versions on the card. Kanly is one card, with Original and Melee.
-- **+ Computer player** adds one in a press, with Easy, Medium, Hard and Expert on its row. Expert is the level that was called God. A press on the row shows all six strengths, its character, side and worms.
+- **+ Computer player** adds one in a press, with Easy, Medium and Hard on its row. A press on the row shows all five strengths, its character, side and worms.
 - **+ Person** adds somebody who passes the mouse round, or somebody on a phone. People on this PC can have names.
 - A saved match remembers who played and its map, if you want it to. The files stay readable for older versions.
 - Landsraad remembers whether your match or the normal game is next, also after a restart (Melange 0.21). A lobby you make plays it, and a message says so with a way back. A lobby that becomes yours because the host left plays the normal game until you press **Play my match**. Missions and challenges keep their own rules.

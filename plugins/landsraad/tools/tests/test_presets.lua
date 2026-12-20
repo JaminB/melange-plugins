@@ -258,14 +258,14 @@ do
   PLAY.setMap{id = "dunes", title = "Dunes"}
   save(mock, ns, "Friday night")
   H.check(mock.rules.presets["friday-night"].doc.humans == nil, "the file holds nothing an older version would refuse")
-  H.check(H.drawn(mock, "You, Player 2, Alex, 1 computer (Expert)"), "the list says who plays")
+  H.check(H.drawn(mock, "You, Player 2, Alex, 1 computer (Hard)"), "the list says who plays")
   H.check(PRE.saveAs("rules only", false, false) and mock.rules.presets["rules-only"].doc.teams.ai == nil, "and one without players")
   R.remove(1)
   R.removePerson(3)
   PLAY.setMap(nil)
   H.check(R.offlineHumans() == 2 and #R.ai(ns.ST.doc()) == 0, "another line-up meanwhile")
   H.check(PRE.load("friday-night"), "use it")
-  H.check(R.offlineHumans() == 3 and R.defaultName(3, R.names()["3"]) == "Alex" and R.ai(ns.ST.doc())[1].level == 6 and PLAY.map().id == "dunes", "everybody is back")
+  H.check(R.offlineHumans() == 3 and R.defaultName(3, R.names()["3"]) == "Alex" and R.ai(ns.ST.doc())[1].level == 5 and PLAY.map().id == "dunes", "everybody is back")
   H.check(PRE.load("rules-only") and R.offlineHumans() == 3 and #R.ai(ns.ST.doc()) == 1, "the other leaves the line-up alone")
   -- saved as two people and nobody else: the computer player of now does not stay
   R.remove(1)

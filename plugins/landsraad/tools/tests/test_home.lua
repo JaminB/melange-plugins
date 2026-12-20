@@ -74,7 +74,8 @@ do
   H.press(mock, "home.person#1") mock.frame()
   check(R.offlineHumans() == 3, "a third person")
   H.press(mock, "home.add") mock.frame()
-  check(H.press(mock, H.rowId(ns, "home.r4.lvl.4")), "a computer player, Expert")
+  check(H.press(mock, H.rowId(ns, "home.r4.lvl.3")), "a computer player, Hard")
+  check(not H.region(mock, H.rowId(ns, "home.r4.lvl.4")), "and nothing above Hard")
   ST.setField("WormHealth", 150)
   H.press(mock, "home.map") mock.frames(12)
   check(H.drawn(mock, "Two Towers") and H.press(mock, "map.dunes") and ns.SHELL.tab == "home", "a map")
@@ -83,7 +84,7 @@ do
   check(H.press(mock, "home.start"), "Start match")
   local s = mock.rules.started[1]
   check(s.humans + #s.doc.teams.ai == rows and rows == 4, "the teams on the page are the teams that start")
-  check(s.map == "dunes" and s.doc.mode == "kanly/kanly-melee" and s.doc.scheme.WormHealth == 150 and s.doc.teams.ai[1].level == 6, "map, match, rules and strength")
+  check(s.map == "dunes" and s.doc.mode == "kanly/kanly-melee" and s.doc.scheme.WormHealth == 150 and s.doc.teams.ai[1].level == 5, "map, match, rules and strength")
   begin(mock) finish(mock)
   -- something else meanwhile
   ST.rebase(STD, "reset")
@@ -104,7 +105,7 @@ do
   check(H.press(m2, "home.again"), "Same again")
   local a = m2.rules.started[1]
   check(a and a.humans == 3 and a.map == "dunes" and a.doc.mode == "kanly/kanly-melee" and a.doc.scheme.WormHealth == 150 and #a.doc.teams.ai == 1
-    and a.doc.teams.ai[1].level == 6, "the same match, people, map and computer player")
+    and a.doc.teams.ai[1].level == 5, "the same match, people, map and computer player")
   H.noErrors(mock, "start")
   H.noErrors(m2, "again")
 end

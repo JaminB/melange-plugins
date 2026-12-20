@@ -258,11 +258,11 @@ do
     return HOME.keys(out, doc)
   end
 
-  local LEVELS = {{"Easy", 1}, {"Medium", 3}, {"Hard", 5}, {"Expert", 6}}
-  local BETWEEN = {[2] = {{"Easy +", 2}, LEVELS[2], LEVELS[3], LEVELS[4]}, [4] = {LEVELS[1], {"Medium +", 4}, LEVELS[3], LEVELS[4]}}
-  local LEVEL_W = {widths = {72, 90, 72, 82}}
+  local LEVELS = {{"Easy", 1}, {"Medium", 3}, {"Hard", 5}}
+  local BETWEEN = {[2] = {{"Easy +", 2}, LEVELS[2], LEVELS[3]}, [4] = {LEVELS[1], {"Medium +", 4}, LEVELS[3]}}
+  local LEVEL_W = {widths = {98, 120, 98}}
 
-  -- The four levels of a row; one between two of them shows on the lower button.
+  -- The three levels of a row; one between two of them shows on the lower button.
   function HOME.levels(level) return BETWEEN[level] or LEVELS end
 
   -- The name of a row's controls: the team's own, so that a list that is open, or a press on its way, stays with its team when
