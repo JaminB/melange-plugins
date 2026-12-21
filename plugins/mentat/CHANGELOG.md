@@ -3,7 +3,8 @@
 First version. Needs Melange 0.21.0 and Landsraad 1.3.0 or later.
 
 - Computer teams as allies or opponents, online and offline, at levels CPU 1 to CPU 5. They play through the same inputs as a person.
-- Eight personalities that play visibly differently, with team names, voices, moods and speech bubbles.
+- Eight personalities with their own team names, voices, moods and speech bubbles. Each leans towards its own kind of
+  move; in play the differences are still small.
 - They walk, jump and fly to a good spot, pick up crates, and get away after a shot.
 - They use the whole arsenal, and read other plugins' weapons: Kindjal's Grave Spade, for example. With Sandtide, a cursed
   worm tears its tail off in time.

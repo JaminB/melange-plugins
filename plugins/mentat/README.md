@@ -27,7 +27,8 @@ crate, whether a mine is a dud, an enemy's weapons).
 | Navigator | Long range, rarely moves. |
 | Random | The host's machine picks one. |
 
-A persona changes which good move is picked, never how well the level aims. Each has invented team and worm names, a
+A persona changes which good move is picked, never how well the level aims. So far the differences in play are small:
+the tests have not yet shown that one persona plays measurably unlike another. Each has invented team and worm names, a
 look, and one of the game's own voices. Each team strays a little from its persona, and each worm from its team, by the
 team's seed.
 
