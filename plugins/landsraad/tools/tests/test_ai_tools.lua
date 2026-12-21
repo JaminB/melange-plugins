@@ -105,6 +105,16 @@ do
   end
 end
 
+-- 1b. the roster tools on a core without AI teams: readable, and a set is refused without touching the proposal
+do
+  local _, _, ns, S, call = load()
+  local g = call("roster_get")
+  check(g.ok and g.available == false and #g.mentats == 0 and g.rev == 0, "roster_get without AI teams")
+  local r = call("roster_set", {baseRev = 0, mentats = {{level = 3}}})
+  check(r.ok == false and r.status == "roster" and call("get_rules", {which = "proposal"}).rev == 0, "roster_set is refused")
+  check(call("roster_set", {baseRev = 5}).status == "conflict", "roster_set checks baseRev")
+end
+
 -- 2. the example prompt: build, validate, diff, explain
 do
   local _, _, ns, S, call = load()

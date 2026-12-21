@@ -149,6 +149,31 @@
       "phases": ["menu", "lobby"]
     },
     {
+      "name": "roster_get",
+      "title": "Mentats and sides",
+      "description": "The roster of a rules document: the players' teams, the Mentats (computer-played teams: name, level 1-6 where 6 is God, persona, worms, owner = the player whose PC runs it, side), the sides, seat takeover, the host's caps, requests that wait for the host, the levels and personas there are, Phone players (phone=true; phoneAvailable says one can be added), and a preview of the worms each team gets. available=false means this machine has no Mentat plugin or a Melange older than 0.21.",
+      "inputSchema": {"type": "object", "additionalProperties": false, "properties": {"which": {"type": "string", "maxLength": 80, "description": "proposal (default), draft, lobby or preset:<slug>."}}},
+      "mutating": false
+    },
+    {
+      "name": "roster_set",
+      "title": "Set the Mentats",
+      "description": "Sets the Mentats (computer-played teams) of the proposal; names, seeds and a random persona are filled in and the worm limit is kept right. 'mentats' replaces the whole list (an empty list removes them; to keep one, repeat it with its name); left out, the list stays. 'owner' is a lobby member's name or key (the host by default, except that a Phone player repeated by name keeps its owner; ignored offline); 'with' puts the Mentat on the side of that player or of another Mentat, by name (offline: the team number as text); left out it plays alone. persona 'companion' is a Phone player, a team someone plays from a phone connected to the owner's PC (only when phoneAvailable; level is ignored and the turn time becomes 120 s, so tell the user). Takeover: a Mentat plays for a player who leaves or goes idle. baseRev as in proposal_patch. The host's rules do not change until propose is accepted.",
+      "inputSchema": {"type": "object", "additionalProperties": false, "required": ["baseRev"], "properties": {
+        "baseRev": {"type": "integer", "minimum": 0},
+        "mentats": {"type": "array", "maxItems": 7, "items": {"type": "object", "additionalProperties": false, "properties": {
+          "name": {"type": "string", "maxLength": 31},
+          "level": {"type": "integer", "minimum": 1, "maximum": 6},
+          "persona": {"type": "string", "maxLength": 40},
+          "worms": {"type": "integer", "minimum": 1, "maximum": 8},
+          "owner": {"type": "string", "maxLength": 64},
+          "with": {"type": "string", "maxLength": 64}}}},
+        "takeover": {"type": "boolean"},
+        "note": {"type": "string", "maxLength": 280}}},
+      "mutating": true,
+      "phases": ["menu", "lobby"]
+    },
+    {
       "name": "proposal_discard",
       "title": "Discard the proposal",
       "description": "Throws the proposal away, so the next edit starts again from the host's draft or the lobby's rules. A pending proposal already sent to the host is not touched.",

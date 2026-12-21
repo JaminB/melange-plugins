@@ -151,4 +151,54 @@ do
   check(select(2, rules.diff(doc({worms = {0, 0}, spawns = "safe"}), doc({spawns = "safe"}))) == 0, "0 entries equal an absent worms")
 end
 
+-- Melange 0.21: the roster members and eight teams (rules_doc_selftest.cpp, teams_plan.cpp, RulesTeamPlan of release-0.21.0)
+do
+  local wum2, mock2 = MW.new()
+  local r2 = wum2.rules
+  local function ai(n, extra)
+    local out = {}
+    for i = 1, n do
+      out[i] = {name = "M" .. i, level = 3, persona = "tactician", seed = i, worms = 4}
+      for k, v in pairs(extra or {}) do out[i][k] = type(v) == "function" and v(i) or v end
+    end
+    return out
+  end
+  -- a 0.20 core knows none of them
+  check(r2.validate(doc({ai = ai(1)})) == false, "0.20: teams.ai is an unknown field")
+  mock2.rules.v21 = true
+  local function bad(teams, path, code)
+    local ok, p = r2.validate(doc(teams))
+    local hit = false
+    for _, x in ipairs(p or {}) do hit = hit or (x.path == path and x.code == code) end
+    check(ok == false and hit, "0.21: " .. code .. " at " .. path)
+  end
+  local function good(teams) check(r2.validate(doc(teams)) == true, "0.21 valid: " .. dump(teams)) end
+  good{ai = ai(3)}
+  bad({ai = ai(4)}, "teams.ai", "too_many_teams")
+  good{ai = ai(4, {side = 1}), max = 8}
+  good{ai = ai(7, {side = function(i) return i % 3 + 2 end}), max = 8, sides = {{"ST:1"}}}
+  bad({ai = ai(8), max = 8}, "teams.ai", "too_many_teams")
+  bad({ai = ai(4), max = 8}, "teams.sides", "too_many_sides")
+  bad({max = 6}, "teams.max", "enum")
+  bad({sides = {{"ST:1"}, {"ST:1"}}}, "teams.sides[1][0]", "duplicate_key")
+  bad({sides = {{"ST:1", 2}}}, "teams.sides[0][1]", "type")
+  bad({ai = ai(1, {level = 7})}, "teams.ai[0].level", "range")
+  bad({ai = ai(1, {persona = "random"})}, "teams.ai[0].persona", "enum")
+  bad({ai = ai(1, {seed = 16777216})}, "teams.ai[0].seed", "range")
+  good{takeover = {on = true, level = 3, afkTurns = 2}}
+  local function plan(teams, n)
+    local p = r2.teamPlan(teams, n)
+    return p and table.concat(p.counts, "/")
+  end
+  local five = ai(3, {worms = 6, side = 3})
+  check(plan({worms = 8, slots = 32, max = 8, ai = five}, 2) == "7/7/6/6/6", "2 x 8 + 3 x 6 in 32: 7/7/6/6/6, got " .. tostring(plan({worms = 8, slots = 32, max = 8, ai = five}, 2)))
+  check(plan({worms = 8, slots = 32, max = 8, ai = ai(4, {worms = 8, side = 1})}, 4) == "4/4/4/4/4/4/4/4", "eight teams of 8: 4 each")
+  local p = r2.teamPlan({ai = ai(2)}, 2)
+  check(p.humans == 2 and p.ai == 2 and #p.counts == 4, "the plan says who is who")
+  local np, why = r2.teamPlan({ai = ai(2)}, 3)
+  check(np == nil and why == "invalid", "five teams without max 8: invalid")
+  mock2.rules.noBrain = true
+  bad({ai = ai(1)}, "teams.ai", "ai_unavailable")
+end
+
 H.finish("test_core_rules")

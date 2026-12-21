@@ -35,11 +35,16 @@ local function key(mock, name, extra)
   mock.frame()
 end
 
--- 1. closed: nothing drawn, no region, no focus
+-- closed, only the label in the corner of the menu is there
+local function onlyLabel(mock)
+  return #mock.regions() == 1 and mock.regions()[1].id == "lobby.pill" and #mock.drawOf("hudText") == 1 and #mock.drawCalls() <= 3
+end
+
+-- 1. closed: the corner label, no other region, no focus
 do
   local wum, mock, ns = load()
   check(not ns.SHELL.isOpen(), "starts closed")
-  check(#mock.drawCalls() == 0 and #mock.regions() == 0, "closed draws and claims nothing")
+  check(onlyLabel(mock), "closed draws and claims nothing but the corner label")
   check(not mock.focused(), "closed holds no focus")
   check(mock.hotkeys and next(mock.hotkeys()) ~= nil, "the open hotkey is registered")
   noErrors(mock, "closed")
@@ -73,7 +78,7 @@ do
   local wum, mock, ns = load()
   mock.hotkey("F8"); mock.frame()
   local hit = mock.click(900, 500)
-  check(type(hit) == "string" and (hit:sub(1, 6) == "shell." or hit:sub(1, 6) == "rules."), "a click inside lands on a region of the panel: " .. tostring(hit))
+  check(type(hit) == "string" and (hit:sub(1, 6) == "shell." or hit:sub(1, 5) == "home."), "a click inside lands on a region of the panel: " .. tostring(hit))
   check(mock.click(1895, 1075) == nil, "a click far outside hits nothing")
   mock.frame()
   check(ns.SHELL.isOpen(), "a click inside does not close it")
@@ -82,7 +87,7 @@ do
   check(not ns.SHELL.isOpen(), "Esc closes")
   check(not mock.focused(), "closing releases the focus")
   mock.frame()
-  check(#mock.regions() == 0 and #mock.drawCalls() == 0, "closed again: nothing drawn or claimed")
+  check(onlyLabel(mock), "closed again: only the corner label")
   noErrors(mock, "esc")
 end
 
@@ -132,6 +137,7 @@ end
 do
   local wum, mock, ns = load()
   mock.hotkey("F8"); mock.frame()
+  ns.SHELL.go("match"); mock.frame()
   local tex = mock.rules.cardTextures["kanly/kanly"]
   check(tex ~= nil, "the Kanly card asked the core for its texture")
   local art

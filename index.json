@@ -1,6 +1,6 @@
 {
   "indexVersion": 1,
-  "serial": 68,
+  "serial": 70,
   "plugins": [
     {
       "id": "bloodsand",
@@ -1130,7 +1130,7 @@
       "authors": [
         "Melange"
       ],
-      "description": "The lobby rules panel: pick a mode and edit the scheme, weapons and mode settings in a themed in-game panel, in local games and network lobbies. Peers see the host's rules read-only. Needs Melange 0.18.",
+      "description": "Set up a match on one page: choose the match, see who plays, add computer players and press Start. Rules and weapons are one step in. Works for local games and network lobbies, where everyone sees the host's rules.",
       "homepage": "https://github.com/JaminB/melange-plugins/tree/main/plugins/landsraad",
       "licence": "MIT",
       "categories": [
@@ -1142,27 +1142,15 @@
       "screenshots": [
         {
           "path": "plugins/landsraad/screenshots/1.jpg",
-          "sha256": "41e8d89622398f8f70749b3f86743470f8b3e61e91019ae7a71606d4874b29df",
-          "size": 194601,
-          "caption": "Rules: change the match in the lobby; every change is marked and counted"
+          "sha256": "de79e210a8430fb78a06b61673557f9a4bf10901e43b3ccd6aa35018ef682270",
+          "size": 192005,
+          "caption": "One page for the match: the game style, the rules, and who plays on which side, with Easy, Medium or Hard computers"
         },
         {
           "path": "plugins/landsraad/screenshots/2.jpg",
-          "sha256": "95cadc53c18bc231abb3d8fdb23b3dc74c82c650ba81f3133ba39aecde90fa04",
-          "size": 230656,
-          "caption": "Weapons: a grid like the in-game panel, with ammo, delay and crate weights per weapon"
-        },
-        {
-          "path": "plugins/landsraad/screenshots/3.jpg",
-          "sha256": "f9c0684fe9816b422d710c0077214c211ab04572d19903a85e3b336b781d69b9",
-          "size": 170373,
-          "caption": "Modes: pick a mod's game mode, with its own match settings"
-        },
-        {
-          "path": "plugins/landsraad/screenshots/4.jpg",
-          "sha256": "76aeff8e18d9201e7cdfb507c06f53d0edd21cec7749ea741a3b3a16f6a6157e",
-          "size": 148530,
-          "caption": "AI: describe the match you want, check the proposal, accept or undo it"
+          "sha256": "610c74caeef9f0726ce93ae252a594b12c1e89679a1d59bef3d54264702effe5",
+          "size": 112095,
+          "caption": "A team's own page: its name, its side, its worms, and whether it plays from this PC or from a phone"
         }
       ],
       "versions": [

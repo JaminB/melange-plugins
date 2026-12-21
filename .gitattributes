@@ -67,3 +67,11 @@ plugins/landsraad/mod/fonts/OFL.txt text eol=lf
 # them byte for byte), and both files are in the content hash every online player must match; keep them LF.
 plugins/sandtide/mod/sim/*.lua text eol=lf
 plugins/sandtide/tools/sync_tuning.py text eol=lf
+# Mentat: the generated client script is compared byte for byte with a fresh build (plugins/mentat/tools/build_lua.py
+# --check), and the sim and manifest are in the content hash every online player must match; keep them LF.
+plugins/mentat/mod/**/*.lua text eol=lf
+plugins/mentat/mod/spice.json text eol=lf
+plugins/mentat/src/*.lua text eol=lf
+plugins/mentat/tools/*.py text eol=lf
+plugins/mentat/tools/.gitignore text eol=lf
+plugins/mentat/tools/tests/* text eol=lf

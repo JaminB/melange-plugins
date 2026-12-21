@@ -17,61 +17,59 @@ local function open(mock)
   mock.frame()
 end
 
--- 1. the host's panel: header, cards, tabs, footer
+-- 1. the host's panel: the normal game first, the match page, the question, undo, put back
 do
   local wum, mock, ns = H.load()
+  local S, ST = ns.SHELL, ns.ST
   open(mock)
-  check(H.drawn(mock, "LANDSRAAD"), "the header says LANDSRAAD")
-  check(H.drawn(mock, "No changes"), "the header counts the changes")
-  for _, t in ipairs{"CLASSIC", "KANLY", "SANDWORMS"} do check(H.drawn(mock, t), "a mode card: " .. t) end
-  check(H.drawn(mock, "Five minutes, then water."), "a card shows its blurb")
-  check(H.drawn(mock, "MOD") and H.drawn(mock, "LOCKS 1"), "badges: content mod, locks")
-  for _, t in ipairs{"Rules", "Weapons", "Mode"} do check(H.drawn(mock, t), "a tab: " .. t) end
-  check(H.drawn(mock, "Reset to mode") and H.drawn(mock, "Revert to preset") and H.drawn(mock, "Use these rules: OFF"), "the footer")
-  check(not H.region(mock, "shell.hint"), "no search hint without a query")
-  -- the Classic card opens a popover of the vanilla styles
-  check(H.press(mock, "shell.card.classic"), "the Classic card is there")
-  check(ns.W.popoverOpen(), "it opens a popover")
+  check(H.drawn(mock, "LANDSRAAD") and H.drawn(mock, "THE NORMAL GAME"), "nothing chosen yet: the normal game")
+  check(H.region(mock, "home.play") and H.region(mock, "home.match") and not H.region(mock, "home.start"), "with two ways to a match")
+  check(H.press(mock, "home.match") and S.tab == "match", "Choose a match")
   mock.frame()
-  check(H.region(mock, "shell.classic#1") and H.region(mock, "shell.classic#2"), "listing Standard and Pro")
-  check(H.press(mock, "shell.classic#2"), "pick Pro")
-  check(ns.ST.modeId() == "vanilla/FE.Scheme.Pro", "Pro is the mode")
-  -- a content mode: a clean draft switches at once
-  check(H.press(mock, "shell.card.kanly/kanly") and ns.ST.modeId() == "kanly/kanly", "the Kanly card picks Kanly")
+  for _, t in ipairs{"NORMAL WORMS", "KANLY", "SANDWORMS"} do check(H.drawn(mock, t), "a card: " .. t) end
+  check(H.drawn(mock, "Five minutes, then water.") and H.drawn(mock, "1 rule is fixed"), "a card says what it is and what is fixed")
+  check(H.region(mock, "match.k1.v1") and H.region(mock, "match.k1.v2") and H.region(mock, "match.k3.v2"), "the versions stand on the cards")
+  check(mock.rules.writes == 0 and mock.rules.active == false, "looking changes nothing")
+  check(H.press(mock, "match.k1.v2") and ST.modeId() == "vanilla/FE.Scheme.Pro", "Pro")
+  check(mock.rules.active == true and S.tab == "home", "it is the next match, and the page shows it")
+  mock.frame()
+  check(H.drawn(mock, "NORMAL WORMS") and H.drawn(mock, "Pro") and H.drawn(mock, "Nothing changed from the original."), "the match card")
+  -- another match: without changes it switches at once
+  S.go("match") mock.frame()
+  check(H.press(mock, "match.k2.v1") and ST.modeId() == "kanly/kanly", "Kanly")
   check(mock.rules.draft and mock.rules.draft.mode == "kanly/kanly", "and the core draft follows")
-  -- an edit shows in the header and the Rules tab; the modal asks on the next pick
-  local d = ns.U.copy(ns.ST.doc())
+  local d = ns.U.copy(ST.doc())
   d.scheme = {TurnTime = 30000}
-  ns.ST.commit(d, "edit")
+  ST.commit(d, "edit")
   mock.frame()
-  check(H.drawn(mock, "1 change"), "the header says 1 change")
-  check(H.drawn(mock, "Turn clock") and H.drawn(mock, "30 s"), "the Rules tab shows the changed value under the mode's label")
-  check(H.press(mock, "shell.card.sandtide/sandworms"), "the Sandworms card")
-  check(ns.SHELL.modal() ~= nil, "asks")
+  check(H.drawn(mock, "1 change: Turn time") and H.drawn(mock, "Turn clock") and H.drawn(mock, "30 s"), "the change, under the mode's own label")
+  S.go("match") mock.frame()
+  check(H.press(mock, "match.k3.v1"), "Sandworms")
+  check(S.modal() ~= nil, "asks")
   mock.frame()
-  check(H.drawn(mock, "Keep your 1 change on top of Sandworms?"), "the modal text")
-  check(H.region(mock, "shell.modal.keep") and H.region(mock, "shell.modal.reset") and H.region(mock, "shell.modal.cancel"), "Keep, Reset, Cancel")
+  check(H.drawn(mock, "Keep your change?") and H.drawn(mock, "Take it over to Sandworms"), "the question")
+  check(H.region(mock, "shell.modal.keep") and H.region(mock, "shell.modal.reset") and H.region(mock, "shell.modal.cancel"), "Keep, Start fresh, Cancel")
   key(mock, "ESCAPE")
-  check(ns.SHELL.modal() == nil and ns.SHELL.isOpen() and ns.ST.modeId() == "kanly/kanly", "Esc cancels the modal and keeps the panel")
-  H.press(mock, "shell.card.sandtide/sandworms")
+  check(S.modal() == nil and S.isOpen() and ST.modeId() == "kanly/kanly", "Esc cancels the question and keeps the panel")
+  H.press(mock, "match.k3.v1")
   mock.frame()
   check(H.press(mock, "shell.modal.keep"), "Keep")
-  check(ns.ST.modeId() == "sandtide/sandworms" and ns.ST.doc().scheme.TurnTime == 30000, "Keep keeps the changes")
-  -- undo button and hotkey
+  check(ST.modeId() == "sandtide/sandworms" and ST.doc().scheme.TurnTime == 30000, "Keep keeps the changes")
+  -- undo button and hotkeys
   mock.frame()
-  check(H.press(mock, "shell.undo"), "Undo button")
-  check(ns.ST.modeId() == "kanly/kanly", "undo went back to Kanly")
+  check(H.press(mock, "shell.undo") and ST.modeId() == "kanly/kanly", "Undo went back to Kanly")
   key(mock, "Y", {ctrl = true})
-  check(ns.ST.modeId() == "sandtide/sandworms", "Ctrl+Y redoes")
+  check(ST.modeId() == "sandtide/sandworms", "Ctrl+Y redoes")
   key(mock, "Z", {ctrl = true})
-  check(ns.ST.modeId() == "kanly/kanly", "Ctrl+Z undoes")
-  -- the footer switch
+  check(ST.modeId() == "kanly/kanly", "Ctrl+Z undoes")
+  S.home() mock.frame()
+  check(H.press(mock, "home.putback") and select(2, ST.changes(ST.doc())) == 0, "Put back clears the changes")
+  -- the switch, as two sentences
   mock.frame()
-  check(H.press(mock, "shell.active"), "Use these rules")
-  check(mock.rules.active == true, "the switch is on in the core")
+  check(H.press(mock, "home.normal") and mock.rules.active == false, "Play the normal game instead")
   mock.frame()
-  check(H.drawn(mock, "Use these rules: ON"), "and says so")
-  check(H.press(mock, "shell.reset") and select(2, ns.ST.changes(ns.ST.doc())) == 0, "Reset to mode clears the changes")
+  check(H.drawn(mock, "THE NORMAL GAME") and ST.modeId() == "kanly/kanly", "the match is kept")
+  check(H.press(mock, "home.play") and mock.rules.active == true, "Play this instead")
   H.noErrors(mock, "host panel")
 end
 
@@ -92,8 +90,8 @@ do
   mock.frame()
   check(ns.SHELL.query() == "baz", "typing fills the query: " .. ns.SHELL.query())
   check(H.drawn(mock, "Nothing matches"), "the Rules tab has no match")
-  check(H.drawn(mock, "1 match in Weapons"), "the hint offers the Weapons tab")
-  check(H.press(mock, "shell.hint"), "the hint is a link")
+  check(H.drawn(mock, "1 match in Weapons"), "the hint offers the weapons")
+  check(H.press(mock, "rules.hint"), "the hint is a link")
   check(ns.SHELL.tab == "weapons", "it jumps to Weapons")
   mock.frame()
   check(H.drawn(mock, "Ripper"), "the Bazooka cell shows (by its display name)")
@@ -106,19 +104,19 @@ do
   local wum, mock, ns = H.load(function(w, m) m.rules.lobby(false, doc, MEMBERS) end)
   mock.frames(30)
   check(ns.LOBBY.isPeer(), "this player is a peer")
-  check(H.drawn(mock, "Rules: Sandworms") and H.drawn(mock, "Agreed 2/2"), "the pill reads Agreed 2/2: " .. tostring(H.drawn(mock, "Rules:")))
+  check(H.drawn(mock, "Next: Sandworms") and H.drawn(mock, "everybody agrees"), "the label names the match: " .. tostring(H.drawn(mock, "Next:")))
   check(H.region(mock, "lobby.pill"), "the pill is clickable")
   check(H.press(mock, "lobby.pill") and ns.SHELL.isOpen(), "clicking the pill opens the panel")
   mock.frame()
-  check(H.drawn(mock, "HOST'S RULES (read-only)"), "the peer's header")
-  check(not H.drawn(mock, "Preset:"), "no preset button for a peer")
-  check(H.drawn(mock, "Agreed 2/2"), "the chip in the header")
-  -- every control is disabled: a click on a card, undo, reset, the switch changes nothing
+  check(H.drawn(mock, "The host sets the rules"), "the peer's header")
+  check(not H.region(mock, "shell.undo"), "no Undo for a peer")
+  -- nothing of the host's can be pressed
   local writes = mock.rules.writes
-  H.press(mock, "shell.card.kanly/kanly")
-  H.press(mock, "shell.undo")
-  H.press(mock, "shell.reset")
-  H.press(mock, "shell.active")
+  for _, id in ipairs{"home.match", "home.putback", "home.normal", "home.start", "home.add", "home.q.TurnTime.inc"} do
+    check(not H.press(mock, id), "a guest has no " .. id)
+  end
+  ns.SHELL.go("match") mock.frame()
+  check(ns.SHELL.tab == "home", "and no page to choose a match")
   check(mock.rules.writes == writes and ns.ST.modeId() ~= "kanly/kanly" and ns.SHELL.modal() == nil and mock.rules.active == false,
     "disabled controls do nothing")
   check(ns.ST.viewMode() and ns.ST.viewMode().id == "sandtide/sandworms", "the host's mode is shown")
@@ -146,13 +144,12 @@ do
   check(H.press(mock, "main.toast.1.1") and ns.SHELL.isOpen(), "Show opens the panel")
   mock.frame()
   check(ns.LOBBY.isNew("scheme.TurnTime") and ns.LOBBY.isNew("scheme.WormHealth"), "the changed rows are highlighted as new")
-  check(H.drawn(mock, "(2 new)"), "the header counts them")
+  check(H.drawn(mock, "Worm health") and ns.LOBBY.newCount() == 2, "two are new")
   -- after looking, they are no longer new
   key(mock, "ESCAPE")
   mock.frame()
   open(mock)
   check(not ns.LOBBY.isNew("scheme.TurnTime"), "seen changes are not new on the next look")
-  check(H.drawn(mock, "Agreed 2/2"), "still agreed")
   -- the host switches the mode: the toast names the mode and the host's own changes, not every value it moved
   key(mock, "ESCAPE")
   local doc3 = {format = FORMAT, mode = "kanly/kanly", scheme = {TurnTime = 20000, WormHealth = 150}}
@@ -190,8 +187,10 @@ do
   mock.frame()
   ns.SHELL.selectTab("teams")
   mock.frame()
-  H.press(mock, "teams.t2.inc")
-  H.press(mock, "teams.all.inc")
+  check(not H.region(mock, "home.worms.inc"), "no worm controls for a peer")
+  H.press(mock, "home.more") mock.frames(12)
+  check(ns.SHELL.tab == "more", "More opens for a peer, read only")
+  H.press(mock, "more.w2.inc")
   check(mock.rules.writes == w0 and ns.ST.view().teams.worms[2] == 6, "the peer cannot change the teams")
   H.noErrors(mock, "peer teams")
 end
@@ -206,10 +205,10 @@ do
   end)
   mock.frames(30)
   check(ns.LOBBY.isOwner() and not ns.ST.readonly(), "the host edits")
-  check(H.drawn(mock, "Agreed 2/3"), "two of three agreed: " .. tostring(H.drawn(mock, "Rules:")))
+  check(H.drawn(mock, "Next: Kanly") and ns.LOBBY.pillText():find("2 of 3", 1, true), "two of three agreed: " .. tostring(ns.LOBBY.pillText()))
   mock.rules.lobbyTable.holding = true
   mock.frames(30)
-  check(H.drawn(mock, "start held"), "a held start shows on the pill")
+  check(select(2, ns.LOBBY.pillText()) == false, "a held start shows on the label: " .. tostring(ns.LOBBY.pillText()))
   H.noErrors(mock, "owner")
   local w2, m2, n2 = H.load(function(w, m) m.rules.lobby(false, doc, members); m.configValues.peerToast = false end)
   m2.frames(30)
@@ -218,16 +217,15 @@ do
   check(#n2.MAIN.toasts() == 0, "no toast when the setting is off")
 end
 
--- 5. the local pill, and no pill when there is nothing to say
+-- 5. the label in the corner always says which match is next
 do
   local wum, mock, ns = H.load()
-  check(H.drawn(mock, "Landsraad rules ON") == nil, "no pill while the switch is off")
-  mock.rules.active = true
+  check(H.drawn(mock, "Next: the normal game"), "the normal game")
   ns.ST.pickMode("sandtide/sandworms")
   mock.frames(30)
-  check(H.drawn(mock, "Landsraad rules ON: Sandworms"), "the local pill")
+  check(H.drawn(mock, "Next: Sandworms, 2 teams"), "a match: " .. tostring(H.drawn(mock, "Next:")))
   open(mock)
-  check(H.drawn(mock, "Landsraad rules ON") == nil, "no pill under the open panel")
+  check(H.drawn(mock, "Next: S") == nil, "no label under the open panel")
 end
 
 -- 6. in a match: the compact card, hidden on this machine's turn, no input taken
@@ -241,20 +239,20 @@ do
   mock.hotkey("F8")
   mock.frame()
   check(ns.SHELL.cardOpen() and not ns.SHELL.isOpen(), "F8 in a match opens the card, not the panel")
-  check(H.drawn(mock, "RULES: SANDWORMS"), "the card names the mode")
+  check(H.drawn(mock, "SANDWORMS"), "the card names the mode")
   check(H.drawn(mock, "Turn time: 30 s") and H.drawn(mock, "Worm health: 150"), "key numbers")
   check(H.drawn(mock, "Dynamite: Turn 2") and H.drawn(mock, "Ripper: Turn 4"), "weapon delays")
   check(H.drawn(mock, "1 weapon off"), "the off count")
   check(#mock.regions() == 0 and not mock.focused(), "the card claims no region and no focus")
   mock.setTurn{team = 2, worm = 1, mine = true, index = 2}
   mock.frames(3)
-  check(H.drawn(mock, "RULES: SANDWORMS") == nil, "hidden on this machine's turn")
+  check(H.drawn(mock, "SANDWORMS") == nil, "hidden on this machine's turn")
   mock.setTurn{team = 1, worm = 2, mine = false, index = 3}
   mock.frames(3)
-  check(H.drawn(mock, "RULES: SANDWORMS"), "back on the next opponent turn")
+  check(H.drawn(mock, "SANDWORMS"), "back on the next opponent turn")
   mock.hotkey("F8")
   mock.frame()
-  check(not ns.SHELL.cardOpen() and H.drawn(mock, "RULES: SANDWORMS") == nil, "F8 again hides it")
+  check(not ns.SHELL.cardOpen() and H.drawn(mock, "SANDWORMS") == nil, "F8 again hides it")
   H.noErrors(mock, "match card")
 end
 

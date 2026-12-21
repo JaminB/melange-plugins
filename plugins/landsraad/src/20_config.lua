@@ -10,9 +10,9 @@ do
     aiApply = {"enum", "confirm", {"confirm", "direct"}},
   }
   CFG.DEFS = DEFS
-  -- The labels of spice.json: the Mode tab's "Your settings" shows them (the registry lists a plugin's player
+  -- The labels of spice.json: the page Your settings shows them (the registry lists a plugin's player
   -- settings by key only).
-  CFG.LABELS = {keyOpen = "Open the rules panel", uiScale = "Panel size (%)", confirmDelete = "Ask before deleting a preset",
+  CFG.LABELS = {keyOpen = "Open the match panel", uiScale = "Panel size (%)", confirmDelete = "Ask before deleting a saved match",
     peerToast = "Tell me when the host changes the rules", aiApply = "Apply Claude's proposed rules"}
   local KEYS = {}
   for k in pairs(DEFS) do KEYS[#KEYS + 1] = k end

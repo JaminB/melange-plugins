@@ -318,23 +318,36 @@ do
     for _, it in ipairs(p.items) do w = math.max(w, SKIN.measure(it.label, size, "body")) end
     if p.title then w = math.max(w, SKIN.measure(p.title, size * 0.9, "display")) end
     w = math.max(w + padX * 2 + 24 * s, 120 * s)
-    local h = #p.items * rowH + (p.title and rowH or 0) + 16 * s
-    local ww = select(1, wum.render.windowSize())
-    local x0 = U.clamp((p.x0 + p.x1) / 2 - w / 2, 8 * s, ww - w - 8 * s)
-    local y1 = p.y0 - 8 * s
-    local y0 = y1 - h
-    if y0 < 8 * s then
-      y0 = p.y1 + 8 * s
-      y1 = y0 + h
+    -- Every entry has to be on the screen: a list that is too long for one column takes more of them, and one that is too
+    -- much even so gets smaller. The list stands above its control, else below it, else over it.
+    local ww, wh = wum.render.windowSize()
+    local edge, titleH = 8 * s, p.title and rowH or 0
+    local n = math.max(1, #p.items)
+    local fit = math.max(1, math.floor((wh - 2 * edge - 16 * s - titleH) / rowH))
+    local most = math.max(1, math.floor((ww - 2 * edge) / w))
+    local cols = math.min(math.ceil(n / fit), most)
+    local per = math.ceil(n / cols)
+    if per > fit then
+      rowH = (wh - 2 * edge - 16 * s - titleH) / per
+      size = math.min(size, rowH * 0.55)
     end
-    W.region(p.id .. "#", x0, y0, x0 + w, y1, "arrow")
-    SKIN.nine("tooltip", x0, y0, x0 + w, y1)
-    local y = y0 + 8 * s
+    w = math.min(w, (ww - 2 * edge) / cols)
+    local all = w * cols
+    local h = per * rowH + titleH + 16 * s
+    local x0 = U.clamp((p.x0 + p.x1) / 2 - all / 2, edge, math.max(edge, ww - all - edge))
+    local y0 = p.y0 - edge - h
+    if y0 < edge then y0 = p.y1 + edge end
+    y0 = U.clamp(y0, edge, math.max(edge, wh - h - edge))
+    local y1 = y0 + h
+    W.region(p.id .. "#", x0, y0, x0 + all, y1, "arrow")
+    SKIN.nine("tooltip", x0, y0, x0 + all, y1)
     if p.title then
-      SKIN.text(x0 + padX, y, p.title, size * 0.9, C.gold, {kind = "display", vcenter = rowH})
-      y = y + rowH
+      SKIN.text(x0 + padX, y0 + 8 * s, p.title, 16.2 * s, C.gold, {kind = "display", vcenter = titleH, maxWidth = all - 2 * padX})
     end
+    local top, left = y0 + 8 * s + titleH, x0
     for i, it in ipairs(p.items) do
+      local x0 = left + (i - 1) // per * w
+      local y = top + (i - 1) % per * rowH
       local rid = p.id .. "#" .. i
       local enabled = it.enabled ~= false
       W.region(rid, x0 + 4 * s, y, x0 + w - 4 * s, y + rowH)
@@ -351,7 +364,6 @@ do
         if not ok then U.log("error", "popover", err) end
         return
       end
-      y = y + rowH
     end
   end
 

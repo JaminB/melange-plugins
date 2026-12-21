@@ -1,13 +1,12 @@
--- mode tab (83_mode): "Match settings" (the host decides: the selected mode's settings, then the match settings of every
--- active content mod, with `when` visibility) and "Your settings" (the player settings of every active plugin, read and
--- written through wum.config.getFor / setFor, editable by everyone, peers included).
--- The controls here are small and local to this tab: a stepper that repeats while held, a segmented row, a popover.
+-- mode (83_mode): the settings that mods bring. Match settings (the host decides: the match's own, then those of every other
+-- active mod, with `when` visibility) are groups of the Rules view (81_rules); the player's own settings of every active mod,
+-- read and written through wum.config.getFor / setFor and editable by everyone, guests included, are the gear page (94_pages).
+-- The controls here are small: a stepper that repeats while held, a segmented row, a list.
 do
   local C = SKIN.C
   local MODE = {}
   ST.MODE = MODE
 
-  local scroll = 0
   local playerCache = {}           -- "mod/key" -> {v, at}
   local repeats = {}               -- button id -> {since, last, fired}
   local PLAYER_TTL = 500
@@ -94,7 +93,7 @@ do
       return id
     end
     if mode and mode.mod and type(mode.settings) == "table" and #mode.settings > 0 then
-      local g = {mod = mode.mod, title = tostring(mode.title or mode.id), sub = modName(mode.mod), settings = {}}
+      local g = {mod = mode.mod, title = tostring(mode.title or mode.id), first = true, sub = modName(mode.mod), settings = {}}
       for _, s in ipairs(mode.settings) do
         g.settings[#g.settings + 1] = s
         listed[mode.mod .. "/" .. s.key] = true
@@ -103,7 +102,7 @@ do
     end
     for _, m in ipairs(reg.mods or {}) do
       if m.enabled ~= false and type(m.match) == "table" then
-        local g = {mod = m.id, title = tostring(m.name or m.id), sub = "match settings", settings = {}}
+        local g = {mod = m.id, title = tostring(m.name or m.id), sub = "from " .. tostring(m.name or m.id), settings = {}}
         for _, s in ipairs(m.match) do
           if not listed[m.id .. "/" .. s.key] and not (others[m.id] and others[m.id][s.key]) then
             g.settings[#g.settings + 1] = s
@@ -272,17 +271,9 @@ do
       total = total + widths[i]
     end
     if total > room then return nil, false end
-    local x, pick = x1 - total, nil
-    for i, it in ipairs(items) do
-      local on = same(it[2], current)
-      if W.button(id .. "." .. i, x, y0, x + widths[i], y1, it[1], {size = 18 * s, enabled = enabled, on = on}) then
-        pick = it[2]
-      end
-      -- the chosen segment wears a gold outline: the pressed look alone is hard to tell from the rest
-      if on then wum.draw.hudRect(x + 2 * s, y0 + 2 * s, x + widths[i] - 2 * s, y1 - 2 * s, SKIN.col(C.title, 1), false, math.max(2, 2 * s)) end
-      x = x + widths[i]
-    end
-    return pick, true
+    for _, it in ipairs(items) do if same(it[2], current) then current = it[2] end end   -- (a decimal may come back a hair off)
+    local picked = SHELL.kit.seg(id, x1 - total, y0, x1, y1, items, current, {size = 17 * s, enabled = enabled, widths = widths})
+    return picked, true
   end
 
   MODE.segmented = segmented
@@ -345,38 +336,31 @@ do
     return nil
   end
 
-  ---------------------------------------------------------------- the list
+  ---------------------------------------------------------------- rows
 
-  -- The rows of the tab for a query: {kind = "section"|"group"|"row"|"note", ...}.
-  function MODE.items(q)
-    local items = {}
-    local doc, ro = ST.view(), ST.readonly()
-    items[#items + 1] = {kind = "section", title = "MATCH SETTINGS",
-      sub = ro and "(the host decides: read-only)" or "(the host decides)"}
-    local nMatch = 0
-    if not doc then
-      items[#items + 1] = {kind = "note", text = "The host has not published any rules yet."}
-    else
-      for _, g in ipairs(MODE.matchGroups(doc)) do
-        local rows = {}
-        for _, s in ipairs(g.settings) do
-          if visible(doc, g, s) and SHELL.matches(q, labelOf(s), s.key, s.help, s.group, g.title, g.sub) then
-            rows[#rows + 1] = {kind = "row", src = "match", mod = g.mod, s = s}
-          end
-        end
-        if #rows > 0 then
-          items[#items + 1] = {kind = "group", title = g.title, sub = g.sub}
-          for _, r in ipairs(rows) do items[#items + 1] = r end
-          nMatch = nMatch + #rows
+  MODE.holdButton = holdButton
+
+  -- The match settings as groups for the Rules view: {{id, title, own = true, first = the match's own, rows}...}.
+  function MODE.matchRows(doc, q)
+    local out = {}
+    if type(doc) ~= "table" then return out end
+    for _, g in ipairs(MODE.matchGroups(doc)) do
+      local rows = {}
+      for _, s in ipairs(g.settings) do
+        if visible(doc, g, s) and SHELL.matches(q, labelOf(s), s.key, s.help, s.group, g.title, g.sub) then
+          rows[#rows + 1] = {src = "match", mod = g.mod, s = s}
         end
       end
-      if nMatch == 0 then
-        items[#items + 1] = {kind = "note", text = q ~= "" and ("Nothing matches \"" .. q .. "\".")
-          or "This mode has no settings of its own."}
-      end
+      if #rows > 0 then out[#out + 1] = {id = "m." .. shortId(g.mod .. (g.first and "" or ".match")), title = g.title, own = true, first = g.first, rows = rows} end
     end
-    items[#items + 1] = {kind = "section", title = "YOUR SETTINGS", sub = "(only on this machine)"}
-    local nPlayer = 0
+    return out
+  end
+
+  function MODE.differs(doc, it) return not same(matchValue(doc, it.mod, it.s), it.s.default) end
+
+  -- The player's own settings as a list for the gear page: {kind = "group", title, sub} and {kind = "row", src = "player", mod, s}.
+  function MODE.playerRows(q)
+    local items, n = {}, 0
     for _, g in ipairs(MODE.playerGroups()) do
       local rows = {}
       for _, s in ipairs(g.settings) do
@@ -385,24 +369,15 @@ do
       if #rows > 0 then
         items[#items + 1] = {kind = "group", title = g.title, sub = g.sub}
         for _, r in ipairs(rows) do items[#items + 1] = r end
-        nPlayer = nPlayer + #rows
+        n = n + #rows
       end
     end
-    if nPlayer == 0 then
-      items[#items + 1] = {kind = "note", text = q ~= "" and ("Nothing matches \"" .. q .. "\".")
-        or "No active plugin has settings to show here."}
-    end
-    return items, nMatch + nPlayer
+    return items, n
   end
 
-  local function countMatches(q)
-    local _, n = MODE.items(q)
-    return n
-  end
-
-  local HEIGHTS = {section = 52, group = 40, row = 58, note = 40}
-
-  local function drawRow(it, x0, y0, x1, y1, sc, ro, doc, idx)
+  -- One setting. top, bottom: the edges of the scroll area (a control that is cut off there takes no click). Returns the wheel
+  -- notches over it.
+  function MODE.drawRow(it, x0, y0, x1, y1, sc, ro, doc, idx, top, bottom)
     local s = it.s
     local h = y1 - y0
     local match = it.src == "match"
@@ -422,69 +397,27 @@ do
     end
     fx.wash(x0 + 8 * sc, y0, x1 - 8 * sc, y1 - 2 * sc, fx.flash(id, value))
     local tx = x0 + pad + 24 * sc
-    local labelW = (x1 - x0) * 0.46
+    local wide = x1 - x0 > 900 * sc
+    local labelW = (x1 - x0) * (wide and 0.46 or 0.44)
     SKIN.text(tx, y0 + 6 * sc, labelOf(s), 19 * sc, enabled and C.cream or C.offText, {maxWidth = labelW})
     local help = type(s.help) == "string" and s.help or ""
     if help ~= "" then SKIN.text(tx, y0 + 31 * sc, help, 14 * sc, C.offText, {maxWidth = labelW}) end
     local cx1 = x1 - pad
     local cy0, cy1 = y0 + 8 * sc, y1 - 10 * sc
-    local nv = control(id, s, cx1, cy0, cy1, value, enabled or not match, sc, (x1 - x0) * 0.42)
+    local active = W.active
+    if (top and cy0 < top - 1) or (bottom and cy1 > bottom + 1) then W.active = false end
+    if W.active and W.inside(x0, y0, x1, y1) and help ~= "" then SHELL.setTip(labelOf(s) .. ": " .. help) end
+    local room = (x1 - x0) * (differs and enabled and not wide and 0.38 or 0.42)
+    local nv = control(id, s, cx1, cy0, cy1, value, enabled or not match, sc, room)
     if differs and enabled then
-      if W.link(id .. ".reset", cx1 - (x1 - x0) * 0.42 - 70 * sc, y0 + 16 * sc, "Reset", 16 * sc) then
+      if W.link(id .. ".reset", wide and (cx1 - room - 24 * sc) or (cx1 - room - 4 * sc), y0 + 17 * sc, "reset", 15 * sc, {align = "right"}) then
         MODE.setMatch(it.mod, s, s.default)
       end
     end
+    W.active = active
     if nv ~= nil then
       if match then MODE.setMatch(it.mod, s, nv) else MODE.setPlayer(it.mod, s, nv) end
     end
+    return W.wheel(id) + W.wheel(id .. ".inc") + W.wheel(id .. ".dec")
   end
-
-  local function draw(x0, y0, x1, y1, ctx)
-    local sc = SKIN.s
-    local items = MODE.items(ctx.query)
-    local ro = ctx.readonly
-    local doc = ST.view()
-    local pad = 10 * sc
-    local rid = "mode.body"
-    W.region(rid, x0, y0, x1, y1, "arrow")
-    local total, playerTop = pad, nil
-    for _, it in ipairs(items) do
-      if it.kind == "section" and it.title == "YOUR SETTINGS" then playerTop = total end
-      total = total + HEIGHTS[it.kind] * sc
-    end
-    local maxScroll = math.max(0, total - (y1 - y0) + pad)
-    scroll = U.clamp(scroll - W.wheel(rid) * 58 * sc, 0, maxScroll)
-    local y, n = y0 + pad - scroll, 0
-    for _, it in ipairs(items) do
-      local h = HEIGHTS[it.kind] * sc
-      if y + h > y0 and y < y1 then
-        if it.kind == "section" then
-          SKIN.text(x0 + 22 * sc, y + 8 * sc, it.title, 24 * sc, C.title, {kind = "display", vcenter = h - 8 * sc})
-          local tw = SKIN.measure(it.title, 24 * sc, "display")
-          SKIN.text(x0 + 22 * sc + tw + 14 * sc, y + 8 * sc, it.sub, 17 * sc, C.gold, {vcenter = h - 8 * sc})
-          SKIN.rect(x0 + 18 * sc, y + h - 4 * sc, x1 - 18 * sc, y + h - 3 * sc, C.light2, 0.8)
-          if it.title == "MATCH SETTINGS" and playerTop and maxScroll > 0 then
-            if W.link("mode.jump", x1 - 24 * sc, y + 14 * sc, "Your settings  v", 17 * sc, {align = "right"}) then
-              scroll = U.clamp(playerTop - pad, 0, maxScroll)
-            end
-          end
-        elseif it.kind == "group" then
-          SKIN.text(x0 + 22 * sc, y, it.title, 20 * sc, C.cream, {kind = "display", vcenter = h})
-          if it.sub then
-            local tw = SKIN.measure(it.title, 20 * sc, "display")
-            SKIN.text(x0 + 22 * sc + tw + 12 * sc, y, it.sub, 15 * sc, C.offText, {vcenter = h})
-          end
-          n = 0
-        elseif it.kind == "note" then
-          SKIN.text(x0 + 24 * sc, y, it.text, 18 * sc, C.offText, {vcenter = h, maxWidth = x1 - x0 - 48 * sc})
-        else
-          n = n + 1
-          drawRow(it, x0, y, x1, y + h, sc, ro, doc, n)
-        end
-      end
-      y = y + h
-    end
-  end
-
-  SHELL.setTab("mode", {label = "Mode", order = 30, draw = draw, count = countMatches})
 end
